@@ -42,7 +42,7 @@ class MemoryStore : BackupStore {
     }
 
     override fun save(record: BackupRecord) {
-        records[record.mediaId] = record
+        records[record.mediaId] = ruledByNow(record)
     }
 
     override fun rules(): Map<Long, FolderRule> = HashMap(rules)

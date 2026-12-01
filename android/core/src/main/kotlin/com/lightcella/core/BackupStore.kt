@@ -125,7 +125,10 @@ interface BackupStore {
     /** Every record, by media id. */
     fun all(): Map<Long, BackupRecord>
 
-    /** Stores [items], replacing the records they have, drops the records of [gone], and stores [position], together. */
+    /**
+     * Stores [items] under the rules as they are then, replacing the records they have, drops the records of [gone],
+     * and stores [position], together.
+     */
     fun saveScan(
         items: List<BackupRecord>,
         gone: Collection<Long>,
@@ -139,6 +142,10 @@ interface BackupStore {
         limit: Int,
     ): List<BackupRecord>
 
+    /**
+     * Stores [record], with the folder rules as they are when it is written ([ruledByNow]): a run or a scan writes
+     * back records it read earlier, and a rule changed meanwhile must not be undone by them.
+     */
     fun save(record: BackupRecord)
 
     /** How many records are in [state]. */
@@ -178,6 +185,10 @@ interface BackupStore {
     /** When the BLOCKED records were last asked about, in seconds since the epoch; null before the first time. */
     var blockedCheckedAt: Long?
 }
+
+/** [record] under the rule its folder has now. What [BackupStore.save] and [BackupStore.saveScan] store. */
+fun BackupStore.ruledByNow(record: BackupRecord): BackupRecord =
+    record.ruledBy(rules()[record.media.folderId] ?: defaultRule())
 
 /** [this] as [rule] has it: PENDING if it takes the item in, EXCLUDED if not. Other states are not the rules' to change. */
 fun BackupRecord.ruledBy(rule: FolderRule): BackupRecord {

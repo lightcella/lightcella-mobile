@@ -131,6 +131,24 @@ class BackupRunnerTest {
     }
 
     @Test
+    fun aRuleChangedDuringARunIsNotUndone() {
+        // The run has read the file as waiting; the folder is turned off while it hashes it.
+        add(1, folder = 2)
+        val client =
+            UploadClient(server.url("/"), "lcdav_x", lightcellaHttpClient().build(), RunRetries(sleep = {}))
+        val reader =
+            MediaReader {
+                store.setRule(2, FolderRule.Off)
+                ByteArrayInputStream(files[it.mediaId])
+            }
+        runner = BackupRunner(store, reader, client, "server-1", clock = { now }, shouldStop = { false })
+        assertTrue(runner.run(info))
+
+        assertEquals(BackupState.EXCLUDED, state(1))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
     fun failsWhatTheServerCannotTake() {
         add(1, name = "notes.txt")
         add(2, bytes = "")

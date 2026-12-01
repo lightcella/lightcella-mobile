@@ -125,9 +125,11 @@ class BackupRunner(
         hashed: List<BackupRecord>,
         info: ServerInfo,
     ) {
+        // A folder may have been turned off since these were read: what the store no longer has waiting stays.
+        val waiting = hashed.filter { store.find(it.mediaId)?.state == BackupState.PENDING }
         // A file with a session is part way to the server, which does not know its hash yet.
-        val check = client.check(hashed.filter { it.sessionId == null }.mapNotNull { it.contentHash }, info)
-        for (record in hashed) {
+        val check = client.check(waiting.filter { it.sessionId == null }.mapNotNull { it.contentHash }, info)
+        for (record in waiting) {
             if (shouldStop()) throw CancellationException()
             when (record.contentHash) {
                 in check.present -> save(uploaded(record, photoId = null))

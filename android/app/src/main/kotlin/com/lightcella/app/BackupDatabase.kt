@@ -13,6 +13,7 @@ import com.lightcella.core.FolderRule
 import com.lightcella.core.RecordCursor
 import com.lightcella.core.ScanPosition
 import com.lightcella.core.ScannedMedia
+import com.lightcella.core.ruledBy
 
 /** A folder as the screens list it. */
 class Folder(
@@ -29,7 +30,7 @@ class Folder(
 /** The [BackupStore] in SQLite. One instance per process ([LightcellaApp.store]); SQLite serialises the writes. */
 class BackupDatabase(
     context: Context,
-) : SQLiteOpenHelper(context, "backup.db", null, 2),
+) : SQLiteOpenHelper(context, "backup.db", null, 3),
     BackupStore {
     init {
         // The worker writes while the screens read.
@@ -59,6 +60,36 @@ class BackupDatabase(
     ) {
         // Filled by the next full listing, once a day.
         if (oldVersion < 2) db.execSQL("ALTER TABLE records ADD COLUMN folder_path TEXT")
+        // Versions before 3 could leave records waiting in folders turned off during a run: put them right once.
+        if (oldVersion < 3) applyRules(db)
+    }
+
+    /** Every record that waits or is left out, as the rules have it now. */
+    private fun applyRules(db: SQLiteDatabase) {
+        val rules = rules(db)
+        val default = defaultRule(db)
+        val records =
+            db
+                .query(
+                    "records",
+                    null,
+                    "state IN (?, ?)",
+                    arrayOf(BackupState.PENDING.code.toString(), BackupState.EXCLUDED.code.toString()),
+                    null,
+                    null,
+                    null,
+                ).use { c -> buildList { while (c.moveToNext()) add(record(c)) } }
+        for (record in records) {
+            val ruled = record.ruledBy(rules[record.media.folderId] ?: default)
+            if (ruled.state != record.state) {
+                db.update(
+                    "records",
+                    ContentValues().apply { put("state", ruled.state.code) },
+                    "media_id = ?",
+                    arrayOf(record.mediaId.toString()),
+                )
+            }
+        }
     }
 
     override fun scanPosition(): ScanPosition? {
@@ -91,12 +122,15 @@ class BackupDatabase(
     ) {
         val db = writableDatabase
         db.transaction {
+            // The rules as they are now, in the same transaction: one changed since the scan read is kept.
+            val rules = rules(db)
+            val default = defaultRule(db)
             for (id in gone) delete("records", "media_id = ?", arrayOf(id.toString()))
             for (record in items) {
                 insertWithOnConflict(
                     "records",
                     null,
-                    values(record),
+                    values(record.ruledBy(rules[record.media.folderId] ?: default)),
                     SQLiteDatabase.CONFLICT_REPLACE,
                 )
             }
@@ -123,16 +157,29 @@ class BackupDatabase(
         }
 
     override fun save(record: BackupRecord) {
-        writableDatabase.insertWithOnConflict("records", null, values(record), SQLiteDatabase.CONFLICT_REPLACE)
+        val db = writableDatabase
+        // Reading the rule and writing in one transaction: a rule set in between cannot be undone.
+        db.transaction {
+            val ruled = record.ruledBy(rules(db)[record.media.folderId] ?: defaultRule(db))
+            insertWithOnConflict("records", null, values(ruled), SQLiteDatabase.CONFLICT_REPLACE)
+        }
     }
 
-    override fun rules(): Map<Long, FolderRule> =
-        readableDatabase.rawQuery("SELECT folder_id, kind, value FROM rules", null).use { c ->
+    override fun rules(): Map<Long, FolderRule> = rules(readableDatabase)
+
+    private fun rules(db: SQLiteDatabase): Map<Long, FolderRule> =
+        db.rawQuery("SELECT folder_id, kind, value FROM rules", null).use { c ->
             buildMap { while (c.moveToNext()) put(c.getLong(0), rule(c.getInt(1), c.getLong(2))) }
         }
 
-    override fun defaultRule(): FolderRule =
-        setting("default_rule")?.split(' ')?.let { rule(it[0].toInt(), it[1].toLong()) } ?: FolderRule.Off
+    override fun defaultRule(): FolderRule = defaultRule(readableDatabase)
+
+    private fun defaultRule(db: SQLiteDatabase): FolderRule =
+        db
+            .rawQuery("SELECT value FROM settings WHERE key = 'default_rule'", null)
+            .use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            ?.split(' ')
+            ?.let { rule(it[0].toInt(), it[1].toLong()) } ?: FolderRule.Off
 
     override fun saveRule(
         folderId: Long?,
@@ -157,7 +204,11 @@ class BackupDatabase(
         folderId: Long?,
         rule: FolderRule,
     ) {
-        writableDatabase.transaction { super.setRule(folderId, rule) }
+        val db = writableDatabase
+        db.transaction {
+            saveRule(folderId, rule)
+            applyRules(db)
+        }
     }
 
     override var server: String?
