@@ -20,3 +20,10 @@ java {
 dependencies {
     testImplementation(libs.junit)
 }
+
+// Test vectors shared with the server, at the repository root so the iOS app can use them too.
+val testdata = rootProject.layout.projectDirectory.dir("../testdata")
+tasks.test {
+    inputs.dir(testdata).withPropertyName("testdata").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("lightcella.testdata", testdata.asFile.absolutePath)
+}

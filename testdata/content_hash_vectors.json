@@ -1,0 +1,36 @@
+{
+  "leaf_size": 4194304,
+  "pattern": "byte i = i % 251",
+  "cases": [
+    {
+      "name": "empty",
+      "size": 0,
+      "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "one_byte",
+      "size": 1,
+      "hash": "1406e05881e299367766d313e26c05564ec91bf721d31726bd6e46e60689539a"
+    },
+    {
+      "name": "one_leaf_minus_1",
+      "size": 4194303,
+      "hash": "e1d05b9adf4293b7fec11b099ce74116fc06dfa733a9833be9166ab4c769da43"
+    },
+    {
+      "name": "one_leaf",
+      "size": 4194304,
+      "hash": "b9654428408015906b44a00935b70af33830aa344b780b0eabd535a133150d04"
+    },
+    {
+      "name": "one_leaf_plus_1",
+      "size": 4194305,
+      "hash": "4a6cc0a344febaa07772e7c974834b2fb1d24594d4ba15f27c97a54699709f44"
+    },
+    {
+      "name": "three_leaves",
+      "size": 12582917,
+      "hash": "7c9f1da55f0b602dc67de1f71088cbccbb903efe884245d1a33878ee57adf767"
+    }
+  ]
+}
