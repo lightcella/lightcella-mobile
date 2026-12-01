@@ -405,7 +405,7 @@ private fun homeStatus(
 /** A problem in a few words, for the card: the notification says it in a sentence. */
 private fun shortProblem(problem: Problem): String =
     when (problem) {
-        Problem.DISCONNECTED -> "Phone disconnected"
+        Problem.DISCONNECTED -> "Disconnected"
         Problem.EXPIRED -> "Connection expired"
         Problem.NOT_PERMITTED -> "This account cannot upload"
         Problem.NO_PERMISSION -> "No access to photos"
