@@ -1,0 +1,304 @@
+package com.lightcella.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import androidx.core.database.sqlite.transaction
+import com.lightcella.core.BackupRecord
+import com.lightcella.core.BackupState
+import com.lightcella.core.BackupStore
+import com.lightcella.core.FolderRule
+import com.lightcella.core.RecordCursor
+import com.lightcella.core.ScanPosition
+import com.lightcella.core.ScannedMedia
+
+/** A folder as the screens list it. */
+class Folder(
+    val id: Long,
+    val name: String,
+    val items: Int,
+    val backedUp: Int,
+)
+
+/** The [BackupStore] in SQLite. One instance per process ([LightcellaApp.store]); SQLite serialises the writes. */
+class BackupDatabase(
+    context: Context,
+) : SQLiteOpenHelper(context, "backup.db", null, 1),
+    BackupStore {
+    init {
+        // The worker writes while the screens read.
+        setWriteAheadLoggingEnabled(true)
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE records (
+                media_id INTEGER PRIMARY KEY, volume TEXT NOT NULL, folder_id INTEGER NOT NULL, folder_name TEXT,
+                video INTEGER NOT NULL, name TEXT NOT NULL, mtime INTEGER NOT NULL, taken INTEGER NOT NULL,
+                generation INTEGER NOT NULL, scanned_size INTEGER NOT NULL, first_seen INTEGER NOT NULL,
+                state INTEGER NOT NULL, content_hash TEXT, size INTEGER, session_id TEXT, photo_id INTEGER,
+                error TEXT, attempts INTEGER NOT NULL, failed_at INTEGER)""",
+        )
+        db.execSQL("CREATE INDEX records_order ON records (state, taken DESC, media_id)")
+        db.execSQL("CREATE INDEX records_folder ON records (folder_id)")
+        db.execSQL("CREATE TABLE rules (folder_id INTEGER PRIMARY KEY, kind INTEGER NOT NULL, value INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
+    }
+
+    override fun onUpgrade(
+        db: SQLiteDatabase,
+        oldVersion: Int,
+        newVersion: Int,
+    ) = Unit
+
+    override fun scanPosition(): ScanPosition? {
+        val version = setting("scan_index") ?: return null
+        return ScanPosition(version, setting("scan_generation")!!.toLong(), setting("scan_full_at")!!.toLong())
+    }
+
+    override fun find(mediaId: Long): BackupRecord? = query("media_id = ?", arrayOf(mediaId.toString())).firstOrNull()
+
+    override fun all(): Map<Long, BackupRecord> = query(null, null).associateBy { it.mediaId }
+
+    override fun saveScan(
+        items: List<BackupRecord>,
+        gone: Collection<Long>,
+        position: ScanPosition,
+    ) {
+        val db = writableDatabase
+        db.transaction {
+            for (id in gone) delete("records", "media_id = ?", arrayOf(id.toString()))
+            for (record in items) {
+                insertWithOnConflict(
+                    "records",
+                    null,
+                    values(record),
+                    SQLiteDatabase.CONFLICT_REPLACE,
+                )
+            }
+            put(db, "scan_index", position.indexVersion)
+            put(db, "scan_generation", position.generation.toString())
+            put(db, "scan_full_at", position.fullScanAt.toString())
+        }
+    }
+
+    override fun inState(
+        state: BackupState,
+        after: RecordCursor?,
+        limit: Int,
+    ): List<BackupRecord> =
+        if (after == null) {
+            query("state = ?", arrayOf(state.ordinal.toString()), limit)
+        } else {
+            val (taken, id) = after.takenMillis.toString() to after.mediaId.toString()
+            query(
+                "state = ? AND (taken < ? OR (taken = ? AND media_id > ?))",
+                arrayOf(state.ordinal.toString(), taken, taken, id),
+                limit,
+            )
+        }
+
+    override fun save(record: BackupRecord) {
+        writableDatabase.insertWithOnConflict("records", null, values(record), SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    override fun rules(): Map<Long, FolderRule> =
+        readableDatabase.rawQuery("SELECT folder_id, kind, value FROM rules", null).use { c ->
+            buildMap { while (c.moveToNext()) put(c.getLong(0), rule(c.getInt(1), c.getLong(2))) }
+        }
+
+    override fun defaultRule(): FolderRule =
+        setting("default_rule")?.split(' ')?.let { rule(it[0].toInt(), it[1].toLong()) } ?: FolderRule.Off
+
+    override fun saveRule(
+        folderId: Long?,
+        rule: FolderRule,
+    ) {
+        val (kind, value) = encode(rule)
+        if (folderId == null) {
+            put(writableDatabase, "default_rule", "$kind $value")
+        } else {
+            val row =
+                ContentValues().apply {
+                    put("folder_id", folderId)
+                    put("kind", kind)
+                    put("value", value)
+                }
+            writableDatabase.insertWithOnConflict("rules", null, row, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    override var server: String?
+        get() = setting("server")
+        set(value) = put(writableDatabase, "server", value)
+
+    override fun retryFailed(recent: LongRange) {
+        val row =
+            ContentValues().apply {
+                put("state", BackupState.PENDING.ordinal)
+                put("attempts", 0)
+                putNull("failed_at")
+            }
+        writableDatabase.update(
+            "records",
+            row,
+            "state = ? AND (failed_at IS NULL OR failed_at < ? OR failed_at > ?)",
+            arrayOf(BackupState.FAILED.ordinal.toString(), recent.first.toString(), recent.last.toString()),
+        )
+    }
+
+    override var blockedCheckedAt: Long?
+        get() = setting("blocked_checked_at")?.toLong()
+        set(value) = put(writableDatabase, "blocked_checked_at", value?.toString())
+
+    /** How many records are in each state. */
+    fun counts(): Map<BackupState, Int> =
+        readableDatabase.rawQuery("SELECT state, COUNT(*) FROM records GROUP BY state", null).use { c ->
+            buildMap { while (c.moveToNext()) put(BackupState.entries[c.getInt(0)], c.getInt(1)) }
+        }
+
+    /** The records not backed up, and why: failed, blocked, or waiting with an error. */
+    fun notBackedUp(limit: Int = 200): List<BackupRecord> =
+        query(
+            "state IN (?, ?) OR (state = ? AND error IS NOT NULL)",
+            arrayOf(
+                BackupState.FAILED.ordinal.toString(),
+                BackupState.BLOCKED.ordinal.toString(),
+                BackupState.PENDING.ordinal.toString(),
+            ),
+            limit,
+        )
+
+    fun folders(): List<Folder> =
+        readableDatabase
+            .rawQuery(
+                """SELECT folder_id, MAX(folder_name), COUNT(*), SUM(state = ?) FROM records
+                   GROUP BY folder_id ORDER BY COUNT(*) DESC""",
+                arrayOf(BackupState.UPLOADED.ordinal.toString()),
+            ).use { c ->
+                buildList {
+                    while (c.moveToNext()) {
+                        add(
+                            Folder(c.getLong(0), c.getString(1) ?: "", c.getInt(2), c.getInt(3)),
+                        )
+                    }
+                }
+            }
+
+    /** Forgets everything: another server or account starts from nothing. */
+    fun reset() {
+        val db = writableDatabase
+        db.transaction {
+            delete("records", null, null)
+            delete("settings", "key NOT IN ('default_rule')", null)
+        }
+    }
+
+    private fun setting(key: String): String? =
+        readableDatabase.rawQuery("SELECT value FROM settings WHERE key = ?", arrayOf(key)).use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+
+    private fun put(
+        db: SQLiteDatabase,
+        key: String,
+        value: String?,
+    ) {
+        if (value == null) {
+            db.delete("settings", "key = ?", arrayOf(key))
+        } else {
+            val row =
+                ContentValues().apply {
+                    put("key", key)
+                    put("value", value)
+                }
+            db.insertWithOnConflict("settings", null, row, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    private fun query(
+        where: String?,
+        args: Array<String>?,
+        limit: Int? = null,
+    ): List<BackupRecord> =
+        readableDatabase
+            .query("records", null, where, args, null, null, "taken DESC, media_id", limit?.toString())
+            .use { c -> buildList { while (c.moveToNext()) add(record(c)) } }
+
+    private fun record(c: Cursor): BackupRecord {
+        fun long(name: String) = c.getLong(c.getColumnIndexOrThrow(name))
+
+        fun text(name: String) = c.getColumnIndexOrThrow(name).let { if (c.isNull(it)) null else c.getString(it) }
+
+        fun nullableLong(name: String) = c.getColumnIndexOrThrow(name).let { if (c.isNull(it)) null else c.getLong(it) }
+        val media =
+            ScannedMedia(
+                mediaId = long("media_id"),
+                volume = text("volume")!!,
+                folderId = long("folder_id"),
+                folderName = text("folder_name"),
+                video = long("video") != 0L,
+                name = text("name")!!,
+                mtimeSeconds = long("mtime"),
+                takenMillis = long("taken"),
+                generation = long("generation"),
+                scannedSize = long("scanned_size"),
+            )
+        return BackupRecord(
+            media = media,
+            firstSeenAt = long("first_seen"),
+            state = BackupState.entries[long("state").toInt()],
+            contentHash = text("content_hash"),
+            size = nullableLong("size"),
+            sessionId = text("session_id"),
+            photoId = nullableLong("photo_id"),
+            error = text("error"),
+            attempts = long("attempts").toInt(),
+            failedAt = nullableLong("failed_at"),
+        )
+    }
+
+    private fun values(r: BackupRecord) =
+        ContentValues().apply {
+            put("media_id", r.mediaId)
+            put("volume", r.media.volume)
+            put("folder_id", r.media.folderId)
+            put("folder_name", r.media.folderName)
+            put("video", if (r.media.video) 1 else 0)
+            put("name", r.media.name)
+            put("mtime", r.media.mtimeSeconds)
+            put("taken", r.media.takenMillis)
+            put("generation", r.media.generation)
+            put("scanned_size", r.media.scannedSize)
+            put("first_seen", r.firstSeenAt)
+            put("state", r.state.ordinal)
+            put("content_hash", r.contentHash)
+            put("size", r.size)
+            put("session_id", r.sessionId)
+            put("photo_id", r.photoId)
+            put("error", r.error)
+            put("attempts", r.attempts)
+            put("failed_at", r.failedAt)
+        }
+
+    private fun rule(
+        kind: Int,
+        value: Long,
+    ): FolderRule =
+        when (kind) {
+            1 -> FolderRule.FromNow(value)
+            2 -> FolderRule.Since(value)
+            3 -> FolderRule.Everything
+            else -> FolderRule.Off
+        }
+
+    private fun encode(rule: FolderRule): Pair<Int, Long> =
+        when (rule) {
+            FolderRule.Off -> 0 to 0L
+            is FolderRule.FromNow -> 1 to rule.setAt
+            is FolderRule.Since -> 2 to rule.sinceMillis
+            FolderRule.Everything -> 3 to 0L
+        }
+}

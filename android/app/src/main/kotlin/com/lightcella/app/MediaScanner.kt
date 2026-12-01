@@ -1,0 +1,128 @@
+package com.lightcella.app
+
+import android.Manifest
+import android.content.ContentUris
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import com.lightcella.core.MediaReader
+import com.lightcella.core.ScannedMedia
+import java.io.InputStream
+
+/**
+ * Lists the photos and videos in MediaStore and opens their original bytes.
+ *
+ * Column names are written out where the constant came in a later API than the minimum: the columns themselves are
+ * older (`datetaken`, `bucket_id` and `bucket_display_name` are in the files table on Android 8).
+ */
+class MediaScanner(
+    private val context: Context,
+) : MediaReader {
+    /** Android 11+ numbers each change, so a scan can ask for what changed since the last one. */
+    val incremental = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+
+    /** Changes when MediaStore is rebuilt, after which ids and generations start over. */
+    fun indexVersion(): String =
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.Q
+        ) {
+            MediaStore.getVersion(context)
+        } else {
+            ""
+        }
+
+    fun mountedVolumes(): Set<String> =
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.Q
+        ) {
+            MediaStore.getExternalVolumeNames(context)
+        } else {
+            setOf(LEGACY_VOLUME)
+        }
+
+    /** The items whose generation is above [changedSince]: all of them for 0. */
+    fun scan(changedSince: Long): List<ScannedMedia> = mountedVolumes().flatMap { scanVolume(it, changedSince) }
+
+    private fun scanVolume(
+        volume: String,
+        changedSince: Long,
+    ): List<ScannedMedia> {
+        val generation = if (incremental) "generation_modified" else MediaStore.MediaColumns.DATE_MODIFIED
+        val columns =
+            arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.DATE_MODIFIED,
+                MediaStore.MediaColumns.DATE_ADDED,
+                "datetaken",
+                "bucket_id",
+                "bucket_display_name",
+                MediaStore.Files.FileColumns.MEDIA_TYPE,
+                generation,
+            )
+        // On Android 10+ MediaStore leaves out items still being written (a video being recorded) and trashed ones.
+        val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?) AND $generation > ?"
+        val args =
+            arrayOf(
+                MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE
+                    .toString(),
+                MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                    .toString(),
+                changedSince.toString(),
+            )
+        val items = mutableListOf<ScannedMedia>()
+        val uri = MediaStore.Files.getContentUri(volume)
+        context.contentResolver.query(uri, columns, selection, args, null)?.use { c ->
+            while (c.moveToNext()) {
+                val name = c.getString(1) ?: continue
+                val modified = c.getLong(3)
+                val takenMillis = if (c.isNull(5) || c.getLong(5) <= 0) c.getLong(4) * 1000 else c.getLong(5)
+                items +=
+                    ScannedMedia(
+                        mediaId = c.getLong(0),
+                        volume = volume,
+                        folderId = c.getLong(6),
+                        folderName = c.getString(7),
+                        video = c.getInt(8) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO,
+                        name = name,
+                        mtimeSeconds = modified,
+                        takenMillis = takenMillis,
+                        generation = c.getLong(9),
+                        scannedSize = c.getLong(2),
+                    )
+            }
+        }
+        return items
+    }
+
+    override fun open(media: ScannedMedia): InputStream {
+        var uri = uriOf(media)
+        // Without this, Android 10+ removes the location from what it hands over.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
+        ) {
+            uri = MediaStore.setRequireOriginal(uri)
+        }
+        return context.contentResolver.openInputStream(uri) ?: throw java.io.FileNotFoundException(uri.toString())
+    }
+
+    private fun uriOf(media: ScannedMedia): Uri {
+        val volume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) media.volume else LEGACY_VOLUME
+        val base =
+            if (media.video) {
+                MediaStore.Video.Media.getContentUri(
+                    volume,
+                )
+            } else {
+                MediaStore.Images.Media.getContentUri(volume)
+            }
+        return ContentUris.withAppendedId(base, media.mediaId)
+    }
+
+    companion object {
+        const val LEGACY_VOLUME = "external"
+    }
+}

@@ -1,0 +1,38 @@
+package com.lightcella.app
+
+import android.app.job.JobParameters
+import android.app.job.JobService
+import android.os.Build
+import androidx.annotation.RequiresApi
+import kotlin.concurrent.thread
+
+/** *Back up now* on Android 14+: a user-initiated data transfer job, which shows its own notification while it runs. */
+@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+class BackupJobService : JobService() {
+    @Volatile
+    private var signal: StopSignal? = null
+
+    override fun onStartJob(params: JobParameters): Boolean {
+        setNotification(
+            params,
+            Notifications.PROGRESS_ID,
+            Notifications.progress(this),
+            JOB_END_NOTIFICATION_POLICY_REMOVE,
+        )
+        val stop = StopSignal(manual = true).also { signal = it }
+        thread(name = "backup-now") {
+            val outcome = Backup.run(applicationContext, params.network, stop)
+            if (outcome == RunOutcome.PENDING) Scheduler.backupLater(applicationContext)
+            jobFinished(params, false)
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters): Boolean {
+        (application as LightcellaApp).status.lastStopReason = "system"
+        signal?.stop()
+        // What is left goes with the next run of the queue, from where the server says it stopped.
+        Scheduler.backupLater(applicationContext)
+        return false
+    }
+}

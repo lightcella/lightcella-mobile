@@ -1,0 +1,86 @@
+package com.lightcella.app
+
+import android.content.Context
+import androidx.core.content.edit
+
+/** Something that stops backups until the user or the server's owner acts. Network and busy errors are not. */
+enum class Problem(
+    /** Notified at once, or only once it has lasted a day. */
+    val urgent: Boolean,
+) {
+    /** The server refused the password: deleted, or the account disabled. */
+    DISCONNECTED(true),
+
+    /** The password's expiry date has passed. */
+    EXPIRED(true),
+
+    /** The account may not upload (a viewer). */
+    NOT_PERMITTED(true),
+
+    /** The media permission was taken back. */
+    NO_PERMISSION(true),
+
+    /** No upload folder is set for the account, or it is gone. */
+    NO_FOLDER(false),
+
+    PAUSED(false),
+
+    FULL(false),
+
+    /** Not a Lightcella server any more, or one this app no longer speaks to. */
+    UNSUPPORTED(false),
+
+    /** The weekly job has not run for 15 days: the system or a battery saver stops the app. */
+    STOPPED_BY_SYSTEM(false),
+}
+
+/** What the screens show and the notifications say, kept across runs. */
+class Status(
+    context: Context,
+) {
+    private val prefs = context.getSharedPreferences("status", Context.MODE_PRIVATE)
+
+    /** Milliseconds since the epoch of the last run that finished with nothing left to send it could send. */
+    var lastBackupAt: Long
+        get() = prefs.getLong("last_backup_at", 0)
+        set(value) = prefs.edit { putLong("last_backup_at", value) }
+
+    /** When the weekly job last ran, in milliseconds since the epoch. */
+    var aliveAt: Long
+        get() = prefs.getLong("alive_at", 0)
+        set(value) = prefs.edit { putLong("alive_at", value) }
+
+    /** Why the system last stopped a run, as WorkManager or JobScheduler names it; empty when none. */
+    var lastStopReason: String
+        get() = prefs.getString("stop_reason", "")!!
+        set(value) = prefs.edit { putString("stop_reason", value) }
+
+    val problem: Problem?
+        get() = prefs.getString("problem", null)?.let { name -> Problem.entries.firstOrNull { it.name == name } }
+
+    /** When [problem] was first seen, in milliseconds since the epoch. */
+    val problemSince: Long
+        get() = prefs.getLong("problem_since", 0)
+
+    /** Records [problem], keeping the time it started when it is the same one. */
+    fun setProblem(
+        problem: Problem?,
+        now: Long,
+    ) {
+        if (problem == this.problem) return
+        prefs.edit {
+            putString("problem", problem?.name)
+            putLong("problem_since", now)
+        }
+    }
+
+    var useMobileData: Boolean
+        get() = prefs.getBoolean("mobile_data", false)
+        set(value) = prefs.edit { putBoolean("mobile_data", value) }
+
+    var onlyWhileCharging: Boolean
+        get() = prefs.getBoolean("only_charging", false)
+        set(value) = prefs.edit { putBoolean("only_charging", value) }
+
+    fun clear() = prefs.edit { clear() }
+}

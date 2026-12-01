@@ -1,0 +1,332 @@
+package com.lightcella.app.ui
+
+import android.app.Application
+import android.os.Build
+import android.os.SystemClock
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import com.lightcella.app.Connection
+import com.lightcella.app.LightcellaApp
+import com.lightcella.core.DevicePassword
+import com.lightcella.core.PairingClient
+import com.lightcella.core.PairingCode
+import com.lightcella.core.PairingException
+import com.lightcella.core.PollResult
+import com.lightcella.core.RunRetries
+import com.lightcella.core.ServerAddress
+import com.lightcella.core.UploadClient
+import com.lightcella.core.UploadException
+import com.lightcella.core.lightcellaHttpClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.security.cert.CertPathValidatorException
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+
+enum class Step { START, SCAN, CODE, PASSWORD, CONFIRM, WAITING, PERMISSIONS }
+
+/** What the connect screens show. [error] is one short line; [offerHttp] adds the http choice under it. */
+data class ConnectState(
+    val step: Step = Step.START,
+    val busy: Boolean = false,
+    val error: String? = null,
+    val offerHttp: Boolean = false,
+    /** The server as the app will reach it, for the confirm screen. */
+    val server: String? = null,
+    val name: String = "",
+    val check: String? = null,
+    val tooMany: Boolean = false,
+)
+
+/**
+ * The connect flow: a pairing code (scanned or typed) or a device password. The pairing in progress lives in
+ * [SavedStateHandle], so the wait survives the process being killed while the user is in the browser.
+ */
+class ConnectViewModel(
+    application: Application,
+    private val saved: SavedStateHandle,
+) : AndroidViewModel(application) {
+    private val app = application as LightcellaApp
+    private val http = lightcellaHttpClient().build()
+
+    private val _state =
+        MutableStateFlow(
+            ConnectState(
+                step = saved.get<String>(STEP)?.let(Step::valueOf) ?: Step.START,
+                server = saved[SERVER],
+                name = saved[NAME] ?: ServerAddress.deviceName(Build.MODEL ?: "Android phone"),
+                check = saved[CHECK],
+            ),
+        )
+    val state: StateFlow<ConnectState> = _state
+
+    private var poller: Job? = null
+
+    /** Whether the address came from a QR or a server that already answered over https: then http is never offered. */
+    private var httpsKnown: Boolean
+        get() = saved[HTTPS_KNOWN] ?: false
+        set(value) {
+            saved[HTTPS_KNOWN] = value
+        }
+
+    init {
+        if (_state.value.step == Step.WAITING) poll()
+    }
+
+    fun go(step: Step) {
+        poller?.cancel()
+        saved[STEP] = step.name
+        _state.value = _state.value.copy(step = step, error = null, offerHttp = false, busy = false, tooMany = false)
+    }
+
+    fun back() =
+        when (_state.value.step) {
+            Step.START, Step.PERMISSIONS -> false
+            Step.CONFIRM, Step.WAITING -> true.also { go(Step.START) }
+            else -> true.also { go(Step.START) }
+        }
+
+    fun scanned(text: String) {
+        val link = ServerAddress.parsePairingLink(text) ?: return fail("This QR code is not from Lightcella.")
+        httpsKnown = link.server.isHttps
+        toConfirm(link.server, link.code)
+    }
+
+    fun enterCode(
+        address: String,
+        code: String,
+        scheme: String = "https",
+    ) {
+        val server = ServerAddress.parse(address, scheme) ?: return fail("Enter the server address.")
+        val clean = PairingCode.clean(code) ?: return fail("The code has 10 letters and digits.")
+        toConfirm(server, clean)
+    }
+
+    private fun toConfirm(
+        server: HttpUrl,
+        code: String,
+    ) {
+        saved[SERVER] = server.toString()
+        saved[CODE] = code
+        go(Step.CONFIRM)
+        _state.value = _state.value.copy(server = server.toString())
+    }
+
+    fun setName(name: String) {
+        saved[NAME] = name
+        _state.value = _state.value.copy(name = name)
+    }
+
+    /** Checks the server, then claims the code and waits for the user to allow it on the web. */
+    fun claim() {
+        val server = saved.get<String>(SERVER)?.toHttpUrl() ?: return go(Step.START)
+        val code = saved.get<String>(CODE) ?: return go(Step.START)
+        val name = ServerAddress.deviceName(_state.value.name).ifEmpty { "Android phone" }
+        busy()
+        viewModelScope.launch {
+            val client = PairingClient(server, http)
+            try {
+                val claim =
+                    withContext(Dispatchers.IO) {
+                        if (!client.isLightcella()) throw PairingException.CannotPair("Not a Lightcella server")
+                        if (server.isHttps) httpsKnown = true
+                        client.claim(code, name)
+                    }
+                saved[PAIRING_ID] = claim.pairingId
+                saved[POLL_SECRET] = claim.pollSecret
+                saved[CHECK] = claim.check
+                saved[INTERVAL] = claim.pollIntervalSeconds
+                saved[DEADLINE] = SystemClock.elapsedRealtime() + STEP_MILLIS
+                saved[STEP] = Step.WAITING.name
+                _state.value = _state.value.copy(step = Step.WAITING, check = claim.check, busy = false, error = null)
+                poll()
+            } catch (_: PairingException.UnknownCode) {
+                go(Step.CODE)
+                fail("This code is wrong or has expired.")
+            } catch (_: PairingException) {
+                go(Step.PASSWORD)
+                fail("This server cannot pair. Use a device password.")
+            } catch (e: IOException) {
+                networkFail(e, server)
+            }
+        }
+    }
+
+    private fun poll() {
+        val server = saved.get<String>(SERVER)?.toHttpUrl() ?: return go(Step.START)
+        val claim =
+            com.lightcella.core.Claim(
+                saved[PAIRING_ID] ?: return go(Step.START),
+                saved[POLL_SECRET] ?: return go(Step.START),
+                saved[CHECK] ?: "",
+                saved[INTERVAL] ?: 5L,
+            )
+        poller?.cancel()
+        poller =
+            viewModelScope.launch {
+                val client = PairingClient(server, http)
+                while (true) {
+                    // Measured on a clock that the user cannot set and that keeps running while the phone sleeps.
+                    if (SystemClock.elapsedRealtime() > (saved[DEADLINE] ?: 0L)) {
+                        go(Step.START)
+                        fail("This request ended. Try again.")
+                        return@launch
+                    }
+                    val result =
+                        try {
+                            withContext(Dispatchers.IO) { client.poll(claim) }
+                        } catch (_: PairingException.Over) {
+                            go(Step.START)
+                            fail("This request ended. Try again.")
+                            return@launch
+                        } catch (_: PairingException) {
+                            go(Step.START)
+                            fail("This server cannot pair. Use a device password.")
+                            return@launch
+                        } catch (_: IOException) {
+                            // A lost connection while waiting: the pairing is still there, ask again.
+                            PollResult.Waiting
+                        }
+                    when (result) {
+                        is PollResult.Approved -> {
+                            connected(Connection(server.toString(), result.password, result.name, result.expiresAt))
+                            return@launch
+                        }
+
+                        PollResult.TooMany -> {
+                            _state.value = _state.value.copy(tooMany = true)
+                        }
+
+                        PollResult.Waiting -> {
+                            _state.value = _state.value.copy(tooMany = false)
+                        }
+                    }
+                    delay(claim.pollIntervalSeconds * 1000)
+                }
+            }
+    }
+
+    fun usePassword(
+        address: String,
+        password: String,
+        scheme: String = "https",
+    ) {
+        val server = ServerAddress.parse(address, scheme) ?: return fail("Enter the server address.")
+        val clean = password.trim()
+        if (!DevicePassword.isWellFormed(clean)) return fail("This is not a device password. Copy it again.")
+        busy()
+        viewModelScope.launch {
+            val client = UploadClient(server, clean, http, RunRetries())
+            try {
+                withContext(Dispatchers.IO) { client.connect() }
+                connected(Connection(server.toString(), clean, "", null))
+            } catch (_: UploadException.AuthRefused) {
+                fail("This password is wrong, expired or deleted.")
+            } catch (_: UploadException.NotPermitted) {
+                fail("This account cannot upload.")
+            } catch (_: UploadException) {
+                fail("This is not a Lightcella server, or not a supported one.")
+            } catch (e: IOException) {
+                networkFail(e, server)
+            }
+        }
+    }
+
+    /**
+     * Stores the connection at once: a password from a pairing is handed out once. Then checks it against the server;
+     * backups are scheduled only once the permissions are given.
+     */
+    private suspend fun connected(connection: Connection) {
+        val stored = withContext(Dispatchers.IO) { app.credentials.save(connection) }
+        if (!stored) return fail("The connection could not be saved. Try again.")
+        withContext(Dispatchers.IO) {
+            app.store.reset()
+            app.status.setProblem(null, System.currentTimeMillis())
+        }
+        listOf(PAIRING_ID, POLL_SECRET, CHECK, CODE).forEach { saved.remove<Any>(it) }
+        go(Step.PERMISSIONS)
+    }
+
+    /** The http choice: only when nothing answered over TLS, never after a certificate error. */
+    fun useHttp(
+        address: String,
+        code: String?,
+        password: String?,
+    ) {
+        when {
+            password != null -> {
+                usePassword(address.substringAfter("://"), password, scheme = "http")
+            }
+
+            code != null -> {
+                enterCode(address.substringAfter("://"), code, scheme = "http")
+            }
+
+            else -> {
+                val server = saved.get<String>(SERVER)?.toHttpUrl() ?: return
+                saved[SERVER] =
+                    server
+                        .newBuilder()
+                        .scheme("http")
+                        .build()
+                        .toString()
+                _state.value = _state.value.copy(server = saved[SERVER], offerHttp = false, error = null)
+            }
+        }
+    }
+
+    private fun networkFail(
+        e: IOException,
+        server: HttpUrl,
+    ) {
+        val certificate =
+            e is SSLHandshakeException &&
+                generateSequence(e as Throwable) { it.cause }.any { it is CertPathValidatorException }
+        // Refused, or something answered on that port without TLS: maybe a plain http server.
+        val noTls = e is ConnectException || (e is SSLException && !certificate)
+        when {
+            certificate -> fail("The server's certificate is not trusted.")
+            e is UnknownHostException -> fail("Server not found. Check the address.")
+            e is SocketTimeoutException -> fail("The server does not answer.")
+            noTls && server.isHttps && !httpsKnown -> fail("No secure connection to this server.", offerHttp = true)
+            else -> fail("Cannot reach the server.")
+        }
+    }
+
+    private fun busy() {
+        _state.value = _state.value.copy(busy = true, error = null, offerHttp = false)
+    }
+
+    private fun fail(
+        message: String,
+        offerHttp: Boolean = false,
+    ) {
+        _state.value = _state.value.copy(busy = false, error = message, offerHttp = offerHttp)
+    }
+
+    private companion object {
+        const val STEP = "step"
+        const val SERVER = "server"
+        const val CODE = "code"
+        const val NAME = "name"
+        const val PAIRING_ID = "pairing_id"
+        const val POLL_SECRET = "poll_secret"
+        const val CHECK = "check"
+        const val INTERVAL = "interval"
+        const val DEADLINE = "deadline"
+        const val HTTPS_KNOWN = "https_known"
+        const val STEP_MILLIS = 5 * 60 * 1000L
+    }
+}

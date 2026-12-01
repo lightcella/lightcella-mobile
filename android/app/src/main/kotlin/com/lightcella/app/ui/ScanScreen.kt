@@ -1,0 +1,135 @@
+package com.lightcella.app.ui
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.NotFoundException
+import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import java.util.concurrent.Executors
+
+/** The camera, asked for only here, reading QR codes with zxing: no Google Play services needed. */
+@Composable
+fun ScanScreen(
+    onCode: (String) -> Unit,
+    onBack: () -> Unit,
+    error: String?,
+) {
+    val context = LocalContext.current
+    var allowed by remember {
+        mutableStateOf(context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+    var asked by remember { mutableStateOf(false) }
+    val launcher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+            allowed = it
+            asked = true
+        }
+    LaunchedEffect(Unit) { if (!allowed) launcher.launch(Manifest.permission.CAMERA) }
+    Page("Scan QR code", onBack = onBack) {
+        Muted("Point the camera at the code in the web app.")
+        ErrorLine(error)
+        if (allowed) {
+            CameraPreview(onCode)
+        } else if (asked) {
+            ErrorLine("Lightcella needs the camera to scan. Or enter the code.")
+            SecondaryButton("Open settings") { openAppSettings(context) }
+        }
+    }
+}
+
+@Composable
+private fun CameraPreview(onCode: (String) -> Unit) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    val reader =
+        remember {
+            MultiFormatReader().apply {
+                setHints(
+                    mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)),
+                )
+            }
+        }
+    DisposableEffect(Unit) { onDispose { executor.shutdown() } }
+    AndroidView(
+        factory = { viewContext ->
+            val view = PreviewView(viewContext)
+            val future = ProcessCameraProvider.getInstance(viewContext)
+            future.addListener({
+                val provider = future.get()
+                val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
+                val analysis =
+                    ImageAnalysis
+                        .Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                analysis.setAnalyzer(executor) { image ->
+                    val text = decode(reader, image)
+                    image.close()
+                    if (text != null) ContextCompat.getMainExecutor(context).execute { onCode(text) }
+                }
+                provider.unbindAll()
+                provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+            }, ContextCompat.getMainExecutor(viewContext))
+            view
+        },
+        onRelease = { ProcessCameraProvider.getInstance(context).get().unbindAll() },
+        modifier = Modifier.fillMaxWidth().aspectRatio(3f / 4f),
+    )
+}
+
+/** The text of a QR code in the frame's luminance plane, or null. */
+private fun decode(
+    reader: MultiFormatReader,
+    image: ImageProxy,
+): String? {
+    val plane = image.planes[0]
+    val buffer = plane.buffer
+    val bytes = ByteArray(buffer.remaining()).also(buffer::get)
+    val source =
+        PlanarYUVLuminanceSource(bytes, plane.rowStride, image.height, 0, 0, image.width, image.height, false)
+    return try {
+        reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
+    } catch (_: NotFoundException) {
+        null
+    } finally {
+        reader.reset()
+    }
+}
+
+fun openAppSettings(context: Context) {
+    context.startActivity(
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+}

@@ -1,0 +1,205 @@
+package com.lightcella.app
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Network
+import android.os.Build
+import com.lightcella.core.BackupRunner
+import com.lightcella.core.BackupState
+import com.lightcella.core.MediaSync
+import com.lightcella.core.RunRetries
+import com.lightcella.core.StoppableCalls
+import com.lightcella.core.UploadClient
+import com.lightcella.core.UploadException
+import com.lightcella.core.lightcellaHttpClient
+import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.io.IOException
+import java.net.InetAddress
+import java.util.concurrent.CancellationException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+
+/** How a run ended, for the scheduler. */
+enum class RunOutcome {
+    /** Nothing left to send now. */
+    DONE,
+
+    /** Files are waiting: try again in an hour. */
+    PENDING,
+
+    /** Stopped by the system, or another run was going: the scheduler's own retry applies. */
+    STOPPED,
+
+    /** Waiting for the user or the server's owner; a run would only meet the same answer. */
+    BLOCKED,
+}
+
+/**
+ * One backup run: reach the server, scan MediaStore, send what is pending. Runs of the WorkManager worker and of the
+ * user-initiated job share this, and only one goes at a time in the process. A second one waits a minute, time enough
+ * for a run that was asked to stop to end; a run that is still going after that is doing the work, and it leaves.
+ */
+object Backup {
+    private val running = ReentrantLock()
+
+    fun run(
+        context: Context,
+        network: Network?,
+        stop: StopSignal,
+    ): RunOutcome {
+        if (!running.tryLock(1, TimeUnit.MINUTES)) return RunOutcome.STOPPED
+        try {
+            return runAlone(context.applicationContext, network, stop)
+        } finally {
+            running.unlock()
+        }
+    }
+
+    private fun runAlone(
+        context: Context,
+        network: Network?,
+        stop: StopSignal,
+    ): RunOutcome {
+        val app = context as LightcellaApp
+        val status = app.status
+        val connection = app.credentials.load() ?: return RunOutcome.BLOCKED
+        val now = System.currentTimeMillis()
+        if (!canReadMedia(context)) return problem(app, Problem.NO_PERMISSION)
+
+        val http =
+            lightcellaHttpClient()
+                .apply {
+                    // Bound to the network the run was started for, so a phone that moves from Wi-Fi to mobile
+                    // data mid-run does not carry on over a network the user did not allow.
+                    if (network != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        socketFactory(network.socketFactory)
+                        dns(
+                            object : Dns {
+                                override fun lookup(hostname: String): List<InetAddress> =
+                                    network.getAllByName(hostname).toList()
+                            },
+                        )
+                    }
+                }.build()
+        val calls = StoppableCalls(http) { stop.stopped }
+        stop.onStop = calls::cancel
+        val retries = RunRetries(shouldStop = { stop.stopped })
+        val client =
+            UploadClient(
+                connection.server.toHttpUrl(),
+                connection.password,
+                calls,
+                retries,
+                shouldStop = { stop.stopped },
+            )
+        val scanner = MediaScanner(context)
+        val store = app.store
+        val runner =
+            BackupRunner(store, scanner, client, connection.id, clock = {
+                System.currentTimeMillis() / 1000
+            }, shouldStop = { stop.stopped })
+
+        return try {
+            // The server first: a run where it cannot be reached costs one request, not a scan.
+            val info = client.connect()
+            MediaSync(
+                store,
+                scanner.indexVersion(),
+                scanner.incremental,
+                now / 1000,
+            ).sync(scanner.mountedVolumes(), scanner::scan)
+            val finished = runner.run(info, recheckBlocked = stop.manual)
+            status.setProblem(null, now)
+            Notifications.update(context, null, now, now)
+            when {
+                !finished -> {
+                    RunOutcome.STOPPED
+                }
+
+                (store.counts()[BackupState.PENDING] ?: 0) > 0 -> {
+                    RunOutcome.PENDING
+                }
+
+                else -> {
+                    status.lastBackupAt = System.currentTimeMillis()
+                    RunOutcome.DONE
+                }
+            }
+        } catch (_: CancellationException) {
+            RunOutcome.STOPPED
+        } catch (_: IOException) {
+            // Unreachable or a lost network: never a notification, the next trigger or the hourly retry tries again.
+            RunOutcome.PENDING
+        } catch (e: UploadException) {
+            when (e) {
+                is UploadException.AuthRefused -> {
+                    val expired = connection.expiresAt?.let { it * 1000 <= now } == true
+                    problem(app, if (expired) Problem.EXPIRED else Problem.DISCONNECTED)
+                }
+
+                is UploadException.NotPermitted -> {
+                    problem(app, Problem.NOT_PERMITTED)
+                }
+
+                is UploadException.StorageFull -> {
+                    problem(app, Problem.FULL)
+                }
+
+                is UploadException.UnsupportedServer -> {
+                    problem(app, Problem.UNSUPPORTED)
+                }
+
+                is UploadException.DestinationUnavailable -> {
+                    problem(app, if (e.reason == "uploads_paused") Problem.PAUSED else Problem.NO_FOLDER)
+                }
+
+                // Busy, or refusals that ended the run: the server may answer otherwise in an hour.
+                else -> {
+                    RunOutcome.PENDING
+                }
+            }
+        } finally {
+            stop.onStop = {}
+        }
+    }
+
+    private fun problem(
+        app: LightcellaApp,
+        problem: Problem,
+    ): RunOutcome {
+        val now = System.currentTimeMillis()
+        app.status.setProblem(problem, now)
+        Notifications.update(app, problem, app.status.problemSince, now)
+        // Those the server's owner fixes on the web come back by themselves: keep trying, hourly.
+        return if (problem.urgent) RunOutcome.BLOCKED else RunOutcome.PENDING
+    }
+
+    fun canReadMedia(context: Context): Boolean {
+        val needed =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+            } else {
+                listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+        return needed.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+    }
+}
+
+/** Set by whoever runs a backup when the system asks it to stop. [manual]: the user asked for this run. */
+class StopSignal(
+    val manual: Boolean,
+) {
+    @Volatile
+    var stopped = false
+        private set
+
+    @Volatile
+    var onStop: () -> Unit = {}
+
+    fun stop() {
+        stopped = true
+        onStop()
+    }
+}

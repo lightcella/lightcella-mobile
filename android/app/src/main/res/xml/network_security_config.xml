@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home servers often have a certificate from the user's own CA, so user-installed CAs are trusted too. Plain http
+     is allowed here because the app asks first: see the warning in the connect screens. -->
+<network-security-config>
+    <base-config
+        cleartextTrafficPermitted="true"
+        tools:ignore="InsecureBaseConfiguration"
+        xmlns:tools="http://schemas.android.com/tools">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates
+                src="user"
+                tools:ignore="AcceptsUserCertificates" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
