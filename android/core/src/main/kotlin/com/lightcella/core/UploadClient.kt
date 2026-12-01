@@ -40,7 +40,16 @@ class SourceChangedException(
     source: UploadSource,
 ) : Exception("${source.filename} is no longer the ${source.size} bytes that were hashed")
 
-/** [duplicate]: the account already had these bytes, so nothing new was stored. */
+/** An upload session from an earlier run, and the hash of the bytes it was opened for. */
+class StoredSession(
+    val id: String,
+    val contentHash: String,
+)
+
+/**
+ * [duplicate]: the account already had these bytes, so nothing new was stored. [photoId]: the server's photo, when it
+ * said which.
+ */
 class Uploaded(
     val duplicate: Boolean,
     val photoId: Long?,
@@ -114,6 +123,8 @@ sealed class UploadException(
  *
  * Network errors are retried through [retries] only where a second send cannot store a file twice: reads, and the
  * parts of a session other than the last. A busy server is waited for here.
+ *
+ * [http] must not follow redirects, which would take the password elsewhere: build it from [lightcellaHttpClient].
  */
 class UploadClient(
     private val baseUrl: HttpUrl,
@@ -193,8 +204,8 @@ class UploadClient(
 
     /**
      * Sends [source], unmodified. A file over [ServerInfo.maxSingleRequestSize] goes in parts through an upload session:
-     * [onSession] gets the session's id as soon as there is one, and passing it back as [sessionId] in a later run
-     * continues where the server says it stopped.
+     * [onSession] gets the session's id as soon as there is one, and passing it back as [session] in a later run
+     * continues where the server says it stopped. A session opened for other bytes than [source]'s is not used.
      *
      * Throws [UploadException] for a refusal, [IOException] when the server cannot be reached (the file may then have
      * arrived: check its hash before sending it again), [SourceChangedException] when the file no longer matches, and
@@ -203,28 +214,26 @@ class UploadClient(
     fun upload(
         source: UploadSource,
         info: ServerInfo,
-        sessionId: String? = null,
+        session: StoredSession? = null,
         onSession: (String) -> Unit = {},
     ): Uploaded {
         if (source.size <= info.maxSingleRequestSize) return uploadWhole(source, info)
 
-        var id = sessionId?.takeIf(STAGING_ID::matches)
+        var id = session?.takeIf { it.contentHash == source.contentHash }?.id?.takeIf(STAGING_ID::matches)
         var offset = 0L
         if (id != null) {
             val status = retries.retrying { sessionStatus(id!!) }
             when {
-                // Gone: expired, or the last part arrived and only its answer was lost.
-                status == null -> {
-                    if (source.contentHash in
-                        check(listOf(source.contentHash), info).present
-                    ) {
-                        return Uploaded(true, null)
+                // Gone: expired, or filed after the answer to the last part was lost. Complete: every byte arrived,
+                // and the server may have filed the file already. Its hash says which.
+                status == null || status.complete -> {
+                    val check = check(listOf(source.contentHash), info)
+                    when {
+                        source.contentHash in check.present -> return Uploaded(duplicate = false, photoId = null)
+                        source.contentHash in check.blocked -> throw UploadException.Blocked()
+                        status != null -> throw UploadException.InProgress()
+                        else -> id = null
                     }
-                    id = null
-                }
-
-                status.complete -> {
-                    throw UploadException.InProgress()
                 }
 
                 status.length != source.size -> {
@@ -254,6 +263,9 @@ class UploadClient(
                 override fun contentType() = OCTET_STREAM
 
                 override fun contentLength() = source.size
+
+                // Never sent again by OkHttp itself: a second copy could be stored twice.
+                override fun isOneShot() = true
 
                 // Opened per write: a busy answer sends the request again.
                 override fun writeTo(sink: BufferedSink) {
@@ -313,6 +325,8 @@ class UploadClient(
     private fun sessionStatus(id: String): SessionStatus? =
         execute(authorized("uploads/$id").head().build()).use { response ->
             if (response.code == 404) return null
+            // An answer to HEAD has no body to tell the server's refusal from a proxy's: ask again where there is one.
+            if (response.code == 401 || response.code == 403) refusedWithoutBody(response.code)
             if (!response.isSuccessful) fail(response)
             val offset = response.header("Upload-Offset")?.toLongOrNull()
             val length = response.header("Upload-Length")?.toLongOrNull()
@@ -332,6 +346,7 @@ class UploadClient(
         val buffer = ByteArray(info.chunkSize)
         var offset = startOffset
         var input = openAt(source, offset)
+        var stalled = 0
         try {
             while (true) {
                 if (shouldStop()) throw CancellationException("Upload stopped at $offset of ${source.size}")
@@ -349,7 +364,7 @@ class UploadClient(
                     authorized("uploads/$id") { if (last) addCompletionFields(source, info) }
                         .header("Upload-Offset", offset.toString())
                         .header("Upload-Complete", if (last) "?1" else "?0")
-                        .patch(buffer.toRequestBody(OCTET_STREAM, 0, length))
+                        .patch(oneShot(buffer, length))
                 val serverOffset =
                     try {
                         execute(request.build()).use { response ->
@@ -359,7 +374,10 @@ class UploadClient(
                                 }
 
                                 response.code == 404 -> {
-                                    return null
+                                    // A reason code is a refusal (target_missing); without one the session is gone.
+                                    val json = response.jsonObject()
+                                    if (json?.string("code") == null) return null
+                                    throw refusal(response, json)
                                 }
 
                                 // 204: the part is in. 409 with an offset: the server is elsewhere, usually because a
@@ -374,7 +392,7 @@ class UploadClient(
                                     // Without an offset or a code: it is still writing an earlier send, or already
                                     // has every byte.
                                     if (json != null && json.string("code") == null) throw UploadException.InProgress()
-                                    throw refusal(response.code, json)
+                                    throw refusal(response, json)
                                 }
 
                                 else -> {
@@ -393,6 +411,13 @@ class UploadClient(
                 if (serverOffset !in 0 until source.size) {
                     throw UploadException.ServerError(409, "Upload session at $serverOffset of ${source.size}")
                 }
+                // Something that keeps answering with the same offset would hold the run here forever.
+                stalled = if (serverOffset > offset) 0 else stalled + 1
+                if (stalled >
+                    MAX_STALLED_PARTS
+                ) {
+                    throw UploadException.ServerError(409, "Upload session stuck at $serverOffset")
+                }
                 if (serverOffset != offset + length) {
                     input.close()
                     input = openAt(source, serverOffset)
@@ -410,19 +435,39 @@ class UploadClient(
         offset: Long,
     ): InputStream {
         val input = source.open()
-        var remaining = offset
-        while (remaining > 0) {
-            val skipped = input.skip(remaining)
-            // skip() may do nothing without being at the end; a read tells which.
-            if (skipped > 0) {
-                remaining -= skipped
-            } else if (input.read() >= 0) {
-                remaining--
-            } else {
-                break
+        try {
+            var remaining = offset
+            while (remaining > 0) {
+                val skipped = input.skip(remaining)
+                // skip() may do nothing without being at the end; a read tells which.
+                if (skipped > 0) {
+                    remaining -= skipped
+                } else if (input.read() >= 0) {
+                    remaining--
+                } else {
+                    break
+                }
             }
+            return input
+        } catch (e: Throwable) {
+            input.close()
+            throw e
         }
-        return input
+    }
+
+    private fun oneShot(
+        bytes: ByteArray,
+        length: Int,
+    ) = object : RequestBody() {
+        override fun contentType() = OCTET_STREAM
+
+        override fun contentLength() = length.toLong()
+
+        override fun isOneShot() = true
+
+        override fun writeTo(sink: BufferedSink) {
+            sink.write(bytes, 0, length)
+        }
     }
 
     private fun uploaded(response: Response): Uploaded {
@@ -472,7 +517,14 @@ class UploadClient(
     private fun execute(request: Request): Response {
         var attempt = 0
         while (true) {
-            val response = http.newCall(request).execute()
+            val response =
+                try {
+                    http.newCall(request).execute()
+                } catch (e: IOException) {
+                    // A call ended by a stop fails as an IOException too.
+                    if (shouldStop()) throw CancellationException("Stopped").apply { initCause(e) }
+                    throw e
+                }
             val retryAfter = response.header("Retry-After")?.toLongOrNull()
             if (!(response.code == 503 && retryAfter != null) && response.code != 429) return response
             response.close()
@@ -481,21 +533,30 @@ class UploadClient(
         }
     }
 
-    private fun fail(response: Response): Nothing = throw refusal(response.code, response.jsonObject())
+    private fun fail(response: Response): Nothing = throw refusal(response, response.jsonObject())
+
+    /** Throws the refusal an empty hash check gets: it has a body, and needs the same rights as an upload. */
+    private fun refusedWithoutBody(status: Int): Nothing {
+        val request = authorized("uploads/check").post("""{"content_hashes":[]}""".toRequestBody(JSON)).build()
+        execute(request).use { response -> if (!response.isSuccessful) fail(response) }
+        throw UploadException.Rejected(status, "Refused by something in front of the server")
+    }
 
     private fun refusal(
-        status: Int,
+        response: Response,
         json: JsonObject?,
     ): UploadException {
+        val status = response.code
         val message = json?.string("error") ?: "HTTP $status"
         val code = json?.string("code")
         // Opening a session sends the reason as the error, with no code.
         val destination = listOfNotNull(code, json?.string("error")).firstOrNull { it in DESTINATION_REASONS }
-        // A 401 or 403 that is not the server's JSON comes from something in front of it (a proxy's own sign-in, a
-        // firewall rule) and says nothing about the account.
+        // A 401 or 403 that is not the server's comes from something in front of it (a proxy's own sign-in, a firewall
+        // rule) and says nothing about the account. The server's 401 is JSON and asks for a Bearer token.
+        val serversOwn401 = json != null && response.header("WWW-Authenticate")?.startsWith("Bearer") == true
         return when {
             status in 300..399 -> UploadException.UnsupportedServer("Redirected ($status)")
-            status == 401 && json != null -> UploadException.AuthRefused(message)
+            status == 401 && serversOwn401 -> UploadException.AuthRefused(message)
             status == 409 && code == "blocked" -> UploadException.Blocked()
             status == 422 && code == "hash_mismatch" -> UploadException.HashMismatch(json.string("content_hash"))
             status == 507 -> UploadException.StorageFull(message)
@@ -509,6 +570,7 @@ class UploadClient(
     private companion object {
         const val BUSY_RETRIES = 5
         const val MAX_BUSY_WAIT_SECONDS = 60L
+        const val MAX_STALLED_PARTS = 3
         val JSON = "application/json".toMediaType()
         val OCTET_STREAM = "application/octet-stream".toMediaType()
         val DESTINATION_REASONS =

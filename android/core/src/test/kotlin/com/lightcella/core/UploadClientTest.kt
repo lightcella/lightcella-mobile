@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.QueueDispatcher
 import mockwebserver3.RecordedRequest
 import mockwebserver3.SocketEffect
 import org.junit.After
@@ -37,9 +38,12 @@ class UploadClientTest {
         )
 
     private val sessionId = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    private val stored = StoredSession(sessionId, "a".repeat(64))
 
     @Before
     fun setUp() {
+        // A request with no answer queued fails at once instead of waiting for the read timeout.
+        (server.dispatcher as QueueDispatcher).setFailFast(true)
         server.start()
         val retries = RunRetries(sleep = { sleeps += it }, random = kotlin.random.Random(1))
         client = UploadClient(server.url("/lc/"), password, lightcellaHttpClient().build(), retries)
@@ -234,10 +238,12 @@ class UploadClientTest {
 
     @Test
     fun tellsTheServersRefusalsApart() {
-        respond(401, """{"error":"Invalid or expired device password"}""")
+        respond(401, """{"error":"Invalid or expired device password"}""", "WWW-Authenticate" to "Bearer")
         assertThrows<UploadException.AuthRefused> { client.upload(Source("abc".toByteArray()), info) }
-        // A proxy's own sign-in page says nothing about the password.
-        respond(401, "<html>Sign in</html>")
+        // A proxy's own sign-in says nothing about the password, even in JSON.
+        respond(401, "<html>Sign in</html>", "WWW-Authenticate" to "Bearer")
+        assertThrows<UploadException.Rejected> { client.upload(Source("abc".toByteArray()), info) }
+        respond(401, """{"error":"Sign in"}""", "WWW-Authenticate" to "Basic realm=\"proxy\"")
         assertThrows<UploadException.Rejected> { client.upload(Source("abc".toByteArray()), info) }
         respond(403, """{"error":"Insufficient permissions"}""")
         assertThrows<UploadException.NotPermitted> { client.upload(Source("abc".toByteArray()), info) }
@@ -354,7 +360,7 @@ class UploadClientTest {
     fun continuesAStoredSession() {
         respond(200, "", "Upload-Offset" to "12", "Upload-Length" to "14", "Upload-Complete" to "?0")
         respond(201, """{"success":true,"duplicate":false}""")
-        client.upload(Source(large), info, sessionId = sessionId)
+        client.upload(Source(large), info, session = stored)
         assertEquals("HEAD", take().method)
         val last = take()
         assertEquals("12", last.headers["Upload-Offset"])
@@ -365,7 +371,8 @@ class UploadClientTest {
     fun aStoredSessionThatIsGoneWithTheFileFiledIsDone() {
         respond(404)
         respond(200, """{"results":{"${"a".repeat(64)}":{"status":"complete"}}}""")
-        assertTrue(client.upload(Source(large), info, sessionId = sessionId).duplicate)
+        // This app most likely sent it: the answer to its last part was lost.
+        assertFalse(client.upload(Source(large), info, session = stored).duplicate)
         assertEquals(2, server.requestCount)
     }
 
@@ -378,14 +385,96 @@ class UploadClientTest {
         partIn(8)
         partIn(12)
         respond(201, """{"success":true,"duplicate":false}""")
-        client.upload(Source(large), info, sessionId = sessionId)
+        client.upload(Source(large), info, session = stored)
         assertEquals(7, server.requestCount)
     }
 
-    @Test
-    fun aSessionWithEveryByteIsLeftForTheNextRun() {
+    private fun sessionHasEveryByte() =
         respond(200, "", "Upload-Offset" to "14", "Upload-Length" to "14", "Upload-Complete" to "?1")
-        assertThrows<UploadException.InProgress> { client.upload(Source(large), info, sessionId = sessionId) }
+
+    @Test
+    fun aSessionWithEveryByteIsDoneOnceTheServerFiledIt() {
+        sessionHasEveryByte()
+        respond(200, """{"results":{"${"a".repeat(64)}":{"status":"complete"}}}""")
+        assertFalse(client.upload(Source(large), info, session = stored).duplicate)
+    }
+
+    @Test
+    fun aGoneSessionOfABlockedFileIsNotSentAgain() {
+        respond(404)
+        respond(200, """{"results":{"${"a".repeat(64)}":{"status":"blocked"}}}""")
+        assertThrows<UploadException.Blocked> { client.upload(Source(large), info, session = stored) }
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun aSessionForOtherBytesIsNotUsed() {
+        sessionCreated()
+        partIn(4)
+        partIn(8)
+        partIn(12)
+        respond(201, """{"success":true,"duplicate":false}""")
+        client.upload(Source(large), info, session = StoredSession(sessionId, "b".repeat(64)))
+        assertEquals("POST", take().method)
+    }
+
+    @Test
+    fun readsTheServersRefusalOfAHeadWhereItHasABody() {
+        respond(401)
+        respond(401, """{"error":"Invalid or expired device password"}""", "WWW-Authenticate" to "Bearer")
+        assertThrows<UploadException.AuthRefused> { client.upload(Source(large), info, session = stored) }
+        assertEquals("HEAD", take().method)
+        assertEquals("/lc/api/v1/uploads/check", take().url.encodedPath)
+    }
+
+    @Test
+    fun readsADestinationRefusalOnTheLastPart() {
+        sessionCreated()
+        partIn(4)
+        partIn(8)
+        partIn(12)
+        respond(404, """{"error":"Upload destination unavailable","code":"target_missing"}""")
+        val e = assertThrows<UploadException.DestinationUnavailable> { client.upload(Source(large), info) }
+        assertEquals("target_missing", e.reason)
+    }
+
+    @Test
+    fun givesUpOnASessionThatDoesNotMove() {
+        sessionCreated()
+        repeat(4) { respond(409, """{"error":"Offset mismatch"}""", "Upload-Offset" to "0") }
+        assertThrows<UploadException.ServerError> { client.upload(Source(large), info) }
+    }
+
+    @Test
+    fun aStopDuringAWholeUploadIsAStop() {
+        var stopped = false
+        val calls = StoppableCalls(lightcellaHttpClient().build()) { stopped }
+        val stoppable =
+            UploadClient(server.url("/lc/"), password, calls, RunRetries(sleep = {}), shouldStop = { stopped })
+        server.enqueue(
+            MockResponse
+                .Builder()
+                .code(201)
+                .body("{}")
+                .onResponseStart(SocketEffect.Stall)
+                .build(),
+        )
+        val worker =
+            Thread {
+                Thread.sleep(200)
+                stopped = true
+                calls.cancel()
+            }
+        worker.start()
+        assertThrows<java.util.concurrent.CancellationException> { stoppable.upload(Source("abc".toByteArray()), info) }
+        worker.join()
+    }
+
+    @Test
+    fun aSessionStillBeingWrittenIsLeftForTheNextRun() {
+        sessionHasEveryByte()
+        respond(200, """{"results":{}}""")
+        assertThrows<UploadException.InProgress> { client.upload(Source(large), info, session = stored) }
 
         sessionCreated()
         respond(409, """{"error":"Another request is writing this upload"}""")
@@ -402,7 +491,7 @@ class UploadClientTest {
         partIn(8)
         partIn(12)
         respond(201, """{"success":true,"duplicate":false}""")
-        client.upload(Source(large), info, sessionId = "../x")
+        client.upload(Source(large), info, session = StoredSession("../x", "a".repeat(64)))
         take()
         assertEquals("POST", take().method)
     }
