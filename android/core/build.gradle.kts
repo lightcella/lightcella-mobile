@@ -18,7 +18,10 @@ java {
 }
 
 dependencies {
+    api(libs.okhttp)
+    implementation(libs.serialization.json)
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
 }
 
 // Test vectors shared with the server, at the repository root so the iOS app can use them too.

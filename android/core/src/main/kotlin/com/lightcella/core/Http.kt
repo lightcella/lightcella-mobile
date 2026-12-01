@@ -1,0 +1,53 @@
+package com.lightcella.core
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import java.util.concurrent.TimeUnit
+
+/**
+ * The base of every client that talks to a Lightcella server. Redirects are not followed, since the calls carry a
+ * password and a redirect may lead it elsewhere. OkHttp's own resend after a connection failure is off: it would send
+ * a whole upload again, which the retry rules of the upload client forbid.
+ */
+fun lightcellaHttpClient(): OkHttpClient.Builder =
+    OkHttpClient
+        .Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+
+/** Larger answers are not the server's: none of its JSON answers to this app comes near it. */
+internal const val MAX_JSON_BYTES = 64 * 1024L
+
+/** The body as a JSON object; null when it is not one or is over [MAX_JSON_BYTES]. Consumes the body. */
+internal fun Response.jsonObject(): JsonObject? {
+    val source = body.source()
+    if (source.request(MAX_JSON_BYTES + 1)) return null
+    return try {
+        Json.parseToJsonElement(source.readUtf8()) as? JsonObject
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
+
+internal fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
+
+internal fun JsonObject.primitive(key: String): JsonPrimitive? =
+    (this[key] as? JsonPrimitive)?.takeUnless {
+        it is JsonNull
+    }
+
+internal fun JsonObject.string(key: String): String? = primitive(key)?.takeIf { it.isString }?.content
+
+internal fun JsonObject.long(key: String): Long? = primitive(key)?.takeUnless { it.isString }?.longOrNull
+
+internal fun JsonObject.int(key: String): Int? = primitive(key)?.takeUnless { it.isString }?.intOrNull
