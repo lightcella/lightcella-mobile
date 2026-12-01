@@ -310,6 +310,8 @@ class HomeViewModel(
                     app.credentials.clear()
                     app.store.reset()
                     app.status.clear()
+                    // Connecting again sets the phone up again.
+                    _ready.value = false
                 }
                 Notifications.update(app, null, 0, 0)
             }

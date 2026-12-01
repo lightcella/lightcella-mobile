@@ -112,6 +112,16 @@ class Status(
     fun stopListening(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
         prefs.unregisterOnSharedPreferenceChangeListener(listener)
 
+    /** [startRequested] went to the user-initiated job, which does not outlive a reboot, rather than to the queue. */
+    var startByJob: Boolean
+        get() = prefs.getBoolean("start_by_job", false)
+        set(value) = prefs.edit { putBoolean("start_by_job", value) }
+
+    /** Runs in a row that could not read the stored password: a Keystore that fails once, or one that lost the key. */
+    var keystoreFailures: Int
+        get() = prefs.getInt("keystore_failures", 0)
+        set(value) = prefs.edit { putInt("keystore_failures", value) }
+
     var useMobileData: Boolean
         get() = prefs.getBoolean("mobile_data", false)
         set(value) = prefs.edit { putBoolean("mobile_data", value) }

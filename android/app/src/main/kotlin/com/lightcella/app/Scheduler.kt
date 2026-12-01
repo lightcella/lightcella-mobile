@@ -107,8 +107,9 @@ object Scheduler {
 
     fun resume(context: Context) {
         (context.applicationContext as LightcellaApp).status.paused = false
-        // Queued after a run that is still stopping, rather than noted for it: a stopped run starts no other.
-        enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        // Queued now, rather than noted for a run that is still stopping: a stopped run starts no other. Replacing
+        // also drops a run left waiting for its hour.
+        enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.REPLACE)
         BackupTile.refresh(context)
     }
 
@@ -130,7 +131,18 @@ object Scheduler {
         byUser: Boolean,
     ) {
         if ((context.applicationContext as LightcellaApp).status.paused) return
-        enqueueBackup(context, delayMinutes = if (byUser) 60 else 0, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        if (byUser) {
+            enqueueBackup(context, delayMinutes = 60, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        } else {
+            // In place of a run waiting for its hour, which would otherwise hold this one back.
+            enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.REPLACE)
+        }
+    }
+
+    /** A run as soon as the constraints allow, unless one is already queued or going: that one will do. */
+    fun ensureScheduled(context: Context) {
+        if ((context.applicationContext as LightcellaApp).status.paused) return
+        enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.KEEP)
     }
 
     /** The next run after this one: at once when photos changed meanwhile, else in an hour for the files waiting. */
@@ -184,7 +196,8 @@ object Scheduler {
         val status = (context.applicationContext as LightcellaApp).status
         if (Backup.active.value || status.paused) return
         status.startRequested = true
-        if (scheduleUserJob(context, status)) return
+        status.startByJob = scheduleUserJob(context, status)
+        if (status.startByJob) return
         val request =
             OneTimeWorkRequestBuilder<BackupWorker>()
                 .setConstraints(constraints(status, manual = true))

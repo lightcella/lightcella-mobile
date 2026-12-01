@@ -22,7 +22,9 @@ class LightcellaApp :
         // No Keystore here: this runs on the main thread at every start, background ones included.
         if (credentials.exists() && status.setupDone) Scheduler.arm(this)
         // Back up now's job does not outlive a reboot; the request it was for would show as starting for ever.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && status.startRequested &&
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            status.startRequested &&
+            status.startByJob &&
             getSystemService(JobScheduler::class.java).getPendingJob(Scheduler.JOB_ID) == null
         ) {
             status.startRequested = false

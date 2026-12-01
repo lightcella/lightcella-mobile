@@ -31,6 +31,8 @@ class BackupJobService : JobService() {
     override fun onStopJob(params: JobParameters): Boolean {
         (application as LightcellaApp).status.lastStopReason = stopReasonName(params.stopReason)
         signal?.stop()
+        // Stopped by the app itself (pause, a settings change, disconnect): that has seen to the queue already.
+        if (params.stopReason == JobParameters.STOP_REASON_CANCELLED_BY_APP) return false
         // What is left goes with the queue, from where the server says it stopped.
         Scheduler.afterJobStopped(
             applicationContext,

@@ -50,6 +50,9 @@ object Backup {
     /** [Status.lastStopReason] when the server could not be reached: the next try is the hourly one. */
     const val UNREACHABLE = "unreachable"
 
+    /** Hourly runs in a row that may fail to read the password before the phone is told to connect again. */
+    private const val KEYSTORE_TRIES = 24
+
     private val running = ReentrantLock()
     private val _active = MutableStateFlow(false)
 
@@ -93,14 +96,21 @@ object Backup {
         val app = context.applicationContext as LightcellaApp
         try {
             if (!canReadMedia(app) || !app.status.setupDone) return
+            val before = app.store.count(BackupState.PENDING)
             val scanner = MediaScanner(app)
             MediaSync(app.store, scanner.indexVersion(), scanner.incremental, System.currentTimeMillis() / 1000)
                 .sync(scanner.mountedVolumes(), scanner::scan)
+            // New photos it found (taken while the phone kept the app from running) need a run. Not when Back up
+            // now is on its way, nor when the server already said no; and never in place of a run already queued.
+            val status = app.status
+            if (app.store.count(BackupState.PENDING) > before && !status.startRequested &&
+                status.problem?.urgent != true
+            ) {
+                Scheduler.ensureScheduled(app)
+            }
         } finally {
             running.unlock()
         }
-        // Photos it found waiting (taken while the phone kept the app from running) get a run of their own.
-        if (app.store.count(BackupState.PENDING) > 0) Scheduler.backupSoon(app)
     }
 
     /** Runs [block] with no backup run going, as forgetting the connection needs. */
@@ -120,9 +130,21 @@ object Backup {
     ): RunOutcome {
         val app = context as LightcellaApp
         val status = app.status
-        // A Keystore that fails now and then: the hourly retry tries again, as long as there is a password at all.
-        val connection =
-            app.credentials.load() ?: return if (app.credentials.exists()) RunOutcome.PENDING else RunOutcome.BLOCKED
+        // A Keystore that fails now and then: the hourly retry tries again. One that keeps failing for a day has
+        // lost the key, and the phone must connect again.
+        val connection = app.credentials.load()
+        if (connection == null) {
+            if (!app.credentials.exists()) return RunOutcome.BLOCKED
+            status.keystoreFailures += 1
+            return if (status.keystoreFailures >=
+                KEYSTORE_TRIES
+            ) {
+                problem(app, Problem.DISCONNECTED)
+            } else {
+                RunOutcome.PENDING
+            }
+        }
+        status.keystoreFailures = 0
         val now = System.currentTimeMillis()
         if (!canReadMedia(context)) return problem(app, Problem.NO_PERMISSION)
 
