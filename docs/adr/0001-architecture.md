@@ -113,7 +113,7 @@ server whether it can pair; it tries.
 ### 5. Uploading
 
 - Files are hashed on the phone, asked about in batches (`/uploads/check`, at most 100 hashes), and sent if neither
-  `complete` nor `blocked`. Newest first, by date taken.
+  `complete` nor `blocked`. Newest first, by date taken. Empty files are skipped: the server refuses them.
 - A file up to `max_single_request_size` is sent whole; a larger one as a session in `recommended_chunk_size` parts,
   resumed from the server's offset. The session id and the returned `photo_id` are stored per item.
 - `device_folder` is sent when `capabilities.features` lists it.
@@ -132,8 +132,8 @@ server whether it can pair; it tries.
   - A file that fails five runs is marked failed, and tried again after a week or when the server version or the
     password changes.
 - Clients that carry a credential do not follow redirects. JSON answers are read up to 64 KiB. Capability values
-  that are missing or not positive mean an unsupported server; large ones are clamped. A `staging_id` must match
-  `[A-Za-z0-9_-]{1,128}`. Screens show the app's own messages, not the server's text.
+  that are missing or not positive mean an unsupported server; large ones are clamped. A `staging_id` must be a
+  lowercase UUID, as the server makes them. Screens show the app's own messages, not the server's text.
 
 ### 6. When it runs
 
