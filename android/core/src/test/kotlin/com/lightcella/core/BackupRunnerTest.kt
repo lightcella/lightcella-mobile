@@ -1,0 +1,222 @@
+package com.lightcella.core
+
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.QueueDispatcher
+import mockwebserver3.SocketEffect
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.IOException
+
+class BackupRunnerTest {
+    private val server = MockWebServer()
+    private val store = MemoryStore()
+    private val files = mutableMapOf<Long, ByteArray>()
+    private var now = 1_000_000L
+    private lateinit var runner: BackupRunner
+
+    private val info = ServerInfo("0.4.0", 1000, 1000, 4, 100, setOf(".jpg"), setOf("device_folder"))
+
+    @Before
+    fun setUp() {
+        (server.dispatcher as QueueDispatcher).setFailFast(true)
+        server.start()
+        val client =
+            UploadClient(server.url("/"), "lcdav_x", lightcellaHttpClient().build(), RunRetries(sleep = {}))
+        val reader = MediaReader { files[it.mediaId]?.let(::ByteArrayInputStream) ?: throw IOException("gone") }
+        runner = BackupRunner(store, reader, client, "server-1", clock = { now }, shouldStop = { false })
+    }
+
+    @After
+    fun tearDown() = server.close()
+
+    private fun add(
+        id: Long,
+        bytes: String = "photo $id",
+        name: String = "IMG_$id.jpg",
+        folder: Long = 1,
+    ) {
+        files[id] = bytes.toByteArray()
+        val media =
+            ScannedMedia(
+                id,
+                "external_primary",
+                folder,
+                "Camera",
+                false,
+                name,
+                1000,
+                id * 1000,
+                id,
+                bytes.length.toLong(),
+            )
+        store.save(BackupRecord(media, firstSeenAt = 0))
+    }
+
+    private fun hashOf(id: Long) = ContentHash.of(ByteArrayInputStream(files[id]))
+
+    private fun respond(
+        code: Int,
+        body: String = "",
+    ) = server.enqueue(
+        MockResponse
+            .Builder()
+            .code(code)
+            .body(body)
+            .build(),
+    )
+
+    private fun checkSays(vararg statuses: Pair<Long, String>) =
+        respond(
+            200,
+            statuses.joinToString(",", """{"results":{""", "}}") { (id, s) -> """"${hashOf(id)}":{"status":"$s"}""" },
+        )
+
+    private fun connected() = respond(200, """{"api_contract":1}""")
+
+    private fun state(id: Long) = store.find(id)!!.state
+
+    @Test
+    fun sendsWhatTheServerLacksNewestFirst() {
+        add(1)
+        add(2)
+        add(3)
+        checkSays(1L to "complete", 3L to "blocked")
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertTrue(runner.run(info))
+
+        assertEquals(BackupState.UPLOADED, state(1))
+        assertEquals(BackupState.UPLOADED, state(2))
+        assertEquals(9L, store.find(2)!!.photoId)
+        assertEquals(BackupState.BLOCKED, state(3))
+        // The check lists the newest first.
+        val check = server.takeRequest().body!!.utf8()
+        assertTrue(check.indexOf(hashOf(3)) < check.indexOf(hashOf(1)))
+        assertEquals("IMG_2.jpg", server.takeRequest().url.queryParameter("original_filename"))
+    }
+
+    @Test
+    fun leavesOutWhatTheRulesLeaveOut() {
+        add(1, folder = 2)
+        store.saveRule(2, FolderRule.Off)
+        assertTrue(runner.run(info))
+        assertEquals(BackupState.EXCLUDED, state(1))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun failsWhatTheServerCannotTake() {
+        add(1, name = "notes.txt")
+        add(2, bytes = "")
+        add(3, bytes = "x".repeat(1001))
+        assertTrue(runner.run(info))
+        assertEquals(BackupState.FAILED, state(1))
+        assertEquals(BackupState.FAILED, state(2))
+        assertEquals("Empty file", store.find(2)!!.error)
+        assertEquals(BackupState.FAILED, state(3))
+    }
+
+    @Test
+    fun aFileThatCannotBeReadFailsAfterFiveRuns() {
+        add(1)
+        files.remove(1L)
+        repeat(4) {
+            runner.run(info)
+            assertEquals(BackupState.PENDING, state(1))
+        }
+        runner.run(info)
+        assertEquals(BackupState.FAILED, state(1))
+        // Nothing could be hashed, so nothing was asked.
+        assertEquals(0, server.requestCount)
+        // Tried again a week later.
+        now += 7 * 24 * 3600 + 1
+        files[1L] = "photo 1".toByteArray()
+        checkSays(1L to "complete")
+        runner.run(info)
+        assertEquals(BackupState.UPLOADED, state(1))
+    }
+
+    @Test
+    fun threeRefusalsInARowEndTheRunWithoutCountingAgainstTheFiles() {
+        for (id in 1L..4L) add(id)
+        checkSays()
+        repeat(3) {
+            respond(413, "<html>Request too large</html>")
+            connected()
+            respond(200, CAPABILITIES)
+        }
+        assertThrowsRejected { runner.run(info) }
+        // Three were tried and refused; the fourth was not reached.
+        for (id in 1L..4L) assertEquals(0, store.find(id)!!.attempts)
+        assertEquals(10, server.requestCount)
+    }
+
+    @Test
+    fun aNetworkErrorEndsTheRunAndKeepsTheFilePending() {
+        add(1)
+        checkSays()
+        server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build())
+        try {
+            runner.run(info)
+            throw AssertionError("Expected an IOException")
+        } catch (_: IOException) {
+        }
+        assertEquals(BackupState.PENDING, state(1))
+        assertEquals(0, store.find(1)!!.attempts)
+    }
+
+    @Test
+    fun aBlockedFileIsAskedAboutAgainADayLater() {
+        add(1)
+        store.save(store.find(1)!!.copy(state = BackupState.BLOCKED, contentHash = hashOf(1), size = 7))
+        store.blockedCheckedAt = now
+        assertTrue(runner.run(info))
+        assertEquals(0, server.requestCount)
+
+        now += 24 * 3600
+        checkSays()
+        checkSays(1L to "complete")
+        assertTrue(runner.run(info))
+        assertEquals(BackupState.UPLOADED, state(1))
+    }
+
+    @Test
+    fun stopsBeforeTheNextFile() {
+        add(1)
+        val stopping =
+            BackupRunner(
+                store,
+                { ByteArrayInputStream(files[it.mediaId]) },
+                UploadClient(server.url("/"), "lcdav_x", lightcellaHttpClient().build(), RunRetries(sleep = {})),
+                "server-1",
+                clock = { now },
+                shouldStop = { true },
+            )
+        assertFalse(stopping.run(info))
+        assertNull(store.find(1)!!.contentHash)
+    }
+
+    private fun assertThrowsRejected(block: () -> Unit) {
+        try {
+            block()
+        } catch (_: UploadException.Rejected) {
+            return
+        }
+        throw AssertionError("Expected a refusal")
+    }
+
+    private companion object {
+        const val CAPABILITIES =
+            """{"server_version":"0.4.0","api":{"upload":1},
+               "content_hash":{"algorithm":"sha256-leaves","leaf_size":4194304},
+               "upload":{"max_file_size":1000,"max_single_request_size":1000,"max_chunk_size":4,
+                         "recommended_chunk_size":4,"check_max_hashes":100},
+               "features":[],"extensions":{"image":[".jpg"]}}"""
+    }
+}

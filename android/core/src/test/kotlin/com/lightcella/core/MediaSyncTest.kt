@@ -1,0 +1,121 @@
+package com.lightcella.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MediaSyncTest {
+    private val store = MemoryStore()
+    private val mounted = setOf("external_primary")
+
+    private fun item(
+        id: Long,
+        generation: Long = id,
+        name: String = "IMG_$id.jpg",
+        size: Long = 100,
+        mtime: Long = 1000,
+        folder: Long = 1,
+        volume: String = "external_primary",
+    ) = ScannedMedia(id, volume, folder, "Camera", false, name, mtime, takenMillis = id * 1000, generation, size)
+
+    private fun sync(
+        vararg items: ScannedMedia,
+        now: Long = 100_000,
+        index: String = "v1",
+        incremental: Boolean = true,
+    ): Long? {
+        var asked: Long? = null
+        MediaSync(store, index, incremental, now).sync(mounted) { since ->
+            asked = since
+            items.filter { it.generation > since }
+        }
+        return asked
+    }
+
+    private fun hashed(id: Long) =
+        store.save(store.find(id)!!.copy(state = BackupState.UPLOADED, contentHash = "h$id", size = 100))
+
+    @Test
+    fun storesNewItemsAsTheRulesSay() {
+        store.saveRule(2, FolderRule.Off)
+        sync(item(1), item(2, folder = 2))
+        assertEquals(BackupState.PENDING, store.find(1)!!.state)
+        assertEquals(BackupState.EXCLUDED, store.find(2)!!.state)
+        assertEquals(100_000L, store.find(1)!!.firstSeenAt)
+    }
+
+    @Test
+    fun listsOnlyWhatChangedWithinADay() {
+        sync(item(1), item(2))
+        assertEquals(2L, sync(item(1), item(2), item(3), now = 100_100))
+        assertEquals(3, store.records.size)
+        // A day later, the whole index again.
+        assertEquals(0L, sync(item(1), item(2), item(3), now = 100_000 + 24 * 3600 + 1))
+    }
+
+    @Test
+    fun keepsTheHashWhenOnlyMetadataChanged() {
+        sync(item(1))
+        hashed(1)
+        sync(item(1, generation = 5), now = 100_100)
+        val record = store.find(1)!!
+        assertEquals(BackupState.UPLOADED, record.state)
+        assertEquals("h1", record.contentHash)
+        assertEquals(5L, record.media.generation)
+    }
+
+    @Test
+    fun keepsTheHashOfARenamedItem() {
+        sync(item(1))
+        hashed(1)
+        sync(item(1, generation = 5, name = "renamed.jpg"), now = 100_100)
+        assertEquals("h1", store.find(1)!!.contentHash)
+        assertEquals("renamed.jpg", store.find(1)!!.media.name)
+    }
+
+    @Test
+    fun sendsAnItemAgainWhenItsBytesChanged() {
+        sync(item(1))
+        hashed(1)
+        sync(item(1, generation = 5, size = 200), now = 100_100)
+        val record = store.find(1)!!
+        assertEquals(BackupState.PENDING, record.state)
+        assertNull(record.contentHash)
+        // Still the item first seen then, for a From now on rule.
+        assertEquals(100_000L, record.firstSeenAt)
+    }
+
+    @Test
+    fun dropsItemsGoneFromAMountedVolumeOnly() {
+        sync(item(1), item(2, volume = "sdcard"))
+        sync(now = 200_000)
+        assertNull(store.find(1))
+        assertEquals(setOf(2L), store.records.keys)
+    }
+
+    @Test
+    fun followsAFileToANewIdInAnotherIndex() {
+        sync(item(1), item(2))
+        hashed(1)
+        // The index was rebuilt: the same file under id 7, and id 2 is another file now.
+        sync(
+            item(7, generation = 1, name = "IMG_1.jpg"),
+            item(2, generation = 2, name = "other.jpg"),
+            index = "v2",
+            now = 100_100,
+        )
+        assertNull(store.find(1))
+        assertEquals("h1", store.find(7)!!.contentHash)
+        assertEquals(BackupState.UPLOADED, store.find(7)!!.state)
+        assertEquals(BackupState.PENDING, store.find(2)!!.state)
+        assertEquals("other.jpg", store.find(2)!!.media.name)
+    }
+
+    @Test
+    fun withoutGenerationsListsEverythingEachTime() {
+        sync(item(1), incremental = false)
+        assertEquals(0L, sync(item(1), item(2), incremental = false, now = 100_100))
+        assertTrue(store.find(2) != null)
+    }
+}

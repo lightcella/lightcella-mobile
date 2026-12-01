@@ -1,0 +1,359 @@
+package com.lightcella.core
+
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.CancellationException
+
+/**
+ * Reads an item's original bytes. Opening or reading may throw IOException, SecurityException or
+ * UnsupportedOperationException: the item is gone, its volume is not mounted, or access to it was refused.
+ */
+fun interface MediaReader {
+    fun open(media: ScannedMedia): InputStream
+}
+
+/**
+ * The device could not hand over an item's bytes. An IOException so that it passes through the HTTP client, which
+ * reads the file while sending it, but never a failure of the network: that is any other one.
+ */
+class MediaReadException(
+    cause: Exception,
+) : IOException(cause.toString(), cause)
+
+/**
+ * Sends what is pending in the store, newest first: hashes each item, asks the server which hashes it lacks, and
+ * uploads those, resuming a file that was interrupted. Nothing is ever deleted on either side.
+ *
+ * A file that cannot be read, or that the server will not take while it goes on answering, is left pending and the
+ * run goes on with the next one; after [MAX_ATTEMPTS] such runs it is FAILED. [SYSTEMIC_REFUSALS] files refused one
+ * after the other are not about those files (a proxy that takes no upload, a server that cannot store any): the run
+ * ends there and none of them is counted.
+ */
+class BackupRunner(
+    private val store: BackupStore,
+    private val media: MediaReader,
+    private val client: UploadClient,
+    /** Changes when the server address or the device password does. */
+    private val credentialsId: String,
+    /** Seconds since the epoch. */
+    private val clock: () -> Long,
+    /** Asked before each file and while one is hashed. Give [client] the same one. */
+    private val shouldStop: () -> Boolean,
+    /** Files waiting to be sent are sent before the next one is hashed once they add up to this many bytes. */
+    private val sendAfterBytes: Long = 256L shl 20,
+) {
+    /** Refused since the last file the server took, and not counted against the file yet. */
+    private val refusedInARow = mutableListOf<Pair<BackupRecord, UploadException>>()
+
+    /**
+     * Sends to the server [info] came from. [recheckBlocked] asks about the BLOCKED items now, not only once a day.
+     *
+     * Returns false when stopped before the end. A failure that ends the run is thrown: an [UploadException] about
+     * the server or the account rather than one file, or an IOException when the server cannot be reached.
+     */
+    fun run(
+        info: ServerInfo,
+        recheckBlocked: Boolean = false,
+    ): Boolean {
+        refusedInARow.clear()
+        val finished =
+            try {
+                retryFailed(info)
+                recheckBlocked(info, recheckBlocked)
+                sendPending(info)
+            } catch (_: CancellationException) {
+                false
+            }
+        countRefusals()
+        return finished
+    }
+
+    private fun sendPending(info: ServerInfo): Boolean {
+        val rules = store.rules()
+        val default = store.defaultRule()
+        var after: RecordCursor? = null
+        // Each pending record is visited once per run, so a file that fails the same way every time cannot spin it.
+        while (true) {
+            val batch = store.inState(BackupState.PENDING, after, minOf(BATCH, info.checkMaxHashes))
+            if (batch.isEmpty()) return true
+            after = batch.last().let { RecordCursor(it.media.takenMillis, it.mediaId) }
+
+            val hashed = mutableListOf<BackupRecord>()
+            for (record in batch) {
+                if (shouldStop()) return false
+                // Rules decide at send time too: a record may be PENDING from before a rule changed.
+                val ruled = record.ruledBy(rules[record.media.folderId] ?: default)
+                if (ruled.state != BackupState.PENDING) {
+                    store.save(ruled)
+                    continue
+                }
+                // A stop while a long file is hashed loses that hash only: what was ready before it has gone out.
+                if (record.contentHash == null &&
+                    hashed.sumOf { it.size!! } + record.media.scannedSize > sendAfterBytes
+                ) {
+                    send(hashed, info)
+                    hashed.clear()
+                }
+                prepare(record, info)?.let(hashed::add)
+            }
+            send(hashed, info)
+        }
+    }
+
+    private fun send(
+        hashed: List<BackupRecord>,
+        info: ServerInfo,
+    ) {
+        // A file with a session is part way to the server, which does not know its hash yet.
+        val check = client.check(hashed.filter { it.sessionId == null }.mapNotNull { it.contentHash }, info)
+        for (record in hashed) {
+            if (shouldStop()) throw CancellationException()
+            when (record.contentHash) {
+                in check.present -> store.save(uploaded(record, photoId = null))
+                in check.blocked -> store.save(blocked(record))
+                else -> upload(record, info)
+            }
+        }
+    }
+
+    /**
+     * Asks the server once a day, and when [force]d, whether it still refuses the BLOCKED items. The ones it no longer
+     * refuses are PENDING again and go through the run like any other.
+     */
+    private fun recheckBlocked(
+        info: ServerInfo,
+        force: Boolean,
+    ) {
+        val now = clock()
+        val last = store.blockedCheckedAt
+        // A time that lies ahead is one from a clock that was wrong.
+        if (!force && last != null && now - last in 0 until BLOCKED_RECHECK_SECONDS) return
+        var after: RecordCursor? = null
+        while (true) {
+            val batch = store.inState(BackupState.BLOCKED, after, info.checkMaxHashes)
+            if (batch.isEmpty()) break
+            after = batch.last().let { RecordCursor(it.media.takenMillis, it.mediaId) }
+            val stillBlocked = client.check(batch.mapNotNull { it.contentHash }, info).blocked
+            batch
+                .filter {
+                    it.contentHash !in stillBlocked
+                }.forEach { store.save(it.copy(state = BackupState.PENDING, error = null)) }
+        }
+        store.blockedCheckedAt = now
+    }
+
+    /**
+     * What a file was refused for may not hold on another server version or with another password, so a change of
+     * either gives every FAILED record a new try. Without one they get it once a week.
+     */
+    private fun retryFailed(info: ServerInfo) {
+        val server = "${info.serverVersion} $credentialsId"
+        val now = clock()
+        store.retryFailed(recent = if (store.server == server) now - RETRY_FAILED_SECONDS..now else LongRange.EMPTY)
+        store.server = server
+    }
+
+    /** The record with its hash, or null when it cannot be sent now (and the store says why). */
+    private fun prepare(
+        record: BackupRecord,
+        info: ServerInfo,
+    ): BackupRecord? {
+        if (!info.accepts(record.media.name)) return fail(record, "The server does not take this file type")
+        // Before it is read: hashing a file that long can take a whole run.
+        if (record.media.scannedSize > info.maxFileSize) return fail(record, "Larger than the server accepts")
+        val hashed = if (record.contentHash != null) record else hash(record) ?: return null
+        return when {
+            hashed.size == 0L -> fail(hashed, "Empty file")
+            hashed.size!! > info.maxFileSize -> fail(hashed, "Larger than the server accepts")
+            else -> hashed.also { if (it !== record) store.save(it) }
+        }
+    }
+
+    private fun open(record: BackupRecord): InputStream = reading { MediaStream(media.open(record.media), shouldStop) }
+
+    /** Null, with the try counted, when the item cannot be read. */
+    private fun hash(record: BackupRecord): BackupRecord? =
+        try {
+            open(record).use { input ->
+                val hash = ContentHash.of(input)
+                record.copy(contentHash = hash, size = (input as MediaStream).count, sessionId = null)
+            }
+        } catch (e: MediaReadException) {
+            skip(record, e)
+            null
+        }
+
+    private fun upload(
+        record: BackupRecord,
+        info: ServerInfo,
+        mismatched: Boolean = false,
+    ) {
+        val source =
+            object : UploadSource {
+                override val filename = record.media.name
+                override val size = record.size!!
+                override val contentHash = record.contentHash!!
+                override val mtimeSeconds = record.media.mtimeSeconds
+                override val deviceFolder = record.media.folderName
+
+                override fun open() = open(record)
+            }
+        // With the session's id once there is one.
+        var current = record
+        try {
+            val uploaded =
+                client.upload(
+                    source,
+                    info,
+                    record.sessionId?.let { StoredSession(it, source.contentHash) },
+                    onSession = {
+                        current =
+                            record.copy(sessionId = it).also(store::save)
+                    },
+                )
+            store.save(uploaded(record, uploaded.photoId))
+            // The server takes uploads, so what it refused before this was about those files.
+            countRefusals()
+        } catch (e: MediaReadException) {
+            // What the server has of it stays there to go on with.
+            skip(current, e)
+        } catch (_: SourceChangedException) {
+            hash(record)?.let(store::save)
+        } catch (_: UploadException.HashMismatch) {
+            // The file changed after it was hashed: sent again under its new hash on the next run. If it still hashes
+            // the same here, the bytes may have been damaged on the way, so it is sent once more; a second mismatch
+            // means client and server disagree about this file.
+            val again = hash(record) ?: return
+            when {
+                again.contentHash != record.contentHash -> store.save(again)
+                mismatched -> fail(record, "The server computed another hash for this file, twice")
+                else -> upload(again, info, mismatched = true)
+            }
+        } catch (_: UploadException.Blocked) {
+            // About this file only, so it is neither a refusal that could end the run nor a failed try.
+            store.save(blocked(record))
+        } catch (_: UploadException.InProgress) {
+            // The server is busy with an earlier send of this file. The next run asks again.
+        } catch (e: UploadException.ServerError) {
+            refused(current, e)
+        } catch (e: UploadException.Rejected) {
+            // Not a verdict on the file: a proxy in front of the server answers 4xx too (413 above its own limit), and
+            // what the server itself refuses a file for is known from its limits before anything is sent.
+            refused(current, e)
+        }
+    }
+
+    /**
+     * The server answered and did not take the file. That is the file's fault only if the server still answers at all:
+     * when it does not, asking ends the run with the file as it was. Otherwise the next try starts clean, without the
+     * session.
+     */
+    private fun refused(
+        record: BackupRecord,
+        refusal: UploadException,
+    ) {
+        client.connect()
+        val clean = record.copy(sessionId = null, error = refusal.message)
+        store.save(clean)
+        refusedInARow += clean to refusal
+        if (refusedInARow.size >= SYSTEMIC_REFUSALS) {
+            refusedInARow.clear()
+            throw refusal
+        }
+    }
+
+    private fun countRefusals() {
+        refusedInARow.forEach { (record, refusal) -> skip(record, refusal) }
+        refusedInARow.clear()
+    }
+
+    private fun blocked(record: BackupRecord) =
+        record.copy(state = BackupState.BLOCKED, sessionId = null, error = null, attempts = 0)
+
+    private fun uploaded(
+        record: BackupRecord,
+        photoId: Long?,
+    ) = record.copy(
+        state = BackupState.UPLOADED,
+        sessionId = null,
+        photoId = photoId ?: record.photoId,
+        error = null,
+        attempts = 0,
+    )
+
+    /** Leaves the file for the next run, unless it has had [MAX_ATTEMPTS] of them. */
+    private fun skip(
+        record: BackupRecord,
+        cause: Exception,
+    ) {
+        val attempts = record.attempts + 1
+        if (attempts >=
+            MAX_ATTEMPTS
+        ) {
+            fail(record, cause.message)
+        } else {
+            store.save(record.copy(error = cause.message, attempts = attempts))
+        }
+    }
+
+    private fun fail(
+        record: BackupRecord,
+        error: String?,
+    ): BackupRecord? {
+        store.save(
+            record.copy(state = BackupState.FAILED, sessionId = null, error = error, attempts = 0, failedAt = clock()),
+        )
+        return null
+    }
+
+    private companion object {
+        const val BATCH = 100
+        const val SYSTEMIC_REFUSALS = 3
+        const val MAX_ATTEMPTS = 5
+        const val BLOCKED_RECHECK_SECONDS = 24 * 3600L
+        const val RETRY_FAILED_SECONDS = 7 * 24 * 3600L
+    }
+}
+
+private inline fun <T> reading(read: () -> T): T =
+    try {
+        read()
+    } catch (e: Exception) {
+        if (e is IOException || e is SecurityException ||
+            e is UnsupportedOperationException
+        ) {
+            throw MediaReadException(e)
+        } else {
+            throw e
+        }
+    }
+
+/** [input], with its failures told apart from the network's, its bytes counted, and a stop checked at each read. */
+private class MediaStream(
+    private val input: InputStream,
+    private val shouldStop: () -> Boolean,
+) : InputStream() {
+    var count = 0L
+        private set
+
+    override fun read(): Int {
+        val b = reading { input.read() }
+        if (b >= 0) count++
+        return b
+    }
+
+    override fun read(
+        buffer: ByteArray,
+        offset: Int,
+        length: Int,
+    ): Int {
+        if (shouldStop()) throw CancellationException("Stopped while reading")
+        val read = reading { input.read(buffer, offset, length) }
+        if (read > 0) count += read
+        return read
+    }
+
+    override fun skip(count: Long) = reading { input.skip(count) }
+
+    override fun close() = reading { input.close() }
+}

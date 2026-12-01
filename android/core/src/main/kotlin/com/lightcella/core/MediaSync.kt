@@ -1,0 +1,89 @@
+package com.lightcella.core
+
+/**
+ * Keeps the store in step with the device's media index.
+ *
+ * Where the index numbers its changes ([incremental], Android 11+) a scan lists only what changed since the last one.
+ * That cannot show an item that went away, or one an earlier scan never saw, so the index is listed in full when it
+ * is another index than last time ([indexVersion] changed: ids and generations start over) and otherwise once a day.
+ * A full listing drops the records of items that are gone from a mounted volume, and keeps what is known of the others,
+ * hashes included.
+ *
+ * [now] is in seconds since the epoch.
+ */
+class MediaSync(
+    private val store: BackupStore,
+    indexVersion: String,
+    private val incremental: Boolean,
+    private val now: Long,
+) {
+    private val indexVersion = "$indexVersion ${if (incremental) "generations" else "dates"}"
+
+    /**
+     * [scan] lists the items whose generation is above the one it is given: all of them for 0. [mountedVolumes] are the
+     * volumes it could read; records on the others are kept as they are.
+     */
+    fun sync(
+        mountedVolumes: Set<String>,
+        scan: (changedSince: Long) -> List<ScannedMedia>,
+    ) {
+        val previous = store.scanPosition()?.takeIf { it.indexVersion == indexVersion }
+        // A time of the last full listing that lies ahead is one from a clock that was wrong.
+        val full = !incremental || previous == null || now - previous.fullScanAt !in 0..FULL_SCAN_SECONDS
+        val items = scan(if (full) 0 else previous.generation)
+
+        val known = if (full) store.all() else items.mapNotNull { store.find(it.mediaId) }.associateBy { it.mediaId }
+        // In another index (below Android 10 after a rebuild, or a new MediaStore) ids may have moved to other files:
+        // a record is the item's only if its name, size and modification time match, under whatever id it had.
+        val sameFile = if (previous == null) known.values.groupBy { it.media.fileKey() } else emptyMap()
+        val rules = store.rules()
+        val default = store.defaultRule()
+        val changed =
+            items.mapNotNull { item ->
+                val byId = known[item.mediaId]
+                val record = if (previous != null) byId else sameFile[item.fileKey()]?.firstOrNull() ?: byId
+                when {
+                    record == null -> {
+                        BackupRecord(item, firstSeenAt = now).ruledBy(rules[item.folderId] ?: default)
+                    }
+
+                    record.media == item -> {
+                        null
+                    }
+
+                    // A changed favourite or tag, or a column filled in by an update, leaves the bytes as they were.
+                    record.media.fileKey() == item.fileKey() ||
+                        (
+                            previous != null &&
+                                record.media.scannedSize == item.scannedSize &&
+                                record.media.mtimeSeconds == item.mtimeSeconds
+                        ) -> {
+                        record.copy(media = item)
+                    }
+
+                    else -> {
+                        BackupRecord(
+                            item,
+                            firstSeenAt = record.firstSeenAt,
+                        ).ruledBy(rules[item.folderId] ?: default)
+                    }
+                }
+            }
+        // A record carried to another id leaves its old one, unless that id was listed again.
+        val listed = items.mapTo(HashSet()) { it.mediaId }
+        val gone =
+            if (full) {
+                known.values.filter { it.mediaId !in listed && it.media.volume in mountedVolumes }.map { it.mediaId }
+            } else {
+                emptyList()
+            }
+        val generation = maxOf(previous?.generation ?: 0, items.maxOfOrNull { it.generation } ?: 0)
+        store.saveScan(changed, gone, ScanPosition(indexVersion, generation, if (full) now else previous.fullScanAt))
+    }
+
+    private fun ScannedMedia.fileKey() = Triple(name, scannedSize, mtimeSeconds)
+
+    private companion object {
+        const val FULL_SCAN_SECONDS = 24 * 3600L
+    }
+}

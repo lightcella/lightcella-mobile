@@ -1,0 +1,173 @@
+package com.lightcella.core
+
+/** A photo or video as the device's media index lists it. */
+data class ScannedMedia(
+    val mediaId: Long,
+    /** The storage volume it is on ("external_primary", an SD card's id). */
+    val volume: String,
+    /** The folder it is in: [folderId] for rules, [folderName] for the server ("Camera"). */
+    val folderId: Long,
+    val folderName: String?,
+    val video: Boolean,
+    val name: String,
+    val mtimeSeconds: Long,
+    /** When it was taken, in milliseconds since the epoch; when it was added where that is unknown. */
+    val takenMillis: Long,
+    /** Changes whenever the item does: its MediaStore generation, or its modification time where there are none. */
+    val generation: Long,
+    val scannedSize: Long,
+)
+
+enum class BackupState {
+    /** To hash, ask the server about, and send. */
+    PENDING,
+
+    /** The server has these bytes: sent by this app, or already there. */
+    UPLOADED,
+
+    /** In a folder, or from a time, that the folder rules leave out. */
+    EXCLUDED,
+
+    /**
+     * The owner deleted this photo on the server and chose not to have it uploaded again. Not an error: asked about
+     * again once a day and when the user asks, and PENDING again once the server no longer says so.
+     */
+    BLOCKED,
+
+    /**
+     * Not sent, and not tried on every run: a type or size the server does not take, a hash the server disagrees
+     * with, or failures run after run. [BackupRecord.error] says why. Tried again after a week, or once the item,
+     * the server's version or the password changes.
+     */
+    FAILED,
+}
+
+/** What the app remembers about one item. */
+data class BackupRecord(
+    val media: ScannedMedia,
+    /** When a scan first saw the item, in seconds since the epoch. *From now on* rules compare it. */
+    val firstSeenAt: Long,
+    val state: BackupState = BackupState.PENDING,
+    /** Of the bytes read when hashing, with their count in [size]; null until then. */
+    val contentHash: String? = null,
+    val size: Long? = null,
+    /** The upload session of a file sent in parts, to go on with in a later run. */
+    val sessionId: String? = null,
+    /** The server's photo, once it has one and says so. */
+    val photoId: Long? = null,
+    /** Why the last try did not get it to the server. */
+    val error: String? = null,
+    /** Runs in a row in which this file could not be read or the server would not take it. */
+    val attempts: Int = 0,
+    /** When it became FAILED, in seconds since the epoch. */
+    val failedAt: Long? = null,
+) {
+    val mediaId get() = media.mediaId
+}
+
+/** Which items of a folder to back up. */
+sealed class FolderRule {
+    object Off : FolderRule()
+
+    /** Items a scan first saw at or after [setAt] (seconds since the epoch): what is new since the rule was set. */
+    class FromNow(
+        val setAt: Long,
+    ) : FolderRule()
+
+    /** Items taken at or after [sinceMillis]. */
+    class Since(
+        val sinceMillis: Long,
+    ) : FolderRule()
+
+    object Everything : FolderRule()
+
+    fun includes(record: BackupRecord): Boolean =
+        when (this) {
+            Off -> false
+            is FromNow -> record.firstSeenAt >= setAt
+            is Since -> record.media.takenMillis >= sinceMillis
+            Everything -> true
+        }
+}
+
+/**
+ * Where a scan stopped: the media index it read, the highest generation it saw there, and when the index was last
+ * listed in full (seconds since the epoch).
+ */
+data class ScanPosition(
+    val indexVersion: String,
+    val generation: Long,
+    val fullScanAt: Long,
+)
+
+/** Where a walk through records in backup order stopped: newest taken first, then by id. */
+data class RecordCursor(
+    val takenMillis: Long,
+    val mediaId: Long,
+)
+
+/** The app's records. One instance per process; calls may come from several threads. */
+interface BackupStore {
+    fun scanPosition(): ScanPosition?
+
+    fun find(mediaId: Long): BackupRecord?
+
+    /** Every record, by media id. */
+    fun all(): Map<Long, BackupRecord>
+
+    /** Stores [items], replacing the records they have, drops the records of [gone], and stores [position], together. */
+    fun saveScan(
+        items: List<BackupRecord>,
+        gone: Collection<Long>,
+        position: ScanPosition,
+    )
+
+    /** Up to [limit] records in [state] after [after] (from the start when null), newest taken first. */
+    fun inState(
+        state: BackupState,
+        after: RecordCursor?,
+        limit: Int,
+    ): List<BackupRecord>
+
+    fun save(record: BackupRecord)
+
+    /** The folder rules by folder id, and the one for folders without a rule. Changed through [setRule]. */
+    fun rules(): Map<Long, FolderRule>
+
+    fun defaultRule(): FolderRule
+
+    /** Sets the rule of [folderId] (of folders without one when null), and updates the records it covers. */
+    fun setRule(
+        folderId: Long?,
+        rule: FolderRule,
+    ) {
+        saveRule(folderId, rule)
+        val rules = rules()
+        val default = defaultRule()
+        for (record in all().values) {
+            if (folderId != null && record.media.folderId != folderId) continue
+            val ruled = record.ruledBy(rules[record.media.folderId] ?: default)
+            if (ruled != record) save(ruled)
+        }
+    }
+
+    fun saveRule(
+        folderId: Long?,
+        rule: FolderRule,
+    )
+
+    /** The server version and password the FAILED records were last tried with; null before the first run. */
+    var server: String?
+
+    /** FAILED records become PENDING again, from their first try, except those whose [BackupRecord.failedAt] is in [recent]. */
+    fun retryFailed(recent: LongRange)
+
+    /** When the BLOCKED records were last asked about, in seconds since the epoch; null before the first time. */
+    var blockedCheckedAt: Long?
+}
+
+/** [this] as [rule] has it: PENDING if it takes the item in, EXCLUDED if not. Other states are not the rules' to change. */
+fun BackupRecord.ruledBy(rule: FolderRule): BackupRecord {
+    val wanted = if (rule.includes(this)) BackupState.PENDING else BackupState.EXCLUDED
+    return if (state == BackupState.PENDING || state == BackupState.EXCLUDED) copy(state = wanted) else this
+}
