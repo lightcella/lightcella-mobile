@@ -72,6 +72,15 @@ class HomeViewModel(
     private val _state = MutableStateFlow(HomeState())
     val state: StateFlow<HomeState> = _state
     private var setup: Job? = null
+    private val _ready = MutableStateFlow(false)
+
+    /** The first setup is done: the home screen can show. */
+    val ready: StateFlow<Boolean> = _ready
+
+    // Pause from the Quick Settings tile, while the app is on screen, shows at once.
+    private val statusListener = app.status.listen { if (app.status.paused != _state.value.paused) refresh() }
+
+    override fun onCleared() = app.status.stopListening(statusListener)
 
     init {
         // A run from WorkManager or from Back up now alike.
@@ -183,6 +192,8 @@ class HomeViewModel(
      */
     private fun checkProblems(now: Long) {
         val status = app.status
+        // Before connecting there is nothing to back up, and no problem to tell about.
+        if (!app.credentials.exists() || !status.setupDone) return
         val canRead = Backup.canReadMedia(app)
         when {
             !canRead && status.problem == null -> {
@@ -200,6 +211,11 @@ class HomeViewModel(
         }
         // 15 days without the weekly job, on a phone that has been on for more than a day (not just back from a trip).
         val alive = status.aliveAt
+        // A run since (runs record it too) shows Android lets the app run again.
+        if (status.problem == Problem.STOPPED_BY_SYSTEM && now - alive <= 15 * DAY_MILLIS) {
+            status.setProblem(null, now)
+            Notifications.update(app, null, now, now)
+        }
         if (alive == 0L) {
             status.aliveAt = now
         } else if (now - alive > 15 * DAY_MILLIS && SystemClock.elapsedRealtime() > DAY_MILLIS &&
@@ -228,8 +244,8 @@ class HomeViewModel(
      * After connecting: lists the phone's photos once, so the folders can be shown, and backs up the camera folders.
      * Other folders, and folders made later, are left out until the user picks them. Runs once, however often asked.
      */
-    fun firstSetup(onReady: () -> Unit) {
-        if (setup?.isActive == true) return
+    fun firstSetup() {
+        if (setup?.isActive == true || _ready.value) return
         setup =
             viewModelScope.launch {
                 withContext(Dispatchers.IO) {
@@ -246,12 +262,19 @@ class HomeViewModel(
                         app.status.setupDone = true
                         Scheduler.arm(app)
                     }
+                    // Here, not after: leaving the screen cancels what follows, and the first backup must start.
+                    // The user-initiated job is refused if the user left meanwhile; the queue backs up then.
+                    Scheduler.backupNow(app)
                 }
-                // The user-initiated job is refused if the user left meanwhile; the queue backs up then.
-                Scheduler.backupNow(app)
                 refresh()
-                onReady()
+                _ready.value = true
             }
+    }
+
+    /** The Autostart setting was opened: Android cannot say whether it is on, so the hint goes. */
+    fun autostartSeen() {
+        app.status.autostartSeen = true
+        refresh()
     }
 
     fun setRule(
@@ -302,7 +325,7 @@ class HomeViewModel(
             hints += Hint.UNUSED_APPS
         }
         // These makers stop apps that the user has not allowed to start by themselves, boot wake-ups included.
-        if (Build.MANUFACTURER.lowercase() in AUTOSTART_MAKERS) hints += Hint.AUTOSTART
+        if (Build.MANUFACTURER.lowercase() in AUTOSTART_MAKERS && !app.status.autostartSeen) hints += Hint.AUTOSTART
         return hints
     }
 

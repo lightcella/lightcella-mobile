@@ -1,6 +1,7 @@
 package com.lightcella.app
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.core.content.edit
 
 /** Something that stops backups until the user or the server's owner acts. Network and busy errors are not. */
@@ -93,6 +94,23 @@ class Status(
     var startRequested: Boolean
         get() = prefs.getBoolean("start_requested", false)
         set(value) = prefs.edit { putBoolean("start_requested", value) }
+
+    /** The user opened the phone's Autostart setting from its hint: no way to read it back, so it is not shown again. */
+    var autostartSeen: Boolean
+        get() = prefs.getBoolean("autostart_seen", false)
+        set(value) = prefs.edit { putBoolean("autostart_seen", value) }
+
+    /**
+     * Calls [onChange] when a value changes, whoever changed it (the Quick Settings tile, a run). Keep the returned
+     * listener for [stopListening]: Android holds it weakly.
+     */
+    fun listen(onChange: () -> Unit) =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> onChange() }.also {
+            prefs.registerOnSharedPreferenceChangeListener(it)
+        }
+
+    fun stopListening(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
 
     var useMobileData: Boolean
         get() = prefs.getBoolean("mobile_data", false)

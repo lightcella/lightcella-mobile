@@ -38,7 +38,7 @@ object Scheduler {
     private const val BACKUP = "backup"
     private const val TRIGGER = "media-trigger"
     private const val KEEP_ALIVE = "keep-alive"
-    private const val JOB_ID = 1
+    internal const val JOB_ID = 1
 
     /** Arms everything after connecting and at each start of the app. */
     fun arm(context: Context) {
@@ -107,7 +107,8 @@ object Scheduler {
 
     fun resume(context: Context) {
         (context.applicationContext as LightcellaApp).status.paused = false
-        backupSoon(context)
+        // Queued after a run that is still stopping, rather than noted for it: a stopped run starts no other.
+        enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.APPEND_OR_REPLACE)
         BackupTile.refresh(context)
     }
 
@@ -121,6 +122,15 @@ object Scheduler {
             context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
         }
         enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.REPLACE)
+    }
+
+    /** After the user-initiated job was stopped: the queue goes on as soon as its constraints allow, unless the user stopped it. */
+    internal fun afterJobStopped(
+        context: Context,
+        byUser: Boolean,
+    ) {
+        if ((context.applicationContext as LightcellaApp).status.paused) return
+        enqueueBackup(context, delayMinutes = if (byUser) 60 else 0, ExistingWorkPolicy.APPEND_OR_REPLACE)
     }
 
     /** The next run after this one: at once when photos changed meanwhile, else in an hour for the files waiting. */
@@ -299,13 +309,25 @@ class KeepAliveWorker(
 internal fun stopReasonName(reason: Int) =
     when (reason) {
         WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY -> "network"
+
         WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW -> "battery"
+
         WorkInfo.STOP_REASON_CONSTRAINT_CHARGING -> "charging"
+
         WorkInfo.STOP_REASON_TIMEOUT -> "time limit"
+
         WorkInfo.STOP_REASON_QUOTA -> "quota"
+
         WorkInfo.STOP_REASON_APP_STANDBY -> "standby"
+
         WorkInfo.STOP_REASON_BACKGROUND_RESTRICTION -> "restricted"
+
         WorkInfo.STOP_REASON_DEVICE_STATE -> "device"
+
         WorkInfo.STOP_REASON_CANCELLED_BY_APP -> ""
+
+        // Stopped from Android's task manager: the user's own doing, not Android's.
+        WorkInfo.STOP_REASON_USER -> ""
+
         else -> "system"
     }

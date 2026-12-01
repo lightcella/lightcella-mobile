@@ -38,6 +38,7 @@ import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.lightcella.app.Backup
 import com.lightcella.app.Problem
 import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
@@ -93,7 +94,10 @@ fun HomeScreen(
             notBackedUp = onNotBackedUp,
             reconnect = onReconnect,
             allowPhotos = { openAppSettings(context) },
-            openHint = { openHint(context, it) },
+            openHint = {
+                openHint(context, it)
+                if (it == Hint.AUTOSTART) model.autostartSeen()
+            },
             openWebApp = { state.connection?.let { openWebApp(context, it.server) } },
             useMobileData = {
                 model.setUseMobileData(true)
@@ -167,6 +171,10 @@ fun HomeContent(
 
                 Action.ALLOW_PHOTOS -> {
                     PrimaryButton("Allow access", actions.allowPhotos)
+                }
+
+                Action.ALLOW_BACKGROUND -> {
+                    PrimaryButton("Allow in background", { actions.openHint(Hint.BATTERY) })
                 }
 
                 Action.CHOOSE_FOLDERS -> {
@@ -274,6 +282,7 @@ private enum class Action {
     TRY_AGAIN,
     RECONNECT,
     ALLOW_PHOTOS,
+    ALLOW_BACKGROUND,
     CHOOSE_FOLDERS,
     NONE,
 }
@@ -310,6 +319,7 @@ private fun homeStatus(
                     when (problem) {
                         Problem.DISCONNECTED, Problem.EXPIRED -> Action.RECONNECT
                         Problem.NO_PERMISSION -> Action.ALLOW_PHOTOS
+                        Problem.STOPPED_BY_SYSTEM -> Action.ALLOW_BACKGROUND
                         else -> Action.TRY_AGAIN
                     },
             )
@@ -460,6 +470,12 @@ private fun whenItGoes(state: HomeState): Pair<String, String?> =
                 // A condition that holds again now: the run goes on by itself.
                 "", "network", "battery", "charging" -> {
                     "Backs up in a few minutes" to null
+                }
+
+                Backup.UNREACHABLE -> {
+                    "Server out of reach · retries hourly" to
+                        "Lightcella tries again every hour, and when you take a photo. " +
+                        "Check that the server is on and reachable from this network."
                 }
 
                 "restricted" -> {

@@ -47,6 +47,9 @@ enum class RunOutcome {
  * for a run that was asked to stop to end; a run that is still going after that is doing the work, and it leaves.
  */
 object Backup {
+    /** [Status.lastStopReason] when the server could not be reached: the next try is the hourly one. */
+    const val UNREACHABLE = "unreachable"
+
     private val running = ReentrantLock()
     private val _active = MutableStateFlow(false)
 
@@ -69,6 +72,8 @@ object Backup {
         status.startRequested = false
         // Whatever stopped the last run is over: this one goes.
         status.lastStopReason = ""
+        // A run is proof that Android lets the app run: what the weekly job also records.
+        status.aliveAt = System.currentTimeMillis()
         _active.value = true
         try {
             return runAlone(context.applicationContext, network, stop)
@@ -85,8 +90,8 @@ object Backup {
      */
     fun scanIfIdle(context: Context) {
         if (!running.tryLock()) return
+        val app = context.applicationContext as LightcellaApp
         try {
-            val app = context.applicationContext as LightcellaApp
             if (!canReadMedia(app) || !app.status.setupDone) return
             val scanner = MediaScanner(app)
             MediaSync(app.store, scanner.indexVersion(), scanner.incremental, System.currentTimeMillis() / 1000)
@@ -94,6 +99,8 @@ object Backup {
         } finally {
             running.unlock()
         }
+        // Photos it found waiting (taken while the phone kept the app from running) get a run of their own.
+        if (app.store.count(BackupState.PENDING) > 0) Scheduler.backupSoon(app)
     }
 
     /** Runs [block] with no backup run going, as forgetting the connection needs. */
@@ -113,7 +120,9 @@ object Backup {
     ): RunOutcome {
         val app = context as LightcellaApp
         val status = app.status
-        val connection = app.credentials.load() ?: return RunOutcome.BLOCKED
+        // A Keystore that fails now and then: the hourly retry tries again, as long as there is a password at all.
+        val connection =
+            app.credentials.load() ?: return if (app.credentials.exists()) RunOutcome.PENDING else RunOutcome.BLOCKED
         val now = System.currentTimeMillis()
         if (!canReadMedia(context)) return problem(app, Problem.NO_PERMISSION)
 
@@ -180,6 +189,7 @@ object Backup {
             RunOutcome.STOPPED
         } catch (_: IOException) {
             // Unreachable or a lost network: never a notification, the next trigger or the hourly retry tries again.
+            status.lastStopReason = UNREACHABLE
             RunOutcome.PENDING
         } catch (e: UploadException) {
             when (e) {

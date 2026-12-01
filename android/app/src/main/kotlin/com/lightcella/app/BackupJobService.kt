@@ -31,8 +31,11 @@ class BackupJobService : JobService() {
     override fun onStopJob(params: JobParameters): Boolean {
         (application as LightcellaApp).status.lastStopReason = stopReasonName(params.stopReason)
         signal?.stop()
-        // What is left goes with the next run of the queue, from where the server says it stopped.
-        Scheduler.next(applicationContext, RunOutcome.PENDING)
+        // What is left goes with the queue, from where the server says it stopped.
+        Scheduler.afterJobStopped(
+            applicationContext,
+            byUser = params.stopReason == JobParameters.STOP_REASON_USER,
+        )
         return false
     }
 }

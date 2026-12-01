@@ -164,7 +164,7 @@ private fun folderLine(
         if (rule == FolderRule.Off) {
             "${Words.count(folder.items)} photos and videos"
         } else {
-            "${Words.count(folder.backedUp)} of ${Words.count(folder.items)} backed up"
+            "${Words.count(folder.backedUp)} of ${Words.count(folder.included)} backed up"
         }
     return listOfNotNull(place, count).joinToString(" · ")
 }
@@ -205,7 +205,16 @@ private fun RuleSheet(
                     "From now on",
                     "New photos only, not the ${Words.count(items ?: 0)} already here",
                     current is FolderRule.FromNow,
-                ) { onRule(FolderRule.FromNow(System.currentTimeMillis() / 1000)) }
+                ) {
+                    // Set again, it would start now and leave out the photos waiting since it was first set.
+                    if (current is FolderRule.FromNow) {
+                        onDismiss()
+                    } else {
+                        onRule(
+                            FolderRule.FromNow(System.currentTimeMillis() / 1000),
+                        )
+                    }
+                }
             }
             Choice(
                 if (current is FolderRule.Since) "Since " + Words.day(current.sinceMillis) else "Since a date",
