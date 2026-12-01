@@ -1,0 +1,17 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+*.apk
+*.aab
+
+.idea/
+*.iml
+.vscode/
+
+# Signing material never goes in the repository
+*.jks
+*.keystore
+keystore.properties
+
+.DS_Store

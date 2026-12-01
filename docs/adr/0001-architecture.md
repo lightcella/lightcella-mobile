@@ -1,0 +1,223 @@
+# 0001: Architecture of the Android app
+
+## Status
+
+Proposed (2026-12-01).
+
+## Context
+
+The app backs up the photos and videos on an Android phone to the user's Lightcella server. It does nothing else:
+the web app is where photos are viewed, and nothing is deleted on the phone or on the server.
+
+The server side is on master of lightcella/lightcella:
+
+- Device passwords (`lcdav_...`) authenticate the upload API and `GET /api/v1/capabilities` (ADR 0025, 0028).
+- The content hash is SHA-256 over the SHA-256 of 4 MiB leaves. The client's hash is a hint, the server's is used
+  (ADR 0011, 0018, 0030).
+- Uploads are sent whole up to `max_single_request_size`, or as a resumable session (`Upload-Offset`,
+  `Upload-Complete`).
+- An upload may name the phone folder it came from (`device_folder`, ADR 0032).
+- `/uploads/check` answers `complete`, `blocked` or nothing per hash; a blocked file is refused with 409 (ADR 0033).
+- A phone is paired with a code shown on the web and approved there (ADR 0034).
+
+## Decision
+
+### 1. Repository and code
+
+- One repository for the mobile apps. Android is in `android/`; an iOS app would go in `ios/`, in Swift. Shared at
+  the root: `docs/`, `testdata/` (the server's content-hash vectors, with the server commit they came from),
+  `scripts/` and the CI workflows, one per platform.
+- `android/` is a Gradle project with two modules:
+  - `core` (`com.lightcella.core`): plain Kotlin on the JVM, compiled against the Java 8 API so it runs on the
+    minimum SDK. Everything that talks to the server or decides what to send. Tested with JUnit and MockWebServer.
+  - `app` (`com.lightcella.app`): MediaStore, storage, scheduling, screens. One activity, no DI framework.
+- Licence AGPL-3.0. Android Lint and Kotlin warnings are errors; ktlint checks style.
+
+### 2. Platform
+
+- Kotlin, Jetpack Compose with Material 3, Navigation Compose.
+- Colours, type and shapes come from the web app's design tokens: dark by default, light when the system asks.
+  Inter is bundled. Gold only on the primary button (one per screen), progress, a switch that is on, selection and
+  the focus ring. Sentence case, one short line per message, details behind an (i).
+- Application id `com.lightcella.app`. minSdk 26 (Android 8). targetSdk 36 until the local-network permission of
+  Android 17 is handled (section 7). compileSdk follows the latest stable.
+
+### 3. Connecting
+
+The first screen offers three ways: *Scan QR code*, *Enter a code*, *Use a device password*. The app does not ask the
+server whether it can pair; it tries.
+
+- **Scan QR code.** CameraX and zxing-core, without Google Play services. The camera permission is asked only here.
+  The QR must be `https://<server>/pair#<code>` (or `http://`); it is parsed with `HttpUrl` and refused if it has a
+  user name, a query, a path not ending in `pair`, or a fragment that is not a valid code.
+- **Enter a code.** Server address and code. The code is cleaned (dashes, spaces, case) and checked against the
+  server's alphabet before anything is sent.
+- **Confirm.** Shows the server as the app will reach it (`HttpUrl.host`, so an international look-alike shows as
+  `xn--...`, and the port if not the default) and an editable name, prefilled with the phone model, cut to 64 bytes,
+  without control or direction characters. The app first calls `GET /api/v1/auth/status`; no `api_contract` means
+  not a Lightcella server. Then it claims the code.
+  - 404 `unknown_code`: back to the code with "This code is wrong or has expired." The (i) says to decline any
+    request the web app now shows, since someone else may have claimed the code.
+  - 429: wait `Retry-After`, at most 60 s.
+  - Any answer that is not the server's JSON (404 without a code, a redirect, a proxy's 401 or 403, a page):
+    "This server cannot pair. Use a device password."
+- **Waiting.** The four check digits, large. Poll every `poll_interval_seconds`, clamped to 5 to 60 s. 409 `too_many`:
+  keep polling and say "Your account has 20 device passwords. Delete one in the web app." 404 `pairing_over`: back
+  to the start with "This request ended. Try again." Each step gives up after 5 minutes measured with
+  `elapsedRealtime`. The pairing id and poll secret are kept in `SavedStateHandle`, so the poll survives the
+  process being killed while the user is in the browser.
+- **The password from a pairing is stored as soon as it arrives**, with its name and expiry, using `commit()`. The
+  server hands it out once, so it must not be lost. Only then does the app check the server with `capabilities`,
+  and only after that check is backup scheduled.
+- **Use a device password.** Server address and password. The shape (`lcdav_`, length, checksum) is checked
+  offline, then `capabilities` is called with it; a 401 is "This password is wrong, expired or deleted."
+- **Address.** An address without a scheme is tried with `https://`. If the connection is refused, or something
+  answers on that port without TLS, the app offers *Use http instead* with a warning ("Not encrypted (http). Use it
+  only on your home network."). A certificate error never leads to that offer; the app says the certificate is not
+  trusted. Nor is http offered for a server already reached over https, or for a QR that said https.
+- **Later refusals** are shown on the home screen:
+
+  | Answer | Line | Action |
+  |---|---|---|
+  | 401 from the server, before expiry | This phone is no longer connected. | Connect again |
+  | 401 from the server, after expiry | The connection expired. | Connect again |
+  | 403 | This account cannot upload. | |
+  | `no_default`, `target_*` | Choose an upload folder in the web app. | |
+  | `uploads_paused` | Uploads are paused in the web app. | |
+  | 507 | The server is full. | |
+
+- *Disconnect* only forgets the password on the phone: a device password cannot delete itself. The app says to
+  delete it in the web app too.
+
+### 4. Finding what to back up
+
+- MediaStore is listed by `GENERATION_MODIFIED` on Android 11+, by `DATE_MODIFIED` below. A full listing runs once
+  a day and when the MediaStore version changes.
+- A change with the same size and modification time is metadata only (a favourite, tags, an OS update filling
+  columns): the stored hash and state are kept.
+- Each item keeps its volume. Items count as gone only on a volume that is mounted, so an SD card taken out does not
+  lose its records.
+- Below Android 10 the MediaStore version does not change when the index is rebuilt, so an item matches a stored
+  record only if its name, size and modification time all match.
+- The original bytes are read: `setRequireOriginal` with `ACCESS_MEDIA_LOCATION`, and a media capabilities
+  declaration (HEVC, HDR10, HDR10+, HLG, Dolby Vision) so Android 12+ does not transcode videos. Nothing is
+  converted; motion photos and Ultra HDR images keep their extra parts.
+- The device folder is `BUCKET_DISPLAY_NAME`.
+- **Folder rules.** Each folder (by `BUCKET_ID`) is *Off*, *From now on*, *Since a date* or *Everything*.
+  *Since a date* compares `DATE_TAKEN` (milliseconds; `DATE_ADDED` in seconds when empty). *From now on* records the
+  items present when the rule is set; anything added later is new. Items outside a rule stay in the store as
+  excluded, so changing a rule needs no rescan.
+- The store is SQLite behind the `BackupStore` interface in `core`. One instance per process, with write-ahead
+  logging, shared by the worker and the screens.
+
+### 5. Uploading
+
+- Files are hashed on the phone, asked about in batches (`/uploads/check`, at most 100 hashes), and sent if neither
+  `complete` nor `blocked`. Newest first, by date taken.
+- A file up to `max_single_request_size` is sent whole; a larger one as a session in `recommended_chunk_size` parts,
+  resumed from the server's offset. The session id and the returned `photo_id` are stored per item.
+- `device_folder` is sent when `capabilities.features` lists it.
+- A blocked file is a state, not an error. It is not retried, and is asked about again during later runs and when
+  the user taps *Try again*.
+- An edited photo has new bytes and is sent as a new photo. When the server supports it (lightcella/lightcella#1189),
+  the app sends it with `group_with` set to the original's `photo_id`.
+- **Retries.**
+  - A busy server (503 with `Retry-After`, 429): wait what it asks, at most 60 s, at most 5 times.
+  - A network error: up to 3 retries per run in total, with exponential back-off and full jitter (2, 8, 30 s at
+    most). Retried: `capabilities`, `/uploads/check`, `HEAD` of a session, and a session's parts from the server's
+    offset. Not retried in the same run: a whole file or the last part of a session once its body may have arrived,
+    because the server could store it twice; the request that opens a session; the first request of a run when the
+    server cannot be reached. OkHttp's own retry is turned off.
+  - Three refusals in a row end the run without counting against the files.
+  - A file that fails five runs is marked failed, and tried again after a week or when the server version or the
+    password changes.
+- Clients that carry a credential do not follow redirects. JSON answers are read up to 64 KiB. Capability values
+  that are missing or not positive mean an unsupported server; large ones are clamped. A `staging_id` must match
+  `[A-Za-z0-9_-]{1,128}`. Screens show the app's own messages, not the server's text.
+
+### 6. When it runs
+
+- Nothing runs when there is nothing to send. A run starts when MediaStore reports a new or changed photo or video
+  (content-URI trigger, 30 s to 5 min after the change), or while files are waiting: then an hourly run repeats
+  until the queue is empty.
+- All runs go through one unique WorkManager queue. A run stops when the system asks and resumes from the server's
+  offset next time. The server is contacted before the scan, so a run where it cannot be reached costs one request.
+- A weekly job with no network re-arms the content trigger and records that the app was allowed to run. WorkManager
+  re-arms the trigger at boot, but some phones (Xiaomi, Huawei, Oppo, Vivo) block that unless autostart is allowed.
+- Constraints: unmetered network unless *Use mobile data* is on; battery not low, except for *Back up now*; an
+  *Only while charging* setting, off by default.
+- *Back up now* and the first backup after connecting run as a user-initiated data transfer job on Android 14+
+  (`JobScheduler`, its own progress notification). Below Android 14 they start a normal run at once.
+- A run's HTTP client is bound to the network the run was started for (Android 9+).
+
+### 7. Notifications and status
+
+- One channel, "Backup needs you", one notification at a time, removed when the cause is gone:
+  - at once: the server refused the password, the account cannot upload, or the media permission was revoked;
+  - after 24 hours of the same answer: no upload folder, uploads paused, server full;
+  - when the weekly job has not run for 15 days.
+- Never for a lost network, an unreachable or busy server, or a refused file.
+- The home screen shows the last successful backup, counts by state, files not backed up with the reason, why the
+  system last stopped a run, and a line when battery optimisation, the unused-apps restriction or autostart holds
+  the app back, with a button to the setting.
+
+### 8. Permissions, credentials, network
+
+- `READ_MEDIA_IMAGES` and `READ_MEDIA_VIDEO` (13+), `READ_EXTERNAL_STORAGE` below, `ACCESS_MEDIA_LOCATION`.
+  `READ_MEDIA_VISUAL_USER_SELECTED` is declared and never asked for, so "selected photos only" reads as denied, and
+  the app asks for access to all photos instead of backing up a selection. `POST_NOTIFICATIONS` at setup. Camera
+  only for scanning. `ACCESS_LOCAL_NETWORK` will be asked during connecting before targeting API 37.
+- The server address, password, name and expiry are sealed with AES-GCM under a key in the Android Keystore and kept
+  in the app's preferences. Backup and device-to-device transfer exclude the whole app.
+- TLS trusts the system CAs and the CAs the user installed (`network_security_config`). No certificate pinning or
+  trust on first use. Plain http is allowed after the warning; the network security config permits cleartext and
+  the app's own check decides.
+- The password field uses `KeyboardType.Password`, the screen sets `FLAG_SECURE`, and after a paste the app offers
+  to clear the clipboard.
+
+### 9. Releases and CI
+
+- Signed APKs on GitHub Releases. Reproducible builds, so F-Droid can later ship the same signed APK. Google Play
+  later, if at all.
+- The release key is kept outside the repository and backed up offline. CI signs only in a protected environment
+  that needs approval, with APK Signature Scheme v3. The certificate's SHA-256 is published in the README and in
+  each release. The developer and `com.lightcella.app` are registered for Android developer verification before
+  the first release.
+- CI runs on GitHub-hosted runners (`ubuntu-latest`, which has the Android SDK). A new push cancels the run in
+  progress on a pull request; only `main` writes the Gradle cache.
+- `main` requires CI to pass before a merge. A workflow skipped by a path filter never reports, and leaves a required
+  check waiting, so the workflow always starts and its build job is skipped instead (a skipped job counts as passed) for
+  draft pull requests and for changes outside `android/`, `testdata/`, `scripts/` and the workflows, found with
+  `git diff` against the base. One last job, `android-ci`, needs the others and is the required check.
+- CI on each pull request: `:core:test`, `:app:testDebugUnitTest`, `:app:lintDebug`, ktlint, `:app:assembleDebug`.
+  Gradle dependency verification, wrapper validation, minimal permissions. Only official actions
+  (`actions/*` from GitHub, `gradle/actions` from Gradle), pinned by version tag; signing uses the SDK's `apksigner`
+  and publishing uses the `gh` CLI, so no third-party action is needed.
+- Artifacts: a debug APK only when the workflow is run by hand on a branch, kept 1 day; test reports only when a job
+  fails, kept 3 days. A tag publishes the release.
+- The end-to-end test runs against a pinned server release that supports pairing (v0.4.0 or later).
+
+## Server changes this depends on
+
+- lightcella/lightcella#1182 (the *Add a phone* card and the `/pair` page), and release v0.4.0.
+- A duplicate check at completion that also covers uploads still being filed, listed in `capabilities.features`.
+  Without it, a whole file is not resent in the same run.
+- Not required: lightcella/lightcella#1187 (scope of a paired password, self-delete, default expiry),
+  lightcella/lightcella#1189 (edits as a display source), `Upload-Offset` on the 409 a PATCH gets while another
+  request writes the same session. ADR 0034 names zxing-android-embedded for scanning; it should name CameraX and
+  zxing-core.
+
+## Not verified
+
+- Whether each MediaStore volume has its own version and generation counter on Android 11+.
+- When MediaStore resets `DATE_ADDED`, and whether Android 8 and 9 fill `DATE_TAKEN` without EXIF.
+- OkHttp's resend after a connection failure, and its handling of a 307 redirect.
+- Android 16's job quotas, and whether transcoding is on by default.
+- The size CameraX and zxing-core add after R8. F-Droid's acceptance.
+- Binding the HTTP client to a network when the server is reached through a VPN.
+
+## Consequences
+
+- Two native apps if iOS comes, sharing the server contract and the test vectors, not code.
+- Background backup depends on the phone letting the app run; the app shows when it does not, but cannot fix it.
+- An edit is a second photo until the server supports versions.
