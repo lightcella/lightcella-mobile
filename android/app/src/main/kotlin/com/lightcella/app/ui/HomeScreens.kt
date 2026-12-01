@@ -243,7 +243,17 @@ private fun foldersSummary(state: HomeState): String {
     }
 }
 
-private enum class Action { BACK_UP_GOLD, BACK_UP, USE_MOBILE_DATA, RESUME, TRY_AGAIN, RECONNECT, ALLOW_PHOTOS, CHOOSE_FOLDERS, NONE }
+private enum class Action {
+    BACK_UP_GOLD,
+    BACK_UP,
+    USE_MOBILE_DATA,
+    RESUME,
+    TRY_AGAIN,
+    RECONNECT,
+    ALLOW_PHOTOS,
+    CHOOSE_FOLDERS,
+    NONE,
+}
 
 private class HomeStatus(
     val icon: androidx.compose.ui.graphics.vector.ImageVector,
