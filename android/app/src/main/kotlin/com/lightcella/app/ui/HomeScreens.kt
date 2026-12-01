@@ -6,25 +6,19 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -35,20 +29,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lightcella.app.Messages
 import com.lightcella.app.Problem
-import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
 import kotlinx.coroutines.delay
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import java.time.Instant
-import java.time.ZoneId
-import java.time.ZoneOffset
+
+/** What the home screen can ask for. */
+class HomeActions(
+    val backUpNow: () -> Unit = {},
+    val pause: () -> Unit = {},
+    val resume: () -> Unit = {},
+    val refresh: () -> Unit = {},
+    val folders: () -> Unit = {},
+    val settings: () -> Unit = {},
+    val notBackedUp: () -> Unit = {},
+    val reconnect: () -> Unit = {},
+    val allowPhotos: () -> Unit = {},
+    val openHint: (Hint) -> Unit = {},
+)
 
 @Composable
 fun HomeScreen(
@@ -60,7 +65,8 @@ fun HomeScreen(
 ) {
     val state by model.state.collectAsState()
     val context = LocalContext.current
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refresh() }
+    // Coming back to the app looks for new photos at once, so the count is right without a run.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refresh(scan = true) }
     // Counts move while a run sends; read them again every few seconds then.
     LaunchedEffect(state.running) {
         while (state.running) {
@@ -68,128 +74,372 @@ fun HomeScreen(
             model.refresh()
         }
     }
-    val counts = state.counts
-    val backedUp = counts[BackupState.UPLOADED] ?: 0
-    val waiting = counts[BackupState.PENDING] ?: 0
-    val notBackedUp = (counts[BackupState.FAILED] ?: 0) + (counts[BackupState.BLOCKED] ?: 0)
-    Page("Lightcella") {
-        state.connection
-            ?.server
-            ?.toHttpUrlOrNull()
-            ?.let { Muted(it.host) }
-        val problem = state.problem
-        when {
-            problem != null -> {
-                ErrorLine(Messages.problem(problem))
-                when (problem) {
-                    Problem.DISCONNECTED, Problem.EXPIRED, Problem.UNSUPPORTED -> {
-                        SecondaryButton(
-                            "Connect again",
-                            onReconnect,
-                        )
-                    }
+    HomeContent(
+        state,
+        System.currentTimeMillis(),
+        HomeActions(
+            backUpNow = model::backUpNow,
+            pause = model::pause,
+            resume = model::resume,
+            refresh = { model.refresh(scan = true) },
+            folders = onFolders,
+            settings = onSettings,
+            notBackedUp = onNotBackedUp,
+            reconnect = onReconnect,
+            allowPhotos = { openAppSettings(context) },
+            openHint = { openHint(context, it) },
+        ),
+    )
+}
 
-                    Problem.NO_PERMISSION -> {
-                        SecondaryButton("Open settings") { openAppSettings(context) }
-                    }
-
-                    else -> {}
+/** The home screen for [state]; [now] in milliseconds since the epoch. */
+@Composable
+fun HomeContent(
+    state: HomeState,
+    now: Long,
+    actions: HomeActions,
+) {
+    var confirmReconnect by remember { mutableStateOf(false) }
+    val status = homeStatus(state, now)
+    Page(
+        "Lightcella",
+        actions = {
+            // On and off in one tap, from the screen people open: the same as Pause backups in Settings.
+            Row(
+                Modifier
+                    .toggleable(
+                        value = !state.paused,
+                        role = Role.Switch,
+                        onValueChange = { on -> if (on) actions.resume() else actions.pause() },
+                    ).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Backup", style = MaterialTheme.typography.labelLarge)
+                Switch(checked = !state.paused, onCheckedChange = null)
+            }
+            IconButton(onClick = actions.settings) {
+                Icon(Glyphs.Gear, contentDescription = "Settings", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        refreshing = state.refreshing,
+        onRefresh = actions.refresh,
+        bottom = {
+            when (status.action) {
+                Action.BACK_UP_GOLD -> {
+                    PrimaryButton("Back up now", actions.backUpNow)
                 }
-            }
 
-            state.running -> {
-                Text("Backing up", style = MaterialTheme.typography.titleMedium)
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
+                Action.BACK_UP -> {
+                    SecondaryButton("Back up now", actions.backUpNow)
+                }
 
-            state.lastBackupAt > 0 -> {
-                Text(
-                    "Backed up " + Words.ago(state.lastBackupAt, System.currentTimeMillis()),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
+                Action.RESUME -> {
+                    PrimaryButton("Resume", actions.resume)
+                }
 
-            else -> {
-                Text("Not backed up yet", style = MaterialTheme.typography.titleMedium)
+                Action.TRY_AGAIN -> {
+                    PrimaryButton("Try again", actions.backUpNow)
+                }
+
+                Action.RECONNECT -> {
+                    PrimaryButton("Connect again", { confirmReconnect = true })
+                }
+
+                Action.ALLOW_PHOTOS -> {
+                    PrimaryButton("Allow access", actions.allowPhotos)
+                }
+
+                Action.CHOOSE_FOLDERS -> {
+                    PrimaryButton("Choose folders", actions.folders)
+                }
+
+                Action.NONE -> {}
             }
-        }
-        Muted("${Words.count(backedUp)} backed up" + if (waiting > 0) ", ${Words.count(waiting)} waiting" else "")
-        if (waiting > 0 && !state.running && problem == null) {
-            val (line, details) = whenItGoes(state)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { Muted(line) }
-                details?.let { InfoTip(it) }
-            }
-        }
-        if (notBackedUp > 0) {
-            Row(Modifier.fillMaxWidth().clickable(onClick = onNotBackedUp).padding(vertical = 8.dp)) {
-                Text(
-                    "${Words.count(notBackedUp)} not backed up",
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f),
-                )
-                Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (state.nothingChosen) {
-            Row(Modifier.fillMaxWidth().clickable(onClick = onFolders).padding(vertical = 8.dp)) {
-                Text(
-                    "No folder is backed up. Choose folders.",
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f),
-                )
-                Text("\u203A", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        for (hint in state.hints) HintLine(hint)
-        PrimaryButton(
-            "Back up now",
-            model::backUpNow,
-            // Only a refused password needs more than asking again.
-            enabled = problem != Problem.DISCONNECTED && problem != Problem.EXPIRED,
-            busy = state.running,
+        },
+    ) {
+        StatusCard(status.icon, status.tone, status.title, status.line, status.details, status.progress)
+        state.hints.firstOrNull()?.let { HintCard(it) { actions.openHint(it) } }
+        Rows(
+            if (state.notBackedUp.isEmpty()) {
+                null
+            } else {
+                { NotBackedUpRow(state, actions.notBackedUp) }
+            },
+            {
+                ListRow("Folders", foldersSummary(state), onClick = actions.folders) { Chevron() }
+            },
         )
-        HorizontalDivider()
-        NavRow("Folders", onFolders)
-        NavRow("Settings", onSettings)
+        if (status.action == Action.BACK_UP) {
+            Text(
+                "Pull down to look for new photos.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+    if (confirmReconnect) {
+        AlertDialog(
+            onDismissRequest = { confirmReconnect = false },
+            title = { Text("Connect again?") },
+            text = {
+                Text("This phone forgets the server and its folder choices. Nothing is deleted on the server.")
+            },
+            confirmButton = {
+                DialogButton("Connect again") {
+                    confirmReconnect = false
+                    actions.reconnect()
+                }
+            },
+            dismissButton = { DialogButton("Cancel") { confirmReconnect = false } },
+        )
     }
 }
 
 @Composable
-private fun HintLine(hint: Hint) {
-    val context = LocalContext.current
-    // Each line says what to change; the button opens the place where it is, or asks Android's own question.
-    val (text, details, action) =
-        when (hint) {
-            Hint.BATTERY -> {
-                Triple(
-                    "Let Lightcella run in the background.",
-                    "Otherwise Android may wait hours before letting Lightcella back up.",
-                    "Allow",
-                )
-            }
+private fun NotBackedUpRow(
+    state: HomeState,
+    onClick: () -> Unit,
+) {
+    val failed = state.counts[BackupState.FAILED] ?: 0
+    val shown = state.notBackedUp.size
+    ListRow("Not backed up", onClick = onClick) {
+        Text(
+            if (shown >= NOT_BACKED_UP_SHOWN) "${Words.count(shown)}+" else Words.count(shown),
+            style = MaterialTheme.typography.labelLarge,
+            // Red only for files that failed: a photo deleted on purpose in the web app is not an error.
+            color = if (failed > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Chevron()
+    }
+}
 
-            Hint.UNUSED_APPS -> {
-                Triple(
-                    "Turn off Pause app activity if unused.",
-                    "Otherwise Android stops Lightcella, and its backups, when you do not open it for a few months.",
-                    "Open settings",
-                )
-            }
+/** The folders backed up, in a few words: "Camera, Screenshots", "Camera and 3 more", "None". */
+private fun foldersSummary(state: HomeState): String {
+    val on = state.folders.filter { (state.rules[it.id] ?: state.defaultRule) != FolderRule.Off }.map { it.name }
+    return when {
+        on.isEmpty() -> "None"
+        on.size <= 2 -> on.joinToString(", ")
+        else -> "${on[0]} and ${on.size - 1} more"
+    }
+}
 
-            Hint.AUTOSTART -> {
-                Triple(
-                    "Turn on Autostart for Lightcella.",
-                    "On this phone, apps without it do not back up after a restart. The setting may be called " +
-                        "Auto-launch or Launch on startup.",
-                    "Open settings",
+private enum class Action { BACK_UP_GOLD, BACK_UP, RESUME, TRY_AGAIN, RECONNECT, ALLOW_PHOTOS, CHOOSE_FOLDERS, NONE }
+
+private class HomeStatus(
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val tone: Tone,
+    val title: String,
+    val line: String?,
+    val details: String? = null,
+    val progress: Float? = null,
+    val action: Action,
+)
+
+/** The one state the card shows, most pressing first, and the one action that goes with it. */
+private fun homeStatus(
+    state: HomeState,
+    now: Long,
+): HomeStatus {
+    val waiting = state.counts[BackupState.PENDING] ?: 0
+    val backedUp = state.counts[BackupState.UPLOADED] ?: 0
+    val problem = state.problem
+    return when {
+        problem != null -> {
+            HomeStatus(
+                Glyphs.Warn,
+                Tone.BAD,
+                "Backup stopped",
+                Messages.problem(problem),
+                details = problemDetails(problem),
+                action =
+                    when (problem) {
+                        Problem.DISCONNECTED, Problem.EXPIRED -> Action.RECONNECT
+                        Problem.NO_PERMISSION -> Action.ALLOW_PHOTOS
+                        else -> Action.TRY_AGAIN
+                    },
+            )
+        }
+
+        state.paused -> {
+            HomeStatus(
+                Glyphs.Pause,
+                Tone.WAITING,
+                "Paused",
+                if (waiting > 0) "${Words.count(waiting)} waiting" else "Nothing waiting",
+                action = Action.RESUME,
+            )
+        }
+
+        state.running -> {
+            val p = state.progress
+            if (p == null || p.total == 0) {
+                HomeStatus(
+                    Glyphs.Up,
+                    Tone.BUSY,
+                    "Backing up",
+                    "Looking for new photos",
+                    progress = -1f,
+                    action = Action.NONE,
+                )
+            } else {
+                HomeStatus(
+                    Glyphs.Up,
+                    Tone.BUSY,
+                    "Backing up",
+                    "${Words.count(p.total - p.done)} left of ${Words.count(p.total)}",
+                    progress = p.done.toFloat() / p.total,
+                    action = Action.NONE,
                 )
             }
         }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        InfoTip(details)
-        TextButton(onClick = { openHint(context, hint) }) { Text(action) }
+
+        state.starting -> {
+            val (line, details) = whenItGoes(state)
+            HomeStatus(
+                Glyphs.Up,
+                Tone.BUSY,
+                "Starting",
+                if (state.waitingFor == WaitingFor.NOTHING) "In a moment" else line,
+                details = details,
+                progress = if (state.waitingFor == WaitingFor.NOTHING) -1f else null,
+                action = Action.NONE,
+            )
+        }
+
+        state.nothingChosen -> {
+            HomeStatus(
+                Glyphs.Folder,
+                Tone.WAITING,
+                "Nothing is backed up",
+                "No folder is chosen.",
+                action = Action.CHOOSE_FOLDERS,
+            )
+        }
+
+        waiting > 0 -> {
+            val (line, details) = whenItGoes(state)
+            HomeStatus(
+                if (state.waitingFor == WaitingFor.WIFI) Glyphs.Wifi else Glyphs.Clock,
+                Tone.WAITING,
+                "${Words.count(waiting)} waiting",
+                line,
+                details = details,
+                action = Action.BACK_UP_GOLD,
+            )
+        }
+
+        state.lastBackupAt > 0 -> {
+            HomeStatus(
+                Glyphs.Check,
+                Tone.GOOD,
+                "Backed up",
+                Words.ago(state.lastBackupAt, now).replaceFirstChar { it.uppercase() } +
+                    " · ${Words.count(backedUp)} photos and videos",
+                action = Action.BACK_UP,
+            )
+        }
+
+        else -> {
+            HomeStatus(
+                Glyphs.Clock,
+                Tone.WAITING,
+                "No backup yet",
+                "Backs up in a few minutes.",
+                action = Action.BACK_UP,
+            )
+        }
+    }
+}
+
+/** What the (i) of a problem says: where to fix it. */
+private fun problemDetails(problem: Problem): String? =
+    when (problem) {
+        Problem.DISCONNECTED -> "Its device password was deleted, or the account was turned off."
+        Problem.EXPIRED -> "Connect again to get a new device password."
+        Problem.NOT_PERMITTED -> "Ask the server's owner to let this account upload."
+        Problem.NO_PERMISSION -> "Allow all photos and videos for Lightcella in the phone's settings."
+        Problem.NO_FOLDER -> "The account has no folder for uploads, or it was removed."
+        Problem.PAUSED -> "The server's owner paused uploads for this account."
+        Problem.FULL -> "Free some space on the server, then tap Try again."
+        Problem.UNSUPPORTED -> "Update the Lightcella app, or the server."
+        Problem.STOPPED_BY_SYSTEM -> "Let Lightcella run in the background in the phone's settings."
+    }
+
+/** When the waiting files go, and why not now; with details for an (i), if any. */
+private fun whenItGoes(state: HomeState): Pair<String, String?> =
+    when (state.waitingFor) {
+        WaitingFor.WIFI -> {
+            "Backs up on Wi-Fi." to "To use mobile data too, turn on Use mobile data in Settings."
+        }
+
+        WaitingFor.NETWORK -> {
+            "Backs up once connected." to null
+        }
+
+        WaitingFor.CHARGING -> {
+            "Backs up when charging." to "Only while charging is on in Settings."
+        }
+
+        WaitingFor.BATTERY -> {
+            "Backs up once the battery is charged." to "Android holds back backups while the battery is low."
+        }
+
+        WaitingFor.NOTHING -> {
+            when (state.stopReason) {
+                // A condition that holds again now: the run goes on by itself.
+                "", "network", "battery", "charging" -> {
+                    "Backs up in a few minutes." to null
+                }
+
+                "restricted" -> {
+                    "Android restricts Lightcella in the background." to "Allow it in the phone's battery settings."
+                }
+
+                else -> {
+                    "Android stopped the backup. It goes on later." to
+                        "Android limits how long apps run in the background. The backup goes on from where it stopped."
+                }
+            }
+        }
+    }
+
+@Composable
+private fun HintCard(
+    hint: Hint,
+    onAction: () -> Unit,
+) {
+    // Each line says what to change; the button opens the place where it is, or asks Android's own question.
+    when (hint) {
+        Hint.BATTERY -> {
+            TipCard(
+                "Let Lightcella run in the background.",
+                "Otherwise Android may wait hours before letting Lightcella back up.",
+                "Allow",
+                onAction,
+            )
+        }
+
+        Hint.UNUSED_APPS -> {
+            TipCard(
+                "Turn off Pause app activity if unused.",
+                "Otherwise Android stops Lightcella, and its backups, when you do not open it for a few months.",
+                "Phone settings",
+                onAction,
+            )
+        }
+
+        Hint.AUTOSTART -> {
+            TipCard(
+                "Turn on Autostart for Lightcella.",
+                "On this phone, apps without it do not back up after a restart. The setting may be called " +
+                    "Auto-launch or Launch on startup.",
+                "Phone settings",
+                onAction,
+            )
+        }
     }
 }
 
@@ -226,248 +476,29 @@ private fun openHint(
     }
 }
 
+/** The most records the not-backed-up list reads. */
+const val NOT_BACKED_UP_SHOWN = 200
+
 @Composable
-private fun NavRow(
-    text: String,
-    onClick: () -> Unit,
-) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp)) {
-        Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+internal fun EmptyLine(text: String) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) { Muted(text) }
 }
 
 @Composable
-fun FoldersScreen(
-    model: HomeViewModel,
-    onBack: () -> Unit,
-) {
-    val state by model.state.collectAsState()
-    Page("Folders", onBack = onBack) {
-        Muted("Choose what to back up in each folder.")
-        RuleRow("New folders", null, state.defaultRule, model)
-        HorizontalDivider()
-        for (folder in state.folders) {
-            RuleRow(
-                folder.name.ifEmpty { "Other" },
-                "${Words.count(folder.backedUp)} of ${Words.count(folder.items)} backed up",
-                state.rules[folder.id] ?: state.defaultRule,
-                model,
-                folder.id,
-            )
-        }
-    }
+internal fun Spaced(content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { content() }
 }
 
 @Composable
-private fun RuleRow(
-    name: String,
-    detail: String?,
-    rule: FolderRule,
-    model: HomeViewModel,
-    folderId: Long? = null,
-) {
-    var menu by remember { mutableStateOf(false) }
-    var picking by remember { mutableStateOf(false) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable {
-                menu = true
-            }.padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.bodyLarge)
-            if (detail != null) Muted(detail)
-        }
-        Text(
-            ruleName(rule),
-            color =
-                if (rule ==
-                    FolderRule.Off
-                ) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
-        )
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("Off") }, onClick = {
-                menu = false
-                model.setRule(folderId, FolderRule.Off)
-            })
-            DropdownMenuItem(text = { Text("From now on") }, onClick = {
-                menu = false
-                model.setRule(folderId, FolderRule.FromNow(System.currentTimeMillis() / 1000))
-            })
-            DropdownMenuItem(text = { Text("Since a date") }, onClick = {
-                menu = false
-                picking = true
-            })
-            DropdownMenuItem(text = { Text("Everything") }, onClick = {
-                menu = false
-                model.setRule(folderId, FolderRule.Everything)
-            })
-        }
-    }
-    if (picking) {
-        val picker = rememberDatePickerState()
-        DatePickerDialog(
-            onDismissRequest = { picking = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    picking = false
-                    // The picker gives midnight UTC of the day; the rule starts at midnight here.
-                    picker.selectedDateMillis?.let {
-                        val day = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()
-                        model.setRule(
-                            folderId,
-                            FolderRule.Since(day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()),
-                        )
-                    }
-                }) { Text("OK") }
-            },
-            dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
-        ) { DatePicker(picker) }
-    }
-}
-
-private fun ruleName(rule: FolderRule) =
-    when (rule) {
-        FolderRule.Off -> "Off"
-        is FolderRule.FromNow -> "From now on"
-        is FolderRule.Since -> "Since " + Words.day(rule.sinceMillis)
-        FolderRule.Everything -> "Everything"
-    }
-
-@Composable
-fun SettingsScreen(
-    model: HomeViewModel,
-    onBack: () -> Unit,
-    onDisconnected: () -> Unit,
-) {
-    val state by model.state.collectAsState()
-    var confirm by remember { mutableStateOf(false) }
-    Page("Settings", onBack = onBack) {
-        SwitchRow("Use mobile data", state.useMobileData, model::setUseMobileData)
-        SwitchRow("Only while charging", state.onlyWhileCharging, model::setOnlyWhileCharging)
-        HorizontalDivider()
-        val connection = state.connection
-        if (connection != null) {
-            Muted("Server")
-            Text(
-                connection.server.toHttpUrlOrNull()?.host ?: connection.server,
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            if (connection.name.isNotEmpty()) {
-                Muted("Name on the server")
-                Text(connection.name, style = MaterialTheme.typography.bodyLarge)
-            }
-            Muted(
-                connection.expiresAt?.let {
-                    "Expires " + Words.day(it * 1000)
-                }
-                    ?: "Never expires",
-            )
-        }
-        SecondaryButton("Disconnect") { confirm = true }
-    }
-    if (confirm) {
-        AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text("Disconnect this phone?") },
-            text = { Text("Backups stop. Delete this phone's device password in the web app too.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirm = false
-                    model.disconnect(onDisconnected)
-                }) { Text("Disconnect") }
-            },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
-        )
-    }
-}
-
-@Composable
-private fun SwitchRow(
+internal fun EndValue(
     text: String,
     on: Boolean,
-    onChange: (Boolean) -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Switch(checked = on, onCheckedChange = onChange)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
-
-@Composable
-fun NotBackedUpScreen(
-    model: HomeViewModel,
-    onBack: () -> Unit,
-) {
-    val state by model.state.collectAsState()
-    Page("Not backed up", onBack = onBack) {
-        for (record in state.notBackedUp) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                Text(record.media.name, style = MaterialTheme.typography.bodyLarge)
-                Muted(reason(record))
-            }
-        }
-        SecondaryButton("Try again", model::backUpNow)
-    }
-}
-
-/** The app's own words: what the server said is not shown. */
-private fun reason(record: BackupRecord): String =
-    when {
-        record.state == BackupState.BLOCKED -> "Deleted on the server, and not uploaded again."
-        record.error == "The server does not take this file type" -> "The server does not take this type of file."
-        record.error == "Larger than the server accepts" -> "Larger than the server accepts."
-        record.error == "Empty file" -> "Empty file."
-        record.error?.startsWith("The server computed another hash") == true -> "The file arrived damaged twice."
-        record.state == BackupState.FAILED -> "Failed several times. Tried again in a week."
-        else -> "Will try again."
-    }
-
-/** When the waiting files go, and why not now; with details for an (i), if any. */
-private fun whenItGoes(state: HomeState): Pair<String, String?> =
-    when (state.waitingFor) {
-        WaitingFor.WIFI -> {
-            "Backs up on Wi-Fi." to "To use mobile data too, turn on Use mobile data in Settings."
-        }
-
-        WaitingFor.NETWORK -> {
-            "Backs up once connected." to null
-        }
-
-        WaitingFor.CHARGING -> {
-            "Backs up when charging." to "Only while charging is on in Settings."
-        }
-
-        WaitingFor.BATTERY -> {
-            "Backs up once the battery is charged." to null
-        }
-
-        WaitingFor.NOTHING -> {
-            when (state.stopReason) {
-                // A condition that holds again now: the run goes on by itself.
-                "", "network", "battery", "charging" -> {
-                    "Backs up in a few minutes." to null
-                }
-
-                "restricted" -> {
-                    "Android restricts Lightcella in the background." to "Allow it in the hint below."
-                }
-
-                else -> {
-                    "Android stopped the backup. It goes on later." to
-                        "Android limits how long apps run in the background. The backup goes on from where it stopped."
-                }
-            }
-        }
-    }

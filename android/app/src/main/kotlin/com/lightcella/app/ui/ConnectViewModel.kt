@@ -55,6 +55,8 @@ data class ConnectState(
     /** What the user typed, given back after an error that returns to the form. */
     val typedAddress: String = "",
     val typedCode: String = "",
+    /** The connection's expiry, in seconds since the epoch, once connected by pairing. */
+    val expiresAt: Long? = null,
 )
 
 /**
@@ -271,7 +273,7 @@ class ConnectViewModel(
         val clean = password.trim()
         if (!DevicePassword.isWellFormed(clean)) return fail("This is not a device password. Copy it again.")
         // A typed http:// address gets the warning before the password goes out unencrypted.
-        if (!server.isHttps && !httpAccepted) return fail("No secure connection to this server.", offerHttp = true)
+        if (!server.isHttps && !httpAccepted) return fail("Not encrypted (http). Use it only on your home network.")
         busy()
         viewModelScope.launch {
             val client = UploadClient(server, clean, http, RunRetries())
@@ -304,6 +306,7 @@ class ConnectViewModel(
         }
         listOf(PAIRING_ID, POLL_SECRET, CHECK, CODE).forEach { saved.remove<Any>(it) }
         go(Step.PERMISSIONS)
+        _state.value = _state.value.copy(server = connection.server, expiresAt = connection.expiresAt)
     }
 
     /** The http choice: only when nothing answered over TLS, never after a certificate error. */

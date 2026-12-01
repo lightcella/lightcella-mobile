@@ -10,10 +10,20 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
@@ -24,18 +34,26 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.lightcella.app.R
 import com.lightcella.core.DevicePassword
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -78,7 +96,7 @@ fun ConnectFlow(
         }
 
         Step.PERMISSIONS -> {
-            PermissionsScreen(onDone)
+            PermissionsScreen(state, onDone)
         }
     }
 }
@@ -87,13 +105,43 @@ fun ConnectFlow(
 private fun StartScreen(
     state: ConnectState,
     model: ConnectViewModel,
+) = StartContent(state.error, onScan = { model.go(Step.SCAN) }, onCode = { model.go(Step.CODE) }) {
+    model.go(Step.PASSWORD)
+}
+
+/** The first screen: what the app does, where to start in the web app, and the three ways to connect. */
+@Composable
+fun StartContent(
+    error: String?,
+    onScan: () -> Unit,
+    onCode: () -> Unit,
+    onPassword: () -> Unit,
 ) {
-    Page("Connect to Lightcella") {
-        Muted("In the web app, open Settings, then Device passwords, and choose Add a phone.")
-        ErrorLine(state.error)
-        PrimaryButton("Scan QR code", { model.go(Step.SCAN) })
-        SecondaryButton("Enter a code", { model.go(Step.CODE) })
-        SecondaryButton("Use a device password", { model.go(Step.PASSWORD) })
+    Page(
+        "",
+        bottom = {
+            PrimaryButton("Scan QR code", onScan)
+            SecondaryButton("Enter a code", onCode)
+            LinkButton("Use a device password", onClick = onPassword)
+        },
+    ) {
+        Image(
+            painterResource(R.drawable.ic_launcher_foreground),
+            contentDescription = null,
+            modifier =
+                Modifier
+                    .padding(top = 24.dp)
+                    .size(88.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(22.dp)),
+        )
+        Text(
+            "Back up to Lightcella",
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text("Copies your photos and videos to your own server. Nothing is deleted.")
+        Muted("In the web app, open Settings, Device passwords, then Add a phone.")
+        ErrorLine(error)
     }
 }
 
@@ -135,36 +183,35 @@ private fun PasswordScreen(
 ) {
     var address by rememberSaveable { mutableStateOf(state.typedAddress) }
     // Not saved across process death: a password is not written to the saved state.
-    val password = androidx.compose.runtime.remember { TextFieldState() }
+    val password = remember { TextFieldState() }
     SecureWindow()
-    Page("Use a device password", onBack = { model.go(Step.START) }) {
-        Muted("Make one in the web app, under Settings, then Device passwords.")
+    // A typed http:// address: the warning shows as it is typed, and Connect is the consent.
+    val typedHttp = address.trim().startsWith("http://", ignoreCase = true)
+    val canConnect = address.isNotBlank() && password.text.isNotBlank() && !state.busy
+    val connect = { model.usePassword(address, password.text.toString(), httpAccepted = typedHttp) }
+    Page(
+        "Use a device password",
+        onBack = { model.go(Step.START) },
+        bottom = { PrimaryButton("Connect", connect, enabled = canConnect, busy = state.busy) },
+    ) {
         AddressField(address) { address = it }
         OutlinedSecureTextField(
             state = password,
             label = { Text("Device password") },
+            supportingText = { Text("Make one in the web app: Settings, Device passwords.") },
             keyboardOptions =
                 KeyboardOptions(
                     keyboardType = KeyboardType.Password,
                     autoCorrectEnabled = false,
                     imeAction = ImeAction.Done,
                 ),
-            onKeyboardAction = {
-                if (address.isNotBlank() && password.text.isNotBlank() && !state.busy) {
-                    model.usePassword(address, password.text.toString())
-                }
-            },
+            onKeyboardAction = { if (canConnect) connect() },
             modifier = Modifier.fillMaxWidth(),
         )
         ClearClipboardOffer(password.text.toString())
+        if (typedHttp) ErrorLine("Not encrypted (http). Use it only on your home network.")
         ErrorLine(state.error)
         if (state.offerHttp) HttpChoice { model.useHttp(address, null, password.text.toString()) }
-        PrimaryButton(
-            "Connect",
-            { model.usePassword(address, password.text.toString()) },
-            enabled = address.isNotBlank() && password.text.isNotBlank(),
-            busy = state.busy,
-        )
     }
 }
 
@@ -172,30 +219,51 @@ private fun PasswordScreen(
 private fun ConfirmScreen(
     state: ConnectState,
     model: ConnectViewModel,
+) = ConfirmContent(
+    state,
+    onBack = { model.go(Step.START) },
+    onName = model::setName,
+    onConnect = model::claim,
+    onHttp = { model.useHttp(state.server ?: "", null, null) },
+)
+
+/** The server as the app will reach it, and the phone's name, before the code is sent. */
+@Composable
+fun ConfirmContent(
+    state: ConnectState,
+    onBack: () -> Unit,
+    onName: (String) -> Unit,
+    onConnect: () -> Unit,
+    onHttp: () -> Unit,
 ) {
     val server = state.server?.toHttpUrl()
-    Page("Connect this phone?", onBack = { model.go(Step.START) }) {
+    Page(
+        "Connect this phone",
+        onBack = onBack,
+        bottom = { PrimaryButton("Connect", onConnect, enabled = state.name.isNotBlank(), busy = state.busy) },
+    ) {
         if (server != null) {
-            Muted("Server")
-            // The host as the app will reach it: an international look-alike shows as xn--.
-            Text(
-                server.host + if (server.port != if (server.isHttps) 443 else 80) ":${server.port}" else "",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            if (!server.isHttps) {
-                ErrorLine("Not encrypted (http). Use it only on your home network.")
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SectionLabel("Server")
+                // The host as the app will reach it: an international look-alike shows as xn--.
+                Text(
+                    server.host + if (server.port != if (server.isHttps) 443 else 80) ":${server.port}" else "",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Muted("Continue only if this is your server.")
             }
+            if (!server.isHttps) ErrorLine("Not encrypted (http). Use it only on your home network.")
         }
         OutlinedTextField(
             value = state.name,
-            onValueChange = model::setName,
+            onValueChange = onName,
             label = { Text("Name of this phone") },
+            supportingText = { Text("The web app shows this name.") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         ErrorLine(state.error)
-        if (state.offerHttp) HttpChoice { model.useHttp(state.server ?: "", null, null) }
-        PrimaryButton("Connect", model::claim, enabled = state.name.isNotBlank(), busy = state.busy)
+        if (state.offerHttp) HttpChoice(onHttp)
     }
 }
 
@@ -203,27 +271,53 @@ private fun ConfirmScreen(
 private fun WaitingScreen(
     state: ConnectState,
     model: ConnectViewModel,
+) = WaitingContent(state) { model.go(Step.START) }
+
+/** The check digits, while the web app is asked to allow this phone. Leaving asks first: the request ends. */
+@Composable
+fun WaitingContent(
+    state: ConnectState,
+    onCancel: () -> Unit,
 ) {
-    Page("Allow this phone", onBack = { model.go(Step.START) }) {
-        Muted("In the web app, allow the phone showing these digits.")
-        Centered {
-            Text(
-                state.check ?: "",
-                style =
-                    MaterialTheme.typography.displaySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        letterSpacing = 8.sp,
-                    ),
-                textAlign = TextAlign.Center,
-            )
-        }
-        if (state.tooMany) {
-            ErrorLine(
-                "Your account has 20 device passwords. Delete one in the web app.",
-            )
-        }
+    var confirm by remember { mutableStateOf(false) }
+    BackHandler { confirm = true }
+    Page("Allow this phone", bottom = { SecondaryButton("Cancel") { confirm = true } }) {
+        Muted("Allow it in the web app. It shows")
+        Text(
+            state.check ?: "",
+            style =
+                MaterialTheme.typography.displayMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 12.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+            textAlign = TextAlign.Center,
+            modifier =
+                Modifier.fillMaxWidth().semantics {
+                    contentDescription = (state.check ?: "").toList().joinToString(" ")
+                },
+        )
+        Muted("Allow only if the numbers match.")
+        if (state.tooMany) ErrorLine("Your account has 20 device passwords. Delete one in the web app.")
         ErrorLine(state.error)
-        Muted("Decline the request on the web if the digits differ.")
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            Muted("Waiting…")
+        }
+    }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Stop waiting?") },
+            text = { Text("This request ends. You can start again with a new code.") },
+            confirmButton = {
+                DialogButton("Stop") {
+                    confirm = false
+                    onCancel()
+                }
+            },
+            dismissButton = { DialogButton("Keep waiting") { confirm = false } },
+        )
     }
 }
 
@@ -262,7 +356,10 @@ private fun SecureWindow() {
 
 /** Asks for the photos and videos, their location, and notifications; then the first backup starts. */
 @Composable
-private fun PermissionsScreen(onDone: () -> Unit) {
+private fun PermissionsScreen(
+    state: ConnectState,
+    onDone: () -> Unit,
+) {
     val context = LocalContext.current
     var denied by rememberSaveable { mutableStateOf(false) }
     val media =
@@ -293,8 +390,34 @@ private fun PermissionsScreen(onDone: () -> Unit) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (media.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) onDone()
     }
-    Page("Allow access to your photos") {
-        Muted("Lightcella sends your photos and videos as they are, with their location.")
+    PermissionsContent(state, denied, onAllow = { launcher.launch(wanted.toTypedArray()) }) {
+        openAppSettings(context)
+    }
+}
+
+/** Connected: where, until when, and the one thing left, access to the photos. */
+@Composable
+fun PermissionsContent(
+    state: ConnectState,
+    denied: Boolean,
+    onAllow: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    Page(
+        "Connected",
+        bottom = {
+            PrimaryButton(if (denied) "Try again" else "Continue", onAllow)
+            if (denied) SecondaryButton("Phone settings", onSettings)
+        },
+    ) {
+        StatusCard(
+            Glyphs.Check,
+            Tone.GOOD,
+            state.server?.toHttpUrl()?.host ?: "Your server",
+            state.expiresAt?.let { "Until " + Words.day(it * 1000) },
+        )
+        Text("Next, allow access to all photos and videos.")
+        Muted("Lightcella sends them as they are, with their location.")
         if (denied) {
             ErrorLine(
                 "Lightcella needs access to all photos and videos.",
@@ -303,8 +426,6 @@ private fun PermissionsScreen(onDone: () -> Unit) {
                         "Allow all photos in Android's settings for Lightcella, under Permissions.",
             )
         }
-        PrimaryButton("Allow", { launcher.launch(wanted.toTypedArray()) })
-        if (denied) SecondaryButton("Open settings") { openAppSettings(context) }
     }
 }
 

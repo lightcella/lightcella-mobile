@@ -1,29 +1,42 @@
 package com.lightcella.app.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,39 +44,90 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-/** A screen: a title, a scrolling body, and room for the keyboard. */
+/**
+ * A screen: a top bar, a scrolling body, and [bottom] (the screen's action) kept in reach under it. The body is capped
+ * in width so that a tablet does not stretch a line across the screen.
+ */
 @Composable
 fun Page(
     title: String,
     onBack: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+    bottom: (@Composable ColumnScope.() -> Unit)? = null,
+    /** With [onRefresh], pulling the body down refreshes it. */
+    refreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
-            Modifier
-                .safeDrawingPadding()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            Modifier.safeDrawingPadding().imePadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (onBack != null) {
-                    TextButton(
-                        onClick = onBack,
-                        modifier = Modifier.semantics { contentDescription = "Back" },
-                    ) { Text("←") }
+            TopBar(title, onBack, actions)
+            val body =
+                @Composable {
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 600.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        content = content,
+                    )
                 }
-                Text(title, style = MaterialTheme.typography.headlineSmall)
+            if (onRefresh == null) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) { body() }
+            } else {
+                PullToRefreshBox(refreshing, onRefresh, Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                    body()
+                }
             }
-            content()
+            if (bottom != null) {
+                Column(
+                    Modifier.widthIn(max = 600.dp).padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    content = bottom,
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun TopBar(
+    title: String,
+    onBack: (() -> Unit)?,
+    actions: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = if (onBack == null) 20.dp else 4.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack != null) {
+            IconButton(onClick = onBack) {
+                Icon(Glyphs.Back, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.weight(1f).semantics { heading() },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        actions()
     }
 }
 
@@ -85,7 +149,24 @@ fun SecondaryButton(
     text: String,
     onClick: () -> Unit,
 ) {
-    OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(text) }
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) { Text(text, color = MaterialTheme.colorScheme.onSurface) }
+}
+
+/** A plain text action, for a link-like choice under the main one. */
+@Composable
+fun LinkButton(
+    text: String,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit,
+) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    ) { Text(text, color = color) }
 }
 
 /** A short line in the error colour, with an (i) that opens the details when there are any. */
@@ -100,7 +181,7 @@ fun ErrorLine(
             text,
             color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
         )
         if (details != null) InfoTip(details)
     }
@@ -110,30 +191,227 @@ fun ErrorLine(
 @Composable
 fun InfoTip(text: String) {
     var open by remember { mutableStateOf(false) }
-    TextButton(
-        onClick = { open = true },
-        modifier =
-            Modifier.semantics {
-                contentDescription = "More information"
-                role = Role.Button
-            },
-    ) { Text("ⓘ", style = MaterialTheme.typography.titleMedium) }
+    IconButton(onClick = { open = true }) {
+        Icon(
+            Glyphs.Info,
+            contentDescription = "More information",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+    }
     if (open) {
         AlertDialog(
             onDismissRequest = { open = false },
-            confirmButton = { TextButton(onClick = { open = false }) { Text("OK") } },
+            confirmButton = { DialogButton("OK") { open = false } },
             text = { Text(text) },
         )
     }
 }
 
+/** A dialog's button: plain text, never gold, so the screen's one gold button stays the only one. */
 @Composable
-fun Muted(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+fun DialogButton(
+    text: String,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit,
+) {
+    TextButton(onClick = onClick) { Text(text, color = color) }
 }
 
 @Composable
-fun Gap() = Spacer(Modifier.height(8.dp))
+fun Muted(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    )
+}
+
+/** What the card at the top of the home screen shows: one state, said in a title and a line. */
+enum class Tone { GOOD, BUSY, WAITING, BAD }
+
+/**
+ * The status card: an icon in a disc, a title, a line under it, and an optional progress bar. [progress] is null for
+ * none, a fraction for a determinate bar, or a negative value for an indeterminate one.
+ */
+@Composable
+fun StatusCard(
+    icon: ImageVector,
+    tone: Tone,
+    title: String,
+    line: String?,
+    details: String? = null,
+    progress: Float? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    val (disc, ink) =
+        when (tone) {
+            Tone.GOOD -> colors.surfaceContainerHighest to Success
+            Tone.BUSY -> colors.primaryContainer to colors.onPrimaryContainer
+            Tone.WAITING -> colors.surfaceContainerHighest to colors.onSurfaceVariant
+            Tone.BAD -> colors.errorContainer to colors.error
+        }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(colors.surfaceContainer, RoundedCornerShape(12.dp))
+            .border(1.dp, colors.outlineVariant, RoundedCornerShape(12.dp))
+            .padding(16.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(40.dp).background(disc, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(22.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                if (line != null) Muted(line)
+            }
+            if (details != null) InfoTip(details)
+        }
+        when {
+            progress == null -> {}
+
+            progress < 0 -> {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+
+            else -> {
+                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+/** A tappable row of a list: a title, an optional line under it, and what sits at its end. */
+@Composable
+fun ListRow(
+    title: String,
+    line: String? = null,
+    onClick: (() -> Unit)? = null,
+    clickLabel: String? = null,
+    end: @Composable RowScope.() -> Unit = {},
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(onClickLabel = clickLabel, role = Role.Button, onClick = onClick)
+                } else {
+                    Modifier
+                },
+            ).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (line != null) {
+                Text(
+                    line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        end()
+    }
+}
+
+@Composable
+fun Chevron() =
+    Icon(
+        Glyphs.Chevron,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(18.dp),
+    )
+
+/** A list's rows with a thin line between them. */
+@Composable
+fun Rows(vararg rows: (@Composable () -> Unit)?) {
+    Column {
+        rows.filterNotNull().forEachIndexed { i, row ->
+            if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            row()
+        }
+    }
+}
+
+/** A setting that is on or off: the whole row is the switch. */
+@Composable
+fun SwitchRow(
+    text: String,
+    line: String?,
+    on: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(text, style = MaterialTheme.typography.bodyLarge)
+            if (line != null) {
+                Text(
+                    line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Switch(checked = on, onCheckedChange = null)
+    }
+}
+
+/** A small heading over a group of rows. */
+@Composable
+fun SectionLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 8.dp).semantics { heading() },
+    )
+}
+
+/** A bordered box for something the user should do on the phone, with the button that does it under the text. */
+@Composable
+fun TipCard(
+    text: String,
+    details: String,
+    action: String,
+    onAction: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            InfoTip(details)
+        }
+        TextButton(onClick = onAction, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(action, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+private val Success = Color(0xFF8DB363)
 
 @Composable
 fun Centered(content: @Composable () -> Unit) =

@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,7 +41,13 @@ class MainActivity : ComponentActivity() {
                         ConnectFlow(model) { nav.navigate("setup") { popUpTo("connect") { inclusive = true } } }
                     }
                     composable("setup") {
-                        Page("Getting ready") { Muted("Listing your photos.") }
+                        Page("Getting ready") {
+                            Muted("Listing the photos on this phone. This can take a minute.")
+                            androidx.compose.material3.LinearProgressIndicator(
+                                androidx.compose.ui.Modifier
+                                    .fillMaxWidth(),
+                            )
+                        }
                         androidx.compose.runtime.LaunchedEffect(Unit) {
                             home.firstSetup {
                                 connected = true
