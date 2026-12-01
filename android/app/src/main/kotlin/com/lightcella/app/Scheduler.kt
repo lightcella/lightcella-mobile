@@ -102,11 +102,13 @@ object Scheduler {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
         }
+        BackupTile.refresh(context)
     }
 
     fun resume(context: Context) {
         (context.applicationContext as LightcellaApp).status.paused = false
         backupSoon(context)
+        BackupTile.refresh(context)
     }
 
     /**
