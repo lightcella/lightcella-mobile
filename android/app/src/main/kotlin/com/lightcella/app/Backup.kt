@@ -53,6 +53,11 @@ object Backup {
     /** Whether a run is going in this process, whichever started it: the home screen shows it. */
     val active: StateFlow<Boolean> = _active
 
+    private val _progress = MutableStateFlow<BackupRunner.Progress?>(null)
+
+    /** How far the run going is in sending what it found waiting; null while it looks for new photos, or none runs. */
+    val progress: StateFlow<BackupRunner.Progress?> = _progress
+
     fun run(
         context: Context,
         network: Network?,
@@ -66,6 +71,7 @@ object Backup {
         try {
             return runAlone(context.applicationContext, network, stop)
         } finally {
+            _progress.value = null
             _active.value = false
             running.unlock()
         }
@@ -140,7 +146,7 @@ object Backup {
         val runner =
             BackupRunner(store, scanner, client, connection.id, clock = {
                 System.currentTimeMillis() / 1000
-            }, shouldStop = { stop.stopped })
+            }, shouldStop = { stop.stopped }, onProgress = { _progress.value = it })
 
         return try {
             // The server first: a run where it cannot be reached costs one request, not a scan.

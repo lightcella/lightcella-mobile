@@ -62,6 +62,8 @@ class MediaScanner(
                 "bucket_display_name",
                 MediaStore.Files.FileColumns.MEDIA_TYPE,
                 generation,
+                // "DCIM/Camera/" on Android 10+; the file's full path before.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.MediaColumns.RELATIVE_PATH else "_data",
             )
         // On Android 10+ MediaStore leaves out items still being written (a video being recorded) and trashed ones.
         val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?) AND $generation > ?"
@@ -92,6 +94,7 @@ class MediaScanner(
                         takenMillis = takenMillis,
                         generation = c.getLong(9),
                         scannedSize = c.getLong(2),
+                        folderPath = c.getString(10)?.let(::folderPath),
                     )
             }
         }
@@ -124,5 +127,18 @@ class MediaScanner(
 
     companion object {
         const val LEGACY_VOLUME = "external"
+
+        /**
+         * "DCIM/Camera" from a relative path ("DCIM/Camera/") or, before Android 10, from a file's full path
+         * ("/storage/emulated/0/DCIM/Camera/IMG_1.jpg", "/storage/1A2B-3C4D/DCIM/Camera/IMG_1.jpg").
+         */
+        fun folderPath(column: String): String =
+            if (column.startsWith("/")) {
+                column
+                    .substringBeforeLast('/')
+                    .replace(Regex("^/storage/(emulated/\\d+|[^/]+)/?"), "")
+            } else {
+                column.trimEnd('/')
+            }
     }
 }

@@ -19,6 +19,7 @@ import com.lightcella.app.Notifications
 import com.lightcella.app.Problem
 import com.lightcella.app.Scheduler
 import com.lightcella.core.BackupRecord
+import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
 import com.lightcella.core.MediaSync
@@ -41,6 +42,8 @@ data class HomeState(
     val counts: Map<BackupState, Int> = emptyMap(),
     val lastBackupAt: Long = 0,
     val running: Boolean = false,
+    /** The run's files done and found waiting; null while it looks for new photos. */
+    val progress: BackupRunner.Progress? = null,
     val problem: Problem? = null,
     val stopReason: String = "",
     val hints: List<Hint> = emptyList(),
@@ -78,6 +81,7 @@ class HomeViewModel(
                 refresh()
             }
         }
+        viewModelScope.launch { Backup.progress.collect { p -> _state.update { it.copy(progress = p) } } }
     }
 
     /** Reads the state again; with [scan], lists the phone's photos first so new ones are counted. */

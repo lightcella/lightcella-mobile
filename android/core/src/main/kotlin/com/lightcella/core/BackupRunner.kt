@@ -41,7 +41,17 @@ class BackupRunner(
     private val shouldStop: () -> Boolean,
     /** Files waiting to be sent are sent before the next one is hashed once they add up to this many bytes. */
     private val sendAfterBytes: Long = 256L shl 20,
+    /** Told each time a file of this run is done with, sent or not. */
+    private val onProgress: (Progress) -> Unit = {},
 ) {
+    /** The files this run is done with, of those it found waiting. */
+    data class Progress(
+        val done: Int,
+        val total: Int,
+    )
+
+    private var progress: Progress? = null
+
     /** Refused since the last file the server took, and not counted against the file yet. */
     private val refusedInARow = mutableListOf<Pair<BackupRecord, UploadException>>()
 
@@ -65,10 +75,21 @@ class BackupRunner(
                 false
             }
         countRefusals()
+        progress = null
         return finished
     }
 
+    /** Stores [record]; once it is sent, refused for good or left out, it counts as done for [onProgress]. */
+    private fun save(record: BackupRecord) {
+        store.save(record)
+        val now = progress ?: return
+        if (record.state != BackupState.PENDING) {
+            progress = now.copy(done = minOf(now.done + 1, now.total)).also(onProgress)
+        }
+    }
+
     private fun sendPending(info: ServerInfo): Boolean {
+        progress = Progress(0, store.count(BackupState.PENDING)).also(onProgress)
         val rules = store.rules()
         val default = store.defaultRule()
         var after: RecordCursor? = null
@@ -84,7 +105,7 @@ class BackupRunner(
                 // Rules decide at send time too: a record may be PENDING from before a rule changed.
                 val ruled = record.ruledBy(rules[record.media.folderId] ?: default)
                 if (ruled.state != BackupState.PENDING) {
-                    store.save(ruled)
+                    save(ruled)
                     continue
                 }
                 // A stop while a long file is hashed loses that hash only: what was ready before it has gone out.
@@ -109,8 +130,8 @@ class BackupRunner(
         for (record in hashed) {
             if (shouldStop()) throw CancellationException()
             when (record.contentHash) {
-                in check.present -> store.save(uploaded(record, photoId = null))
-                in check.blocked -> store.save(blocked(record))
+                in check.present -> save(uploaded(record, photoId = null))
+                in check.blocked -> save(blocked(record))
                 else -> upload(record, info)
             }
         }
@@ -137,7 +158,7 @@ class BackupRunner(
             batch
                 .filter {
                     it.contentHash !in stillBlocked
-                }.forEach { store.save(it.copy(state = BackupState.PENDING, error = null)) }
+                }.forEach { save(it.copy(state = BackupState.PENDING, error = null)) }
         }
         store.blockedCheckedAt = now
     }
@@ -165,7 +186,7 @@ class BackupRunner(
         return when {
             hashed.size == 0L -> fail(hashed, "Empty file")
             hashed.size!! > info.maxFileSize -> fail(hashed, "Larger than the server accepts")
-            else -> hashed.also { if (it !== record) store.save(it) }
+            else -> hashed.also { if (it !== record) save(it) }
         }
     }
 
@@ -208,30 +229,30 @@ class BackupRunner(
                     record.sessionId?.let { StoredSession(it, source.contentHash) },
                     onSession = {
                         current =
-                            record.copy(sessionId = it).also(store::save)
+                            record.copy(sessionId = it).also(::save)
                     },
                 )
-            store.save(uploaded(record, uploaded.photoId))
+            save(uploaded(record, uploaded.photoId))
             // The server takes uploads, so what it refused before this was about those files.
             countRefusals()
         } catch (e: MediaReadException) {
             // What the server has of it stays there to go on with.
             skip(current, e)
         } catch (_: SourceChangedException) {
-            hash(record)?.let(store::save)
+            hash(record)?.let(::save)
         } catch (_: UploadException.HashMismatch) {
             // The file changed after it was hashed: sent again under its new hash on the next run. If it still hashes
             // the same here, the bytes may have been damaged on the way, so it is sent once more; a second mismatch
             // means client and server disagree about this file.
             val again = hash(record) ?: return
             when {
-                again.contentHash != record.contentHash -> store.save(again)
+                again.contentHash != record.contentHash -> save(again)
                 mismatched -> fail(record, "The server computed another hash for this file, twice")
                 else -> upload(again, info, mismatched = true)
             }
         } catch (_: UploadException.Blocked) {
             // About this file only, so it is neither a refusal that could end the run nor a failed try.
-            store.save(blocked(record))
+            save(blocked(record))
         } catch (_: UploadException.InProgress) {
             // The server is busy with an earlier send of this file. The next run asks again.
         } catch (e: UploadException.ServerError) {
@@ -254,7 +275,7 @@ class BackupRunner(
     ) {
         client.connect()
         val clean = record.copy(sessionId = null, error = refusal.message)
-        store.save(clean)
+        save(clean)
         refusedInARow += clean to refusal
         if (refusedInARow.size >= SYSTEMIC_REFUSALS) {
             refusedInARow.clear()
@@ -292,7 +313,7 @@ class BackupRunner(
         ) {
             fail(record, cause.message)
         } else {
-            store.save(record.copy(error = cause.message, attempts = attempts))
+            save(record.copy(error = cause.message, attempts = attempts))
         }
     }
 
@@ -300,7 +321,7 @@ class BackupRunner(
         record: BackupRecord,
         error: String?,
     ): BackupRecord? {
-        store.save(
+        save(
             record.copy(state = BackupState.FAILED, sessionId = null, error = error, attempts = 0, failedAt = clock()),
         )
         return null

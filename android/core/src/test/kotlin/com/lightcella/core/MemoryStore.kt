@@ -11,6 +11,8 @@ class MemoryStore : BackupStore {
 
     override fun find(mediaId: Long) = records[mediaId]
 
+    override fun count(state: BackupState) = records.values.count { it.state == state }
+
     override fun all(): Map<Long, BackupRecord> = HashMap(records)
 
     override fun saveScan(

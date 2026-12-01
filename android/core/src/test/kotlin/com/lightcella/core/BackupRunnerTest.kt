@@ -102,6 +102,26 @@ class BackupRunnerTest {
     }
 
     @Test
+    fun countsTheFilesItIsDoneWith() {
+        val seen = mutableListOf<BackupRunner.Progress>()
+        val client =
+            UploadClient(server.url("/"), "lcdav_x", lightcellaHttpClient().build(), RunRetries(sleep = {}))
+        val reader = MediaReader { files[it.mediaId]?.let(::ByteArrayInputStream) ?: throw IOException("gone") }
+        runner =
+            BackupRunner(store, reader, client, "server-1", clock = { now }, shouldStop = { false }, onProgress = {
+                seen += it
+            })
+        add(1)
+        add(2)
+        add(3)
+        checkSays(1L to "complete", 3L to "blocked")
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertTrue(runner.run(info))
+
+        assertEquals((0..3).map { BackupRunner.Progress(it, 3) }, seen)
+    }
+
+    @Test
     fun leavesOutWhatTheRulesLeaveOut() {
         add(1, folder = 2)
         store.saveRule(2, FolderRule.Off)

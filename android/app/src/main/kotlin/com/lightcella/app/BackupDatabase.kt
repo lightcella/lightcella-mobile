@@ -18,6 +18,10 @@ import com.lightcella.core.ScannedMedia
 class Folder(
     val id: Long,
     val name: String,
+    /** Where it is on its volume ("DCIM/Camera"); empty when unknown. */
+    val path: String,
+    /** On a removable volume, such as an SD card. */
+    val removable: Boolean,
     val items: Int,
     val backedUp: Int,
 )
@@ -25,7 +29,7 @@ class Folder(
 /** The [BackupStore] in SQLite. One instance per process ([LightcellaApp.store]); SQLite serialises the writes. */
 class BackupDatabase(
     context: Context,
-) : SQLiteOpenHelper(context, "backup.db", null, 1),
+) : SQLiteOpenHelper(context, "backup.db", null, 2),
     BackupStore {
     init {
         // The worker writes while the screens read.
@@ -36,6 +40,7 @@ class BackupDatabase(
         db.execSQL(
             """CREATE TABLE records (
                 media_id INTEGER PRIMARY KEY, volume TEXT NOT NULL, folder_id INTEGER NOT NULL, folder_name TEXT,
+                folder_path TEXT,
                 video INTEGER NOT NULL, name TEXT NOT NULL, mtime INTEGER NOT NULL, taken INTEGER NOT NULL,
                 generation INTEGER NOT NULL, scanned_size INTEGER NOT NULL, first_seen INTEGER NOT NULL,
                 state INTEGER NOT NULL, content_hash TEXT, size INTEGER, session_id TEXT, photo_id INTEGER,
@@ -51,7 +56,10 @@ class BackupDatabase(
         db: SQLiteDatabase,
         oldVersion: Int,
         newVersion: Int,
-    ) = Unit
+    ) {
+        // Filled by the next full listing, once a day.
+        if (oldVersion < 2) db.execSQL("ALTER TABLE records ADD COLUMN folder_path TEXT")
+    }
 
     override fun scanPosition(): ScanPosition? {
         // In one read, so a reset on another thread cannot leave half of it.
@@ -68,6 +76,11 @@ class BackupDatabase(
     }
 
     override fun find(mediaId: Long): BackupRecord? = query("media_id = ?", arrayOf(mediaId.toString())).firstOrNull()
+
+    override fun count(state: BackupState): Int =
+        readableDatabase
+            .rawQuery("SELECT COUNT(*) FROM records WHERE state = ?", arrayOf(state.code.toString()))
+            .use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
     override fun all(): Map<Long, BackupRecord> = query(null, null).associateBy { it.mediaId }
 
@@ -191,14 +204,21 @@ class BackupDatabase(
     fun folders(): List<Folder> =
         readableDatabase
             .rawQuery(
-                """SELECT folder_id, MAX(folder_name), COUNT(*), SUM(state = ?) FROM records
+                """SELECT folder_id, MAX(folder_name), MAX(folder_path), MAX(volume), COUNT(*), SUM(state = ?) FROM records
                    GROUP BY folder_id ORDER BY COUNT(*) DESC""",
                 arrayOf(BackupState.UPLOADED.code.toString()),
             ).use { c ->
                 buildList {
                     while (c.moveToNext()) {
                         add(
-                            Folder(c.getLong(0), c.getString(1) ?: "", c.getInt(2), c.getInt(3)),
+                            Folder(
+                                id = c.getLong(0),
+                                name = c.getString(1) ?: "",
+                                path = c.getString(2) ?: "",
+                                removable = c.getString(3) !in PRIMARY_VOLUMES,
+                                items = c.getInt(4),
+                                backedUp = c.getInt(5),
+                            ),
                         )
                     }
                 }
@@ -263,6 +283,7 @@ class BackupDatabase(
                 takenMillis = long("taken"),
                 generation = long("generation"),
                 scannedSize = long("scanned_size"),
+                folderPath = text("folder_path"),
             )
         return BackupRecord(
             media = media,
@@ -284,6 +305,7 @@ class BackupDatabase(
             put("volume", r.media.volume)
             put("folder_id", r.media.folderId)
             put("folder_name", r.media.folderName)
+            put("folder_path", r.media.folderPath)
             put("video", if (r.media.video) 1 else 0)
             put("name", r.media.name)
             put("mtime", r.media.mtimeSeconds)
@@ -319,4 +341,9 @@ class BackupDatabase(
             is FolderRule.Since -> 2 to rule.sinceMillis
             FolderRule.Everything -> 3 to 0L
         }
+
+    private companion object {
+        /** The phone's own storage: "external_primary" on Android 10+, "external" before. */
+        val PRIMARY_VOLUMES = setOf("external_primary", MediaScanner.LEGACY_VOLUME)
+    }
 }

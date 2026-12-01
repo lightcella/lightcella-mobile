@@ -16,6 +16,8 @@ data class ScannedMedia(
     /** Changes whenever the item does: its MediaStore generation, or its modification time where there are none. */
     val generation: Long,
     val scannedSize: Long,
+    /** Where the folder is on its volume ("DCIM/Camera"), to tell folders of one name apart; null when unknown. */
+    val folderPath: String? = null,
 )
 
 /** [code] is how a store keeps the state: fixed, whatever the order here. */
@@ -138,6 +140,9 @@ interface BackupStore {
     ): List<BackupRecord>
 
     fun save(record: BackupRecord)
+
+    /** How many records are in [state]. */
+    fun count(state: BackupState): Int
 
     /** The folder rules by folder id, and the one for folders without a rule. Changed through [setRule]. */
     fun rules(): Map<Long, FolderRule>
