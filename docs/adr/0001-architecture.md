@@ -105,8 +105,9 @@ server whether it can pair; it tries.
 - The device folder is `BUCKET_DISPLAY_NAME`.
 - **Folder rules.** Each folder (by `BUCKET_ID`) is *Off*, *From now on*, *Since a date* or *Everything*.
   *Since a date* compares `DATE_TAKEN` (milliseconds; `DATE_ADDED` in seconds when empty). *From now on* records the
-  items present when the rule is set; anything added later is new. Items outside a rule stay in the store as
-  excluded, so changing a rule needs no rescan.
+  items present when the rule is set (those a scan saw before it); anything added later is new. Items outside a rule
+  stay in the store as excluded, so changing a rule needs no rescan. After connecting, the folders named Camera are
+  set to *Everything*; other folders, and folders made later, are *Off* until the user picks them.
 - The store is SQLite behind the `BackupStore` interface in `core`. One instance per process, with write-ahead
   logging, shared by the worker and the screens.
 
@@ -140,7 +141,8 @@ server whether it can pair; it tries.
 - Nothing runs when there is nothing to send. A run starts when MediaStore reports a new or changed photo or video
   (content-URI trigger, 30 s to 5 min after the change), or while files are waiting: then an hourly run repeats
   until the queue is empty.
-- All runs go through one unique WorkManager queue. A run stops when the system asks and resumes from the server's
+- All runs go through one unique WorkManager queue, and one run at a time per process: *Back up now* on Android 14+
+  is a separate job and waits for a run in progress. A run stops when the system asks and resumes from the server's
   offset next time. The server is contacted before the scan, so a run where it cannot be reached costs one request.
 - A weekly job with no network re-arms the content trigger and records that the app was allowed to run. WorkManager
   re-arms the trigger at boot, but some phones (Xiaomi, Huawei, Oppo, Vivo) block that unless autostart is allowed.
@@ -152,7 +154,8 @@ server whether it can pair; it tries.
 
 ### 7. Notifications and status
 
-- One channel, "Backup needs you", one notification at a time, removed when the cause is gone:
+- One channel, "Backup needs you", one notification at a time, removed when the cause is gone (a second, quiet
+  channel carries the notification Android 14 requires while *Back up now* runs):
   - at once: the server refused the password, the account cannot upload, or the media permission was revoked;
   - after 24 hours of the same answer: no upload folder, uploads paused, server full;
   - when the weekly job has not run for 15 days.
