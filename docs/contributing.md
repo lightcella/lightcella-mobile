@@ -1,0 +1,65 @@
+# Contributing to Lightcella for Android
+
+## Setup
+
+- JDK 17
+- The Android SDK, with `ANDROID_HOME` set or `sdk.dir` in `android/local.properties`. Gradle downloads the
+  platform it needs if its license is accepted (`sdkmanager --licenses`).
+- A Lightcella server, 0.4.0 or newer, for trying the app.
+
+Android Studio works too: open the `android/` folder.
+
+## Build and test
+
+From `android/`:
+
+```bash
+./gradlew :core:test :app:testDebugUnitTest   # unit tests
+./gradlew :app:lintDebug ktlintCheck          # lint and code style
+./gradlew :app:assembleDebug                  # app/build/outputs/apk/debug/app-debug.apk
+./gradlew ktlintFormat                        # fixes what ktlint can
+```
+
+CI runs all of the above on each pull request, and `main` needs it to pass. To get a debug APK for a branch from
+CI, run the *Android CI* workflow by hand on it from the Actions tab.
+
+`core` holds the code that does not need Android (content hash, upload protocol, retries, pairing) and is tested on
+the JVM. Keep Android types out of it.
+
+## Dependencies
+
+Versions live in `android/gradle/libs.versions.toml`. Gradle checks every downloaded file against
+`android/gradle/verification-metadata.xml`, so after adding or updating a dependency, regenerate it and review the
+diff:
+
+```bash
+./gradlew --write-verification-metadata sha256 :core:test :app:assembleDebug :app:assembleRelease :app:lintDebug ktlintCheck
+```
+
+A new dependency needs a reason: what it saves over writing the code, how much it adds to the APK, and who
+maintains it. No dependency on Google Play services.
+
+To update Gradle itself:
+
+```bash
+./gradlew wrapper --gradle-version <version> --gradle-distribution-sha256-sum <sha256 of the bin.zip>
+```
+
+## Git workflow
+
+One change per commit:
+
+```
+<type>: <short description>
+
+<optional body explaining why>
+```
+
+Types: `feat`, `fix`, `refactor`, `docs`, `chore`, `test`.
+
+## Code style
+
+- ktlint, configured in `.editorconfig`. Lint and Kotlin warnings fail the build.
+- A comment says why, not what, and stays true when the code around it changes.
+- Before building a screen or changing what users see, share a mockup or screenshot in the issue or pull request.
+- Architecture decisions go in `docs/adr/`.
