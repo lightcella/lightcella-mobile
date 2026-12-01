@@ -156,11 +156,24 @@ interface BackupStore {
 
     fun defaultRule(): FolderRule
 
-    /** Sets the rule of [folderId] (of folders without one when null), and updates the records it covers. */
+    /**
+     * Sets the rule of [folderId], and updates the records it covers. Null is the rule of folders made later: the
+     * folders already there keep the one they had, which is written down for them first.
+     */
     fun setRule(
         folderId: Long?,
         rule: FolderRule,
     ) {
+        if (folderId == null) {
+            val before = defaultRule()
+            val ruled = rules().keys
+            all()
+                .values
+                .map { it.media.folderId }
+                .distinct()
+                .filter { it !in ruled }
+                .forEach { saveRule(it, before) }
+        }
         saveRule(folderId, rule)
         val rules = rules()
         val default = defaultRule()
@@ -190,8 +203,18 @@ interface BackupStore {
 fun BackupStore.ruledByNow(record: BackupRecord): BackupRecord =
     record.ruledBy(rules()[record.media.folderId] ?: defaultRule())
 
-/** [this] as [rule] has it: PENDING if it takes the item in, EXCLUDED if not. Other states are not the rules' to change. */
+/**
+ * [this] as [rule] has it: PENDING if it takes the item in, EXCLUDED if not. A FAILED item the rule leaves out is
+ * EXCLUDED too; the other states are not the rules' to change.
+ */
 fun BackupRecord.ruledBy(rule: FolderRule): BackupRecord {
     val wanted = if (rule.includes(this)) BackupState.PENDING else BackupState.EXCLUDED
-    return if (state == BackupState.PENDING || state == BackupState.EXCLUDED) copy(state = wanted) else this
+    return when (state) {
+        BackupState.PENDING, BackupState.EXCLUDED -> copy(state = wanted)
+
+        // A file that failed, in a folder now left out, is no longer one to report.
+        BackupState.FAILED -> if (wanted == BackupState.EXCLUDED) copy(state = wanted) else this
+
+        else -> this
+    }
 }

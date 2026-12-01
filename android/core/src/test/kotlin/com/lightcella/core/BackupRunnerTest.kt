@@ -149,6 +149,39 @@ class BackupRunnerTest {
     }
 
     @Test
+    fun theRuleOfNewFoldersLeavesTheFoldersThereAlone() {
+        store.saveRule(null, FolderRule.Off)
+        add(1, folder = 2)
+        store.setRule(null, FolderRule.Everything)
+
+        assertEquals(BackupState.EXCLUDED, state(1))
+        assertTrue(store.rules()[2] == FolderRule.Off)
+    }
+
+    @Test
+    fun aFailedFileInAFolderTurnedOffIsNoLongerReported() {
+        add(1, folder = 2)
+        store.save(store.find(1)!!.copy(state = BackupState.FAILED, failedAt = now))
+        store.setRule(2, FolderRule.Off)
+        assertEquals(BackupState.EXCLUDED, state(1))
+    }
+
+    @Test
+    fun tryAgainRetriesFilesThatFailedRecently() {
+        add(1)
+        store.save(store.find(1)!!.copy(state = BackupState.FAILED, failedAt = now))
+        store.server = "0.4.0 server-1"
+        // A run of its own leaves it for the week.
+        assertTrue(runner.run(info))
+        assertEquals(BackupState.FAILED, state(1))
+        assertEquals(0, server.requestCount)
+
+        checkSays(1L to "complete")
+        assertTrue(runner.run(info, recheckBlocked = true))
+        assertEquals(BackupState.UPLOADED, state(1))
+    }
+
+    @Test
     fun failsWhatTheServerCannotTake() {
         add(1, name = "notes.txt")
         add(2, bytes = "")

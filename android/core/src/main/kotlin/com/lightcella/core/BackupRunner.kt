@@ -56,7 +56,8 @@ class BackupRunner(
     private val refusedInARow = mutableListOf<Pair<BackupRecord, UploadException>>()
 
     /**
-     * Sends to the server [info] came from. [recheckBlocked] asks about the BLOCKED items now, not only once a day.
+     * Sends to the server [info] came from. [recheckBlocked], for a run the user asked for, asks about the BLOCKED
+     * items now, not only once a day, and tries the FAILED ones again, not only after a week.
      *
      * Returns false when stopped before the end. A failure that ends the run is thrown: an [UploadException] about
      * the server or the account rather than one file, or an IOException when the server cannot be reached.
@@ -68,7 +69,7 @@ class BackupRunner(
         refusedInARow.clear()
         val finished =
             try {
-                retryFailed(info)
+                retryFailed(info, recheckBlocked)
                 recheckBlocked(info, recheckBlocked)
                 sendPending(info)
             } catch (_: CancellationException) {
@@ -167,12 +168,17 @@ class BackupRunner(
 
     /**
      * What a file was refused for may not hold on another server version or with another password, so a change of
-     * either gives every FAILED record a new try. Without one they get it once a week.
+     * either gives every FAILED record a new try, as does a run the user asked for ([force]). Otherwise they get it
+     * once a week.
      */
-    private fun retryFailed(info: ServerInfo) {
+    private fun retryFailed(
+        info: ServerInfo,
+        force: Boolean,
+    ) {
         val server = "${info.serverVersion} $credentialsId"
         val now = clock()
-        store.retryFailed(recent = if (store.server == server) now - RETRY_FAILED_SECONDS..now else LongRange.EMPTY)
+        val same = store.server == server && !force
+        store.retryFailed(recent = if (same) now - RETRY_FAILED_SECONDS..now else LongRange.EMPTY)
         store.server = server
     }
 

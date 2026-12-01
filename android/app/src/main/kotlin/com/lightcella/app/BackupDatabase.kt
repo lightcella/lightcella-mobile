@@ -25,6 +25,8 @@ class Folder(
     val removable: Boolean,
     val items: Int,
     val backedUp: Int,
+    /** Of [items], those the folder's rule takes in. */
+    val included: Int = items,
 )
 
 /** The [BackupStore] in SQLite. One instance per process ([LightcellaApp.store]); SQLite serialises the writes. */
@@ -64,7 +66,7 @@ class BackupDatabase(
         if (oldVersion < 3) applyRules(db)
     }
 
-    /** Every record that waits or is left out, as the rules have it now. */
+    /** Every record that waits, failed or is left out, as the rules have it now. */
     private fun applyRules(db: SQLiteDatabase) {
         val rules = rules(db)
         val default = defaultRule(db)
@@ -73,8 +75,12 @@ class BackupDatabase(
                 .query(
                     "records",
                     null,
-                    "state IN (?, ?)",
-                    arrayOf(BackupState.PENDING.code.toString(), BackupState.EXCLUDED.code.toString()),
+                    "state IN (?, ?, ?)",
+                    arrayOf(
+                        BackupState.PENDING.code.toString(),
+                        BackupState.EXCLUDED.code.toString(),
+                        BackupState.FAILED.code.toString(),
+                    ),
                     null,
                     null,
                     null,
@@ -206,6 +212,15 @@ class BackupDatabase(
     ) {
         val db = writableDatabase
         db.transaction {
+            // The rule of folders made later: the folders already there keep theirs, written down for them first.
+            if (folderId == null) {
+                val (kind, value) = encode(defaultRule(db))
+                db.execSQL(
+                    """INSERT INTO rules (folder_id, kind, value)
+                       SELECT DISTINCT folder_id, ?, ? FROM records WHERE folder_id NOT IN (SELECT folder_id FROM rules)""",
+                    arrayOf<Any>(kind, value),
+                )
+            }
             saveRule(folderId, rule)
             applyRules(db)
         }
@@ -255,9 +270,10 @@ class BackupDatabase(
     fun folders(): List<Folder> =
         readableDatabase
             .rawQuery(
-                """SELECT folder_id, MAX(folder_name), MAX(folder_path), MAX(volume), COUNT(*), SUM(state = ?) FROM records
+                """SELECT folder_id, MAX(folder_name), MAX(folder_path), MAX(volume), COUNT(*), SUM(state = ?), SUM(state != ?)
+                   FROM records
                    GROUP BY folder_id ORDER BY COUNT(*) DESC""",
-                arrayOf(BackupState.UPLOADED.code.toString()),
+                arrayOf(BackupState.UPLOADED.code.toString(), BackupState.EXCLUDED.code.toString()),
             ).use { c ->
                 buildList {
                     while (c.moveToNext()) {
@@ -269,6 +285,7 @@ class BackupDatabase(
                                 removable = c.getString(3) !in PRIMARY_VOLUMES,
                                 items = c.getInt(4),
                                 backedUp = c.getInt(5),
+                                included = c.getInt(6),
                             ),
                         )
                     }
