@@ -67,6 +67,8 @@ object Backup {
         if (status.paused) return RunOutcome.BLOCKED
         if (!running.tryLock(1, TimeUnit.MINUTES)) return RunOutcome.BUSY
         status.startRequested = false
+        // Whatever stopped the last run is over: this one goes.
+        status.lastStopReason = ""
         _active.value = true
         try {
             return runAlone(context.applicationContext, network, stop)
@@ -171,7 +173,6 @@ object Backup {
 
                 else -> {
                     status.lastBackupAt = System.currentTimeMillis()
-                    status.lastStopReason = ""
                     RunOutcome.DONE
                 }
             }

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -113,10 +114,11 @@ fun HomeScreen(
             }
         }
         Muted("${Words.count(backedUp)} backed up" + if (waiting > 0) ", ${Words.count(waiting)} waiting" else "")
-        if (state.stopReason.isNotEmpty() && waiting > 0 && !state.running) {
+        if (waiting > 0 && !state.running && problem == null) {
+            val (line, details) = whenItGoes(state)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Muted("Android paused the backup (${state.stopReason}).")
-                InfoTip("It goes on by itself once the phone allows it: on Wi-Fi, with enough battery, or later.")
+                Box(Modifier.weight(1f)) { Muted(line) }
+                details?.let { InfoTip(it) }
             }
         }
         if (notBackedUp > 0) {
@@ -430,4 +432,42 @@ private fun reason(record: BackupRecord): String =
         record.error?.startsWith("The server computed another hash") == true -> "The file arrived damaged twice."
         record.state == BackupState.FAILED -> "Failed several times. Tried again in a week."
         else -> "Will try again."
+    }
+
+/** When the waiting files go, and why not now; with details for an (i), if any. */
+private fun whenItGoes(state: HomeState): Pair<String, String?> =
+    when (state.waitingFor) {
+        WaitingFor.WIFI -> {
+            "Backs up on Wi-Fi." to "To use mobile data too, turn on Use mobile data in Settings."
+        }
+
+        WaitingFor.NETWORK -> {
+            "Backs up once connected." to null
+        }
+
+        WaitingFor.CHARGING -> {
+            "Backs up when charging." to "Only while charging is on in Settings."
+        }
+
+        WaitingFor.BATTERY -> {
+            "Backs up once the battery is charged." to null
+        }
+
+        WaitingFor.NOTHING -> {
+            when (state.stopReason) {
+                // A condition that holds again now: the run goes on by itself.
+                "", "network", "battery", "charging" -> {
+                    "Backs up in a few minutes." to null
+                }
+
+                "restricted" -> {
+                    "Android restricts Lightcella in the background." to "Allow it in the hint below."
+                }
+
+                else -> {
+                    "Android stopped the backup. It goes on later." to
+                        "Android limits how long apps run in the background. The backup goes on from where it stopped."
+                }
+            }
+        }
     }

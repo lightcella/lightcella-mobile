@@ -268,30 +268,6 @@ class BackupWorker(
         signal.stop()
     }
 
-    private fun stopReasonName(reason: Int) =
-        when (reason) {
-            WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY -> "network"
-
-            WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW -> "battery"
-
-            WorkInfo.STOP_REASON_CONSTRAINT_CHARGING -> "charging"
-
-            WorkInfo.STOP_REASON_TIMEOUT -> "time limit"
-
-            WorkInfo.STOP_REASON_QUOTA -> "quota"
-
-            WorkInfo.STOP_REASON_APP_STANDBY -> "standby"
-
-            WorkInfo.STOP_REASON_BACKGROUND_RESTRICTION -> "restricted"
-
-            WorkInfo.STOP_REASON_DEVICE_STATE -> "device"
-
-            // Replaced by the app itself (a settings change): not worth a line on the home screen.
-            WorkInfo.STOP_REASON_CANCELLED_BY_APP -> ""
-
-            else -> "system"
-        }
-
     companion object {
         const val MANUAL = "manual"
     }
@@ -313,3 +289,21 @@ class KeepAliveWorker(
         return Result.success()
     }
 }
+
+/**
+ * Why Android stopped a run, for the home screen; empty when the app stopped it itself (a settings change, a pause).
+ * WorkManager's stop reasons have the values of JobScheduler's, so this serves both.
+ */
+internal fun stopReasonName(reason: Int) =
+    when (reason) {
+        WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY -> "network"
+        WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW -> "battery"
+        WorkInfo.STOP_REASON_CONSTRAINT_CHARGING -> "charging"
+        WorkInfo.STOP_REASON_TIMEOUT -> "time limit"
+        WorkInfo.STOP_REASON_QUOTA -> "quota"
+        WorkInfo.STOP_REASON_APP_STANDBY -> "standby"
+        WorkInfo.STOP_REASON_BACKGROUND_RESTRICTION -> "restricted"
+        WorkInfo.STOP_REASON_DEVICE_STATE -> "device"
+        WorkInfo.STOP_REASON_CANCELLED_BY_APP -> ""
+        else -> "system"
+    }
