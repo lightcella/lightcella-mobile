@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import android.text.format.DateUtils
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -46,11 +45,9 @@ import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
 import kotlinx.coroutines.delay
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import java.text.DateFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.util.Date
 
 @Composable
 fun HomeScreen(
@@ -106,12 +103,7 @@ fun HomeScreen(
 
             state.lastBackupAt > 0 -> {
                 Text(
-                    "Backed up " +
-                        DateUtils.getRelativeTimeSpanString(
-                            state.lastBackupAt,
-                            System.currentTimeMillis(),
-                            DateUtils.MINUTE_IN_MILLIS,
-                        ),
+                    "Backed up " + Words.ago(state.lastBackupAt, System.currentTimeMillis()),
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
@@ -120,7 +112,7 @@ fun HomeScreen(
                 Text("Not backed up yet", style = MaterialTheme.typography.titleMedium)
             }
         }
-        Muted("$backedUp backed up" + if (waiting > 0) ", $waiting waiting" else "")
+        Muted("${Words.count(backedUp)} backed up" + if (waiting > 0) ", ${Words.count(waiting)} waiting" else "")
         if (state.stopReason.isNotEmpty() && waiting > 0 && !state.running) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Muted("Android paused the backup (${state.stopReason}).")
@@ -130,7 +122,7 @@ fun HomeScreen(
         if (notBackedUp > 0) {
             Row(Modifier.fillMaxWidth().clickable(onClick = onNotBackedUp).padding(vertical = 8.dp)) {
                 Text(
-                    "$notBackedUp not backed up",
+                    "${Words.count(notBackedUp)} not backed up",
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.weight(1f),
                 )
@@ -256,7 +248,7 @@ fun FoldersScreen(
         for (folder in state.folders) {
             RuleRow(
                 folder.name.ifEmpty { "Other" },
-                "${folder.backedUp} of ${folder.items} backed up",
+                "${Words.count(folder.backedUp)} of ${Words.count(folder.items)} backed up",
                 state.rules[folder.id] ?: state.defaultRule,
                 model,
                 folder.id,
@@ -343,7 +335,7 @@ private fun ruleName(rule: FolderRule) =
     when (rule) {
         FolderRule.Off -> "Off"
         is FolderRule.FromNow -> "From now on"
-        is FolderRule.Since -> "Since " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(rule.sinceMillis))
+        is FolderRule.Since -> "Since " + Words.day(rule.sinceMillis)
         FolderRule.Everything -> "Everything"
     }
 
@@ -372,8 +364,7 @@ fun SettingsScreen(
             }
             Muted(
                 connection.expiresAt?.let {
-                    "Expires " +
-                        DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it * 1000))
+                    "Expires " + Words.day(it * 1000)
                 }
                     ?: "Never expires",
             )
