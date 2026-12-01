@@ -13,6 +13,8 @@ import com.lightcella.core.StoppableCalls
 import com.lightcella.core.UploadClient
 import com.lightcella.core.UploadException
 import com.lightcella.core.lightcellaHttpClient
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.IOException
@@ -29,8 +31,11 @@ enum class RunOutcome {
     /** Files are waiting: try again in an hour. */
     PENDING,
 
-    /** Stopped by the system, or another run was going: the scheduler's own retry applies. */
+    /** Stopped by the system: WorkManager's own retry applies. */
     STOPPED,
+
+    /** Another run held the files for over a minute. */
+    BUSY,
 
     /** Waiting for the user or the server's owner; a run would only meet the same answer. */
     BLOCKED,
@@ -43,15 +48,31 @@ enum class RunOutcome {
  */
 object Backup {
     private val running = ReentrantLock()
+    private val _active = MutableStateFlow(false)
+
+    /** Whether a run is going in this process, whichever started it: the home screen shows it. */
+    val active: StateFlow<Boolean> = _active
 
     fun run(
         context: Context,
         network: Network?,
         stop: StopSignal,
     ): RunOutcome {
-        if (!running.tryLock(1, TimeUnit.MINUTES)) return RunOutcome.STOPPED
+        if (!running.tryLock(1, TimeUnit.MINUTES)) return RunOutcome.BUSY
+        _active.value = true
         try {
             return runAlone(context.applicationContext, network, stop)
+        } finally {
+            _active.value = false
+            running.unlock()
+        }
+    }
+
+    /** Runs [block] with no backup run going, as forgetting the connection needs. */
+    fun <T> exclusive(block: () -> T): T {
+        running.lock()
+        try {
+            return block()
         } finally {
             running.unlock()
         }
@@ -124,6 +145,7 @@ object Backup {
 
                 else -> {
                     status.lastBackupAt = System.currentTimeMillis()
+                    status.lastStopReason = ""
                     RunOutcome.DONE
                 }
             }

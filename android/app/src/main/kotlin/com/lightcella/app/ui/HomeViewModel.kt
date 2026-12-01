@@ -4,16 +4,15 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.Observer
 import androidx.lifecycle.viewModelScope
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
 import com.lightcella.app.Backup
 import com.lightcella.app.Connection
 import com.lightcella.app.Folder
 import com.lightcella.app.LightcellaApp
 import com.lightcella.app.MediaScanner
+import com.lightcella.app.Notifications
 import com.lightcella.app.Problem
 import com.lightcella.app.Scheduler
 import com.lightcella.core.BackupRecord
@@ -21,8 +20,10 @@ import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
 import com.lightcella.core.MediaSync
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -37,14 +38,17 @@ data class HomeState(
     val problem: Problem? = null,
     val stopReason: String = "",
     val hints: List<Hint> = emptyList(),
-    val canReadMedia: Boolean = true,
     val folders: List<Folder> = emptyList(),
     val rules: Map<Long, FolderRule> = emptyMap(),
     val defaultRule: FolderRule = FolderRule.Off,
     val notBackedUp: List<BackupRecord> = emptyList(),
     val useMobileData: Boolean = false,
     val onlyWhileCharging: Boolean = false,
-)
+) {
+    /** No folder is backed up, and new ones are not either: nothing will ever be sent. */
+    val nothingChosen: Boolean
+        get() = defaultRule == FolderRule.Off && folders.none { (rules[it.id] ?: defaultRule) != FolderRule.Off }
+}
 
 class HomeViewModel(
     application: Application,
@@ -52,78 +56,139 @@ class HomeViewModel(
     private val app = application as LightcellaApp
     private val _state = MutableStateFlow(HomeState())
     val state: StateFlow<HomeState> = _state
-
-    private val work = WorkManager.getInstance(app).getWorkInfosForUniqueWorkLiveData("backup")
-    private val onWork =
-        Observer<List<WorkInfo>> { infos ->
-            _state.value = _state.value.copy(running = infos.orEmpty().any { it.state == WorkInfo.State.RUNNING })
-            refresh()
-        }
+    private var setup: Job? = null
 
     init {
-        work.observeForever(onWork)
+        // A run from WorkManager or from Back up now alike.
+        viewModelScope.launch {
+            Backup.active.collect { running ->
+                _state.update { it.copy(running = running) }
+                refresh()
+            }
+        }
     }
-
-    override fun onCleared() = work.removeObserver(onWork)
 
     fun refresh() {
         viewModelScope.launch {
-            val fresh =
+            val now = System.currentTimeMillis()
+            val loaded =
                 withContext(Dispatchers.IO) {
-                    _state.value.copy(
-                        connection = app.credentials.load(),
-                        counts = app.store.counts(),
-                        lastBackupAt = app.status.lastBackupAt,
-                        problem = app.status.problem,
-                        stopReason = app.status.lastStopReason,
-                        hints = hints(app),
-                        canReadMedia = Backup.canReadMedia(app),
-                        folders = app.store.folders(),
-                        rules = app.store.rules(),
-                        defaultRule = app.store.defaultRule(),
-                        notBackedUp = app.store.notBackedUp(),
-                        useMobileData = app.status.useMobileData,
-                        onlyWhileCharging = app.status.onlyWhileCharging,
+                    checkProblems(now)
+                    Loaded(
+                        app.credentials.load(),
+                        app.store.counts(),
+                        app.store.folders(),
+                        app.store.rules(),
+                        app.store.defaultRule(),
+                        app.store.notBackedUp(),
+                        hints(app),
                     )
                 }
-            _state.value = fresh
+            // Only what was read: [HomeState.running] is the collector's alone.
+            _state.update {
+                it.copy(
+                    connection = loaded.connection,
+                    counts = loaded.counts,
+                    lastBackupAt = app.status.lastBackupAt,
+                    problem = app.status.problem,
+                    stopReason = app.status.lastStopReason,
+                    hints = loaded.hints,
+                    folders = loaded.folders,
+                    rules = loaded.rules,
+                    defaultRule = loaded.defaultRule,
+                    notBackedUp = loaded.notBackedUp,
+                    useMobileData = app.status.useMobileData,
+                    onlyWhileCharging = app.status.onlyWhileCharging,
+                )
+            }
+        }
+    }
+
+    private class Loaded(
+        val connection: Connection?,
+        val counts: Map<BackupState, Int>,
+        val folders: List<Folder>,
+        val rules: Map<Long, FolderRule>,
+        val defaultRule: FolderRule,
+        val notBackedUp: List<BackupRecord>,
+        val hints: List<Hint>,
+    )
+
+    /**
+     * Problems the user fixes on the phone, looked at whenever the app comes to the front: access to the photos, given
+     * back, ends its problem at once; and the weekly job's silence is noticed here, where it can be.
+     */
+    private fun checkProblems(now: Long) {
+        val status = app.status
+        val canRead = Backup.canReadMedia(app)
+        when {
+            !canRead && status.problem == null -> {
+                status.setProblem(Problem.NO_PERMISSION, now)
+                Notifications.update(app, Problem.NO_PERMISSION, now, now)
+            }
+
+            canRead && status.problem == Problem.NO_PERMISSION -> {
+                status.setProblem(null, now)
+                Notifications.update(app, null, now, now)
+                Scheduler.backupSoon(app)
+            }
+
+            else -> {}
+        }
+        // 15 days without the weekly job, on a phone that has been on for more than a day (not just back from a trip).
+        val alive = status.aliveAt
+        if (alive == 0L) {
+            status.aliveAt = now
+        } else if (now - alive > 15 * DAY_MILLIS && SystemClock.elapsedRealtime() > DAY_MILLIS &&
+            status.problem == null
+        ) {
+            status.setProblem(Problem.STOPPED_BY_SYSTEM, now - DAY_MILLIS)
+            Notifications.update(app, Problem.STOPPED_BY_SYSTEM, now - DAY_MILLIS, now)
         }
     }
 
     fun backUpNow() {
-        Scheduler.backupNow(app)
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                // The user asks again: an answer that may have changed on the server is asked again too.
+                val problem = app.status.problem
+                if (problem != null && problem != Problem.DISCONNECTED && problem != Problem.EXPIRED) {
+                    app.status.setProblem(null, System.currentTimeMillis())
+                }
+            }
+            Scheduler.backupNow(app)
+            refresh()
+        }
     }
 
     /**
      * After connecting: lists the phone's photos once, so the folders can be shown, and backs up the camera folders.
-     * Other folders, and folders made later, are left out until the user picks them.
+     * Other folders, and folders made later, are left out until the user picks them. Runs once, however often asked.
      */
     fun firstSetup(onReady: () -> Unit) {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                val scanner = MediaScanner(app)
-                val now = System.currentTimeMillis() / 1000
-                MediaSync(
-                    app.store,
-                    scanner.indexVersion(),
-                    scanner.incremental,
-                    now,
-                ).sync(scanner.mountedVolumes(), scanner::scan)
-                for (folder in app.store.folders()) {
-                    if (folder.name.equals(
-                            "Camera",
-                            ignoreCase = true,
-                        )
-                    ) {
-                        app.store.setRule(folder.id, FolderRule.Everything)
+        if (setup?.isActive == true) return
+        setup =
+            viewModelScope.launch {
+                withContext(Dispatchers.IO) {
+                    if (!app.status.setupDone) {
+                        val scanner = MediaScanner(app)
+                        val now = System.currentTimeMillis() / 1000
+                        MediaSync(app.store, scanner.indexVersion(), scanner.incremental, now)
+                            .sync(scanner.mountedVolumes(), scanner::scan)
+                        for (folder in app.store.folders()) {
+                            if (folder.name.equals("Camera", ignoreCase = true)) {
+                                app.store.setRule(folder.id, FolderRule.Everything)
+                            }
+                        }
+                        app.status.setupDone = true
+                        Scheduler.arm(app)
                     }
                 }
-                Scheduler.arm(app)
+                // The user-initiated job is refused if the user left meanwhile; the queue backs up then.
+                Scheduler.backupNow(app)
+                refresh()
+                onReady()
             }
-            Scheduler.backupNow(app)
-            refresh()
-            onReady()
-        }
     }
 
     fun setRule(
@@ -132,26 +197,21 @@ class HomeViewModel(
     ) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { app.store.setRule(folderId, rule) }
+            Scheduler.backupSoon(app)
             refresh()
         }
     }
 
     fun setUseMobileData(on: Boolean) {
         app.status.useMobileData = on
-        reschedule()
+        Scheduler.restart(app)
+        refresh()
     }
 
     fun setOnlyWhileCharging(on: Boolean) {
         app.status.onlyWhileCharging = on
-        reschedule()
-    }
-
-    /** The waiting backup takes the new constraints. */
-    private fun reschedule() {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { Scheduler.backupSoon(app) }
-            refresh()
-        }
+        Scheduler.restart(app)
+        refresh()
     }
 
     /** Forgets the server on this phone. The password stays valid on the server until it is deleted there. */
@@ -159,9 +219,13 @@ class HomeViewModel(
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 Scheduler.disarm(app)
-                app.credentials.clear()
-                app.store.reset()
-                app.status.clear()
+                // After any run in progress has stopped writing to the store.
+                Backup.exclusive {
+                    app.credentials.clear()
+                    app.store.reset()
+                    app.status.clear()
+                }
+                Notifications.update(app, null, 0, 0)
             }
             onDone()
         }
@@ -175,11 +239,12 @@ class HomeViewModel(
             hints += Hint.UNUSED_APPS
         }
         // These makers stop apps that the user has not allowed to start by themselves, boot wake-ups included.
-        if (Build.MANUFACTURER.lowercase() in
-            setOf("xiaomi", "redmi", "poco", "huawei", "honor", "oppo", "realme", "oneplus", "vivo")
-        ) {
-            hints += Hint.AUTOSTART
-        }
+        if (Build.MANUFACTURER.lowercase() in AUTOSTART_MAKERS) hints += Hint.AUTOSTART
         return hints
+    }
+
+    private companion object {
+        const val DAY_MILLIS = 24 * 3600 * 1000L
+        val AUTOSTART_MAKERS = setOf("xiaomi", "redmi", "poco", "huawei", "honor", "oppo", "realme", "oneplus", "vivo")
     }
 }

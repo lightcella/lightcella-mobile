@@ -31,9 +31,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             LightcellaTheme {
                 val nav = rememberNavController()
-                var connected by rememberSaveable {
-                    mutableStateOf(app.credentials.load() != null && app.store.scanPosition() != null)
-                }
+                // Read from preferences, not the Keystore or the database: this is the main thread.
+                var connected by rememberSaveable { mutableStateOf(app.credentials.exists() && app.status.setupDone) }
                 val home: HomeViewModel = viewModel()
                 NavHost(nav, startDestination = if (connected) "home" else "connect") {
                     composable("connect") {

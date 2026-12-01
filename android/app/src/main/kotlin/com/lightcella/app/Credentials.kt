@@ -24,6 +24,9 @@ data class Connection(
     /** Seconds since the epoch; null for never. */
     val expiresAt: Long?,
 ) {
+    // Never the password, should this end up in a log or a crash report.
+    override fun toString() = "Connection($server, $name)"
+
     /** Changes when the server or the password does. Not secret: a hash of both. */
     val id: String
         get() =
@@ -43,6 +46,10 @@ class Credentials(
 ) {
     private val prefs = context.getSharedPreferences("credentials", Context.MODE_PRIVATE)
 
+    /** Whether a connection is stored, without the Keystore: cheap enough for the main thread. */
+    fun exists(): Boolean = prefs.contains(KEY)
+
+    /** Null when none is stored, or the Keystore cannot open it now (some fail now and then). */
     fun load(): Connection? {
         val sealed = prefs.getString(KEY, null) ?: return null
         return try {
@@ -61,6 +68,12 @@ class Credentials(
         } catch (_: IllegalArgumentException) {
             null
         } catch (_: org.json.JSONException) {
+            null
+        } catch (_: java.security.ProviderException) {
+            null
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: IllegalStateException) {
             null
         }
     }

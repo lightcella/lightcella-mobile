@@ -4,13 +4,16 @@ import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.ServiceInfo
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.provider.MediaStore
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
@@ -28,7 +31,8 @@ import java.util.concurrent.TimeUnit
  * - while files are waiting, a backup follows an hour after the last one;
  * - [KeepAliveWorker] runs weekly, re-arms the trigger and records that the app may still run.
  *
- * All backups go through one unique WorkManager queue.
+ * All backups go through one unique WorkManager queue, except *Back up now* on Android 14+ (a user-initiated job);
+ * [Backup] lets one run at a time go.
  */
 object Scheduler {
     private const val BACKUP = "backup"
@@ -36,11 +40,10 @@ object Scheduler {
     private const val KEEP_ALIVE = "keep-alive"
     private const val JOB_ID = 1
 
-    /** Arms everything after connecting, after a settings change and at each start of the app. */
+    /** Arms everything after connecting and at each start of the app. */
     fun arm(context: Context) {
-        val work = WorkManager.getInstance(context)
         armTrigger(context, ExistingWorkPolicy.KEEP)
-        work.enqueueUniquePeriodicWork(
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             KEEP_ALIVE,
             ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<KeepAliveWorker>(7, TimeUnit.DAYS).build(),
@@ -50,6 +53,9 @@ object Scheduler {
     fun disarm(context: Context) {
         val work = WorkManager.getInstance(context)
         listOf(BACKUP, TRIGGER, KEEP_ALIVE).forEach(work::cancelUniqueWork)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
+        }
     }
 
     internal fun armTrigger(
@@ -75,21 +81,53 @@ object Scheduler {
     }
 
     /**
-     * A backup as soon as the constraints allow. A run already going is left alone; one only waiting for its hour is
-     * replaced, so new photos do not wait that hour.
+     * A backup as soon as the constraints allow. A run in progress scanned before the change: it is told to run once
+     * more when it ends, instead of a second request piling up behind it. One only waiting for its hour is replaced.
      */
     fun backupSoon(context: Context) {
-        val running =
-            WorkManager
-                .getInstance(context)
-                .getWorkInfosForUniqueWork(BACKUP)
-                .get()
-                .any { it.state == WorkInfo.State.RUNNING }
-        enqueueBackup(context, delayMinutes = 0, if (running) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE)
+        if (Backup.active.value) {
+            (context.applicationContext as LightcellaApp).status.changedDuringRun = true
+            return
+        }
+        enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.REPLACE)
     }
 
-    /** The next backup, an hour after this one, for the files still waiting. */
-    fun backupLater(context: Context) = enqueueBackup(context, delayMinutes = 60, ExistingWorkPolicy.APPEND_OR_REPLACE)
+    /**
+     * After a settings change: the waiting run takes the new constraints, and a run in progress stops (it goes on from
+     * the server's offset), so turning mobile data off takes effect at once.
+     */
+    fun restart(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
+        }
+        enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.REPLACE)
+    }
+
+    /** The next run after this one: at once when photos changed meanwhile, else in an hour for the files waiting. */
+    internal fun next(
+        context: Context,
+        outcome: RunOutcome,
+    ) {
+        val status = (context.applicationContext as LightcellaApp).status
+        val again = status.changedDuringRun
+        status.changedDuringRun = false
+        when {
+            // Busy: another run holds the files; look again in a while.
+            outcome == RunOutcome.BUSY -> {
+                enqueueBackup(context, 15, ExistingWorkPolicy.APPEND_OR_REPLACE)
+            }
+
+            again && outcome != RunOutcome.BLOCKED -> {
+                enqueueBackup(context, 0, ExistingWorkPolicy.APPEND_OR_REPLACE)
+            }
+
+            outcome == RunOutcome.PENDING -> {
+                enqueueBackup(context, 60, ExistingWorkPolicy.APPEND_OR_REPLACE)
+            }
+
+            else -> {}
+        }
+    }
 
     private fun enqueueBackup(
         context: Context,
@@ -101,41 +139,57 @@ object Scheduler {
             OneTimeWorkRequestBuilder<BackupWorker>()
                 .setConstraints(constraints(status, manual = false))
                 .setInitialDelay(delayMinutes, TimeUnit.MINUTES)
+                // A run Android stops after its time limit goes on soon after, not after a growing wait.
+                .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
                 .build()
         WorkManager.getInstance(context).enqueueUniqueWork(BACKUP, policy, request)
     }
 
     /**
      * *Back up now*: on Android 14+ a user-initiated data transfer job, which the system lets run as long as it needs
-     * and shows in a notification. Below, an expedited run of the queue.
+     * and shows in a notification. Below, or when the system refuses the job, an expedited run of the queue. Does
+     * nothing while a run is in progress.
      */
     fun backupNow(context: Context) {
+        if (Backup.active.value) return
         val status = (context.applicationContext as LightcellaApp).status
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val network =
-                NetworkRequest
-                    .Builder()
-                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    .apply { if (!status.useMobileData) addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) }
-                    .build()
-            val job =
-                JobInfo
-                    .Builder(JOB_ID, ComponentName(context, BackupJobService::class.java))
-                    .setUserInitiated(true)
-                    .setRequiredNetwork(network)
-                    .setEstimatedNetworkBytes(
-                        JobInfo.NETWORK_BYTES_UNKNOWN.toLong(),
-                        JobInfo.NETWORK_BYTES_UNKNOWN.toLong(),
-                    ).build()
-            context.getSystemService(JobScheduler::class.java).schedule(job)
-        } else {
-            val request =
-                OneTimeWorkRequestBuilder<BackupWorker>()
-                    .setConstraints(constraints(status, manual = true))
-                    .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                    .setInputData(workDataOf(BackupWorker.MANUAL to true))
-                    .build()
-            WorkManager.getInstance(context).enqueueUniqueWork(BACKUP, ExistingWorkPolicy.REPLACE, request)
+        if (scheduleUserJob(context, status)) return
+        val request =
+            OneTimeWorkRequestBuilder<BackupWorker>()
+                .setConstraints(constraints(status, manual = true))
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setInputData(workDataOf(BackupWorker.MANUAL to true))
+                .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(BACKUP, ExistingWorkPolicy.REPLACE, request)
+    }
+
+    /** False below Android 14, or when the system refused the job, as it does for an app no longer in front. */
+    private fun scheduleUserJob(
+        context: Context,
+        status: Status,
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+        val network =
+            NetworkRequest
+                .Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                // A home server is often reached through WireGuard or Tailscale.
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .apply { if (!status.useMobileData) addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) }
+                .build()
+        val job =
+            JobInfo
+                .Builder(JOB_ID, ComponentName(context, BackupJobService::class.java))
+                .setUserInitiated(true)
+                .setRequiredNetwork(network)
+                .setEstimatedNetworkBytes(
+                    JobInfo.NETWORK_BYTES_UNKNOWN.toLong(),
+                    JobInfo.NETWORK_BYTES_UNKNOWN.toLong(),
+                ).build()
+        return try {
+            context.getSystemService(JobScheduler::class.java).schedule(job) == JobScheduler.RESULT_SUCCESS
+        } catch (_: RuntimeException) {
+            false
         }
     }
 
@@ -170,21 +224,22 @@ class BackupWorker(
     private val signal = StopSignal(manual = params.inputData.getBoolean(MANUAL, false))
 
     override fun doWork(): Result {
-        val outcome =
-            Backup.run(
-                applicationContext,
-                if (Build.VERSION.SDK_INT >=
-                    Build.VERSION_CODES.P
-                ) {
-                    network
-                } else {
-                    null
-                },
-                signal,
-            )
-        if (outcome == RunOutcome.PENDING) Scheduler.backupLater(applicationContext)
-        // A stopped run is retried by WorkManager once its constraints hold again.
-        return if (outcome == RunOutcome.STOPPED && signal.stopped) Result.retry() else Result.success()
+        val network = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) network else null
+        val outcome = Backup.run(applicationContext, network, signal)
+        // A run the system stopped is retried by WorkManager once its constraints hold again.
+        if (outcome == RunOutcome.STOPPED && signal.stopped) return Result.retry()
+        Scheduler.next(applicationContext, outcome)
+        return Result.success()
+    }
+
+    /** Below Android 12, an expedited run (*Back up now*) is a foreground service, which needs a notification. */
+    override fun getForegroundInfo(): ForegroundInfo {
+        val notification = Notifications.progress(applicationContext)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(Notifications.PROGRESS_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(Notifications.PROGRESS_ID, notification)
+        }
     }
 
     override fun onStopped() {
@@ -197,13 +252,24 @@ class BackupWorker(
     private fun stopReasonName(reason: Int) =
         when (reason) {
             WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY -> "network"
+
             WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW -> "battery"
+
             WorkInfo.STOP_REASON_CONSTRAINT_CHARGING -> "charging"
-            WorkInfo.STOP_REASON_TIMEOUT -> "timeout"
+
+            WorkInfo.STOP_REASON_TIMEOUT -> "time limit"
+
             WorkInfo.STOP_REASON_QUOTA -> "quota"
+
             WorkInfo.STOP_REASON_APP_STANDBY -> "standby"
+
             WorkInfo.STOP_REASON_BACKGROUND_RESTRICTION -> "restricted"
+
             WorkInfo.STOP_REASON_DEVICE_STATE -> "device"
+
+            // Replaced by the app itself (a settings change): not worth a line on the home screen.
+            WorkInfo.STOP_REASON_CANCELLED_BY_APP -> ""
+
             else -> "system"
         }
 
@@ -218,8 +284,13 @@ class KeepAliveWorker(
     params: WorkerParameters,
 ) : Worker(context, params) {
     override fun doWork(): Result {
-        (applicationContext as LightcellaApp).status.aliveAt = System.currentTimeMillis()
-        Scheduler.armTrigger(applicationContext, ExistingWorkPolicy.KEEP)
+        val app = applicationContext as LightcellaApp
+        app.status.aliveAt = System.currentTimeMillis()
+        if (app.status.problem == Problem.STOPPED_BY_SYSTEM) {
+            app.status.setProblem(null, System.currentTimeMillis())
+            Notifications.update(app, null, 0, 0)
+        }
+        Scheduler.armTrigger(app, ExistingWorkPolicy.KEEP)
         return Result.success()
     }
 }

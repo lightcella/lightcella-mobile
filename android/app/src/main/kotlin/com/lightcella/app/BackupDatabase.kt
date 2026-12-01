@@ -54,8 +54,17 @@ class BackupDatabase(
     ) = Unit
 
     override fun scanPosition(): ScanPosition? {
-        val version = setting("scan_index") ?: return null
-        return ScanPosition(version, setting("scan_generation")!!.toLong(), setting("scan_full_at")!!.toLong())
+        // In one read, so a reset on another thread cannot leave half of it.
+        val values =
+            readableDatabase
+                .rawQuery(
+                    "SELECT key, value FROM settings WHERE key IN ('scan_index', 'scan_generation', 'scan_full_at')",
+                    null,
+                ).use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) } }
+        val version = values["scan_index"] ?: return null
+        val generation = values["scan_generation"]?.toLong() ?: return null
+        val fullAt = values["scan_full_at"]?.toLong() ?: return null
+        return ScanPosition(version, generation, fullAt)
     }
 
     override fun find(mediaId: Long): BackupRecord? = query("media_id = ?", arrayOf(mediaId.toString())).firstOrNull()
@@ -90,12 +99,12 @@ class BackupDatabase(
         limit: Int,
     ): List<BackupRecord> =
         if (after == null) {
-            query("state = ?", arrayOf(state.ordinal.toString()), limit)
+            query("state = ?", arrayOf(state.code.toString()), limit)
         } else {
             val (taken, id) = after.takenMillis.toString() to after.mediaId.toString()
             query(
                 "state = ? AND (taken < ? OR (taken = ? AND media_id > ?))",
-                arrayOf(state.ordinal.toString(), taken, taken, id),
+                arrayOf(state.code.toString(), taken, taken, id),
                 limit,
             )
         }
@@ -130,6 +139,14 @@ class BackupDatabase(
         }
     }
 
+    /** One transaction for the whole folder: row by row, a large library takes minutes on an old phone. */
+    override fun setRule(
+        folderId: Long?,
+        rule: FolderRule,
+    ) {
+        writableDatabase.transaction { super.setRule(folderId, rule) }
+    }
+
     override var server: String?
         get() = setting("server")
         set(value) = put(writableDatabase, "server", value)
@@ -137,7 +154,7 @@ class BackupDatabase(
     override fun retryFailed(recent: LongRange) {
         val row =
             ContentValues().apply {
-                put("state", BackupState.PENDING.ordinal)
+                put("state", BackupState.PENDING.code)
                 put("attempts", 0)
                 putNull("failed_at")
             }
@@ -145,7 +162,7 @@ class BackupDatabase(
             "records",
             row,
             "state = ? AND (failed_at IS NULL OR failed_at < ? OR failed_at > ?)",
-            arrayOf(BackupState.FAILED.ordinal.toString(), recent.first.toString(), recent.last.toString()),
+            arrayOf(BackupState.FAILED.code.toString(), recent.first.toString(), recent.last.toString()),
         )
     }
 
@@ -156,7 +173,7 @@ class BackupDatabase(
     /** How many records are in each state. */
     fun counts(): Map<BackupState, Int> =
         readableDatabase.rawQuery("SELECT state, COUNT(*) FROM records GROUP BY state", null).use { c ->
-            buildMap { while (c.moveToNext()) put(BackupState.entries[c.getInt(0)], c.getInt(1)) }
+            buildMap { while (c.moveToNext()) put(BackupState.of(c.getInt(0)), c.getInt(1)) }
         }
 
     /** The records not backed up, and why: failed, blocked, or waiting with an error. */
@@ -164,9 +181,9 @@ class BackupDatabase(
         query(
             "state IN (?, ?) OR (state = ? AND error IS NOT NULL)",
             arrayOf(
-                BackupState.FAILED.ordinal.toString(),
-                BackupState.BLOCKED.ordinal.toString(),
-                BackupState.PENDING.ordinal.toString(),
+                BackupState.FAILED.code.toString(),
+                BackupState.BLOCKED.code.toString(),
+                BackupState.PENDING.code.toString(),
             ),
             limit,
         )
@@ -176,7 +193,7 @@ class BackupDatabase(
             .rawQuery(
                 """SELECT folder_id, MAX(folder_name), COUNT(*), SUM(state = ?) FROM records
                    GROUP BY folder_id ORDER BY COUNT(*) DESC""",
-                arrayOf(BackupState.UPLOADED.ordinal.toString()),
+                arrayOf(BackupState.UPLOADED.code.toString()),
             ).use { c ->
                 buildList {
                     while (c.moveToNext()) {
@@ -187,12 +204,13 @@ class BackupDatabase(
                 }
             }
 
-    /** Forgets everything: another server or account starts from nothing. */
+    /** Forgets everything, folder rules included: another server or account starts from nothing. */
     fun reset() {
         val db = writableDatabase
         db.transaction {
             delete("records", null, null)
-            delete("settings", "key NOT IN ('default_rule')", null)
+            delete("settings", null, null)
+            delete("rules", null, null)
         }
     }
 
@@ -249,7 +267,7 @@ class BackupDatabase(
         return BackupRecord(
             media = media,
             firstSeenAt = long("first_seen"),
-            state = BackupState.entries[long("state").toInt()],
+            state = BackupState.of(long("state").toInt()),
             contentHash = text("content_hash"),
             size = nullableLong("size"),
             sessionId = text("session_id"),
@@ -273,7 +291,7 @@ class BackupDatabase(
             put("generation", r.media.generation)
             put("scanned_size", r.media.scannedSize)
             put("first_seen", r.firstSeenAt)
-            put("state", r.state.ordinal)
+            put("state", r.state.code)
             put("content_hash", r.contentHash)
             put("size", r.size)
             put("session_id", r.sessionId)

@@ -74,6 +74,16 @@ class Status(
         }
     }
 
+    /** A photo changed while a run was going, after its scan: run once more when it ends. */
+    var changedDuringRun: Boolean
+        get() = prefs.getBoolean("changed_during_run", false)
+        set(value) = prefs.edit { putBoolean("changed_during_run", value) }
+
+    /** The first scan after connecting is done and the folders are set: the home screen can show. */
+    var setupDone: Boolean
+        get() = prefs.getBoolean("setup_done", false)
+        set(value) = prefs.edit { putBoolean("setup_done", value) }
+
     var useMobileData: Boolean
         get() = prefs.getBoolean("mobile_data", false)
         set(value) = prefs.edit { putBoolean("mobile_data", value) }

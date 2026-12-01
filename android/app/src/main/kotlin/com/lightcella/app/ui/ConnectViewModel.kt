@@ -81,7 +81,11 @@ class ConnectViewModel(
     private val _state =
         MutableStateFlow(
             ConnectState(
-                step = saved.get<String>(STEP)?.let(Step::valueOf) ?: Step.START,
+                // Connected but not set up (back pressed on the permissions, or the app killed meanwhile): go on there
+                // rather than pair again, which would make a second device password.
+                step =
+                    saved.get<String>(STEP)?.let(Step::valueOf)
+                        ?: if ((application as LightcellaApp).credentials.exists()) Step.PERMISSIONS else Step.START,
                 server = saved[SERVER],
                 name = saved[NAME] ?: ServerAddress.deviceName(Build.MODEL ?: "Android phone"),
                 check = saved[CHECK],
@@ -280,6 +284,7 @@ class ConnectViewModel(
         if (!stored) return fail("The connection could not be saved. Try again.")
         withContext(Dispatchers.IO) {
             app.store.reset()
+            app.status.setupDone = false
             app.status.setProblem(null, System.currentTimeMillis())
         }
         listOf(PAIRING_ID, POLL_SECRET, CHECK, CODE).forEach { saved.remove<Any>(it) }

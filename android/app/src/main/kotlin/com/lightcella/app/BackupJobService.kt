@@ -22,7 +22,7 @@ class BackupJobService : JobService() {
         val stop = StopSignal(manual = true).also { signal = it }
         thread(name = "backup-now") {
             val outcome = Backup.run(applicationContext, params.network, stop)
-            if (outcome == RunOutcome.PENDING) Scheduler.backupLater(applicationContext)
+            if (!stop.stopped) Scheduler.next(applicationContext, outcome)
             jobFinished(params, false)
         }
         return true
@@ -32,7 +32,7 @@ class BackupJobService : JobService() {
         (application as LightcellaApp).status.lastStopReason = "system"
         signal?.stop()
         // What is left goes with the next run of the queue, from where the server says it stopped.
-        Scheduler.backupLater(applicationContext)
+        Scheduler.next(applicationContext, RunOutcome.PENDING)
         return false
     }
 }

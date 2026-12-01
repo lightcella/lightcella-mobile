@@ -1,5 +1,8 @@
 package com.lightcella.app.ui
 
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -33,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lightcella.app.Messages
@@ -43,6 +47,9 @@ import com.lightcella.core.FolderRule
 import kotlinx.coroutines.delay
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.text.DateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Date
 
 @Composable
@@ -72,7 +79,7 @@ fun HomeScreen(
             ?.server
             ?.toHttpUrlOrNull()
             ?.let { Muted(it.host) }
-        val problem = state.problem ?: if (!state.canReadMedia) Problem.NO_PERMISSION else null
+        val problem = state.problem
         when {
             problem != null -> {
                 ErrorLine(Messages.problem(problem))
@@ -130,11 +137,22 @@ fun HomeScreen(
                 Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        if (state.nothingChosen) {
+            Row(Modifier.fillMaxWidth().clickable(onClick = onFolders).padding(vertical = 8.dp)) {
+                Text(
+                    "No folder is backed up. Choose folders.",
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                Text("\u203A", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         for (hint in state.hints) HintLine(hint)
         PrimaryButton(
             "Back up now",
             model::backUpNow,
-            enabled = problem == null || !problem.urgent,
+            // Only a refused password needs more than asking again.
+            enabled = problem != Problem.DISCONNECTED && problem != Problem.EXPIRED,
             busy = state.running,
         )
         HorizontalDivider()
@@ -146,39 +164,71 @@ fun HomeScreen(
 @Composable
 private fun HintLine(hint: Hint) {
     val context = LocalContext.current
-    val (text, details) =
+    // Each line says what to change; the button opens the place where it is, or asks Android's own question.
+    val (text, details, action) =
         when (hint) {
             Hint.BATTERY -> {
-                "Battery optimisation may delay backups." to
-                    "Android may wait hours before letting Lightcella run. Set Lightcella to Unrestricted to back up sooner."
+                Triple(
+                    "Let Lightcella run in the background.",
+                    "Otherwise Android may wait hours before letting Lightcella back up.",
+                    "Allow",
+                )
             }
 
             Hint.UNUSED_APPS -> {
-                "Android may pause Lightcella if you do not open it." to
-                    "Turn off Pause app activity if unused in the app's settings, so backups go on."
+                Triple(
+                    "Turn off Pause app activity if unused.",
+                    "Otherwise Android stops Lightcella, and its backups, when you do not open it for a few months.",
+                    "Open settings",
+                )
             }
 
             Hint.AUTOSTART -> {
-                "Allow Lightcella to start by itself." to
-                    "On this phone, apps that are not allowed to start by themselves do not back up after a restart. " +
-                    "Look for Autostart or Auto-launch in the phone's settings."
+                Triple(
+                    "Turn on Autostart for Lightcella.",
+                    "On this phone, apps without it do not back up after a restart. The setting may be called " +
+                        "Auto-launch or Launch on startup.",
+                    "Open settings",
+                )
             }
         }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         InfoTip(details)
-        TextButton(onClick = {
-            val intent =
-                if (hint == Hint.BATTERY) {
-                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                } else {
-                    Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", context.packageName, null),
-                    )
-                }
-            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }) { Text("Fix") }
+        TextButton(onClick = { openHint(context, hint) }) { Text(action) }
+    }
+}
+
+@SuppressLint("BatteryLife")
+private fun openHint(
+    context: Context,
+    hint: Hint,
+) {
+    val appDetails =
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+    val intent =
+        when (hint) {
+            // A backup app is what this dialog is for: Android asks "Let app always run in background?".
+            Hint.BATTERY -> {
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.fromParts("package", context.packageName, null),
+                )
+            }
+
+            Hint.UNUSED_APPS -> {
+                IntentCompat.createManageUnusedAppRestrictionsIntent(context, context.packageName)
+            }
+
+            Hint.AUTOSTART -> {
+                appDetails
+            }
+        }
+    try {
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: ActivityNotFoundException) {
+        // Some makers leave these screens out.
+        context.startActivity(appDetails.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 
@@ -274,7 +324,14 @@ private fun RuleRow(
             confirmButton = {
                 TextButton(onClick = {
                     picking = false
-                    picker.selectedDateMillis?.let { model.setRule(folderId, FolderRule.Since(it)) }
+                    // The picker gives midnight UTC of the day; the rule starts at midnight here.
+                    picker.selectedDateMillis?.let {
+                        val day = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()
+                        model.setRule(
+                            folderId,
+                            FolderRule.Since(day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()),
+                        )
+                    }
                 }) { Text("OK") }
             },
             dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },

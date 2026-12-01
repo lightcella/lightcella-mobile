@@ -36,6 +36,7 @@ import com.google.zxing.NotFoundException
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The camera, asked for only here, reading QR codes with zxing: no Google Play services needed. */
 @Composable
@@ -76,16 +77,30 @@ private fun CameraPreview(onCode: (String) -> Unit) {
         remember {
             MultiFormatReader().apply {
                 setHints(
-                    mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)),
+                    mapOf(
+                        DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                        // The web app is dark by default; its code may be light on dark.
+                        DecodeHintType.ALSO_INVERTED to true,
+                        DecodeHintType.TRY_HARDER to true,
+                    ),
                 )
             }
         }
-    DisposableEffect(Unit) { onDispose { executor.shutdown() } }
+    val released = remember { AtomicBoolean(false) }
+    val found = remember { AtomicBoolean(false) }
+    DisposableEffect(Unit) {
+        onDispose {
+            released.set(true)
+            executor.shutdown()
+        }
+    }
     AndroidView(
         factory = { viewContext ->
             val view = PreviewView(viewContext)
             val future = ProcessCameraProvider.getInstance(viewContext)
             future.addListener({
+                // The screen may be gone by the time the camera is ready.
+                if (released.get()) return@addListener
                 val provider = future.get()
                 val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
                 val analysis =
@@ -94,16 +109,24 @@ private fun CameraPreview(onCode: (String) -> Unit) {
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
                 analysis.setAnalyzer(executor) { image ->
-                    val text = decode(reader, image)
+                    val text = if (found.get()) null else decode(reader, image)
                     image.close()
-                    if (text != null) ContextCompat.getMainExecutor(context).execute { onCode(text) }
+                    // One answer: the first readable code, not one per frame.
+                    if (text != null && found.compareAndSet(false, true)) {
+                        ContextCompat.getMainExecutor(context).execute { onCode(text) }
+                    }
                 }
                 provider.unbindAll()
                 provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
             }, ContextCompat.getMainExecutor(viewContext))
             view
         },
-        onRelease = { ProcessCameraProvider.getInstance(context).get().unbindAll() },
+        onRelease = {
+            released.set(true)
+            // Not waited for on the main thread: a provider not ready yet has bound nothing.
+            val future = ProcessCameraProvider.getInstance(context)
+            if (future.isDone) future.get().unbindAll()
+        },
         modifier = Modifier.fillMaxWidth().aspectRatio(3f / 4f),
     )
 }

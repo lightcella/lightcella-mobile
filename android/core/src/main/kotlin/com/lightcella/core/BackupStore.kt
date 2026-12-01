@@ -18,28 +18,36 @@ data class ScannedMedia(
     val scannedSize: Long,
 )
 
-enum class BackupState {
+/** [code] is how a store keeps the state: fixed, whatever the order here. */
+enum class BackupState(
+    val code: Int,
+) {
     /** To hash, ask the server about, and send. */
-    PENDING,
+    PENDING(0),
 
     /** The server has these bytes: sent by this app, or already there. */
-    UPLOADED,
+    UPLOADED(1),
 
     /** In a folder, or from a time, that the folder rules leave out. */
-    EXCLUDED,
+    EXCLUDED(4),
 
     /**
      * The owner deleted this photo on the server and chose not to have it uploaded again. Not an error: asked about
      * again once a day and when the user asks, and PENDING again once the server no longer says so.
      */
-    BLOCKED,
+    BLOCKED(3),
 
     /**
      * Not sent, and not tried on every run: a type or size the server does not take, a hash the server disagrees
      * with, or failures run after run. [BackupRecord.error] says why. Tried again after a week, or once the item,
      * the server's version or the password changes.
      */
-    FAILED,
+    FAILED(2),
+    ;
+
+    companion object {
+        fun of(code: Int): BackupState = entries.first { it.code == code }
+    }
 }
 
 /** What the app remembers about one item. */
