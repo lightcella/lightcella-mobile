@@ -320,6 +320,7 @@ fun SettingsScreen(
         onMobileData = model::setUseMobileData,
         onCharging = model::setOnlyWhileCharging,
         onDisconnect = { model.disconnect(onDisconnected) },
+        onWebApp = { state.connection?.let { openWebApp(context, it.server) } },
         version = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "",
     )
 }
@@ -333,6 +334,7 @@ fun SettingsContent(
     onCharging: (Boolean) -> Unit,
     onDisconnect: () -> Unit,
     version: String,
+    onWebApp: () -> Unit = {},
 ) {
     var confirm by remember { mutableStateOf(false) }
     var licences by remember { mutableStateOf(false) }
@@ -349,7 +351,7 @@ fun SettingsContent(
                 )
             },
         )
-        state.connection?.let { ServerCard(it) }
+        state.connection?.let { ServerCard(it, onWebApp) }
         Column {
             LinkButton("Disconnect this phone", color = MaterialTheme.colorScheme.error) { confirm = true }
             Row(
@@ -398,7 +400,10 @@ fun SettingsContent(
 
 /** The server, as the app reaches it, and this phone's name and expiry there. */
 @Composable
-private fun ServerCard(connection: Connection) {
+private fun ServerCard(
+    connection: Connection,
+    onWebApp: () -> Unit,
+) {
     val url = connection.server.toHttpUrlOrNull()
     val address =
         when {
@@ -425,6 +430,7 @@ private fun ServerCard(connection: Connection) {
                 )
             }
         }
+        SecondaryButton("Open web app", onWebApp)
     }
 }
 

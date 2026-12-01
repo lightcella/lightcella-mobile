@@ -67,6 +67,9 @@ fun Page(
     /** With [onRefresh], pulling the body down refreshes it. */
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
+    /** With this, the title is a link: [onTitle] opens it, and [titleLabel] tells TalkBack where to. */
+    onTitle: (() -> Unit)? = null,
+    titleLabel: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -74,7 +77,7 @@ fun Page(
             Modifier.safeDrawingPadding().imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            TopBar(title, onBack, actions)
+            TopBar(title, onBack, actions, onTitle, titleLabel)
             val body =
                 @Composable {
                     Column(
@@ -110,6 +113,8 @@ private fun TopBar(
     title: String,
     onBack: (() -> Unit)?,
     actions: @Composable RowScope.() -> Unit,
+    onTitle: (() -> Unit)?,
+    titleLabel: String?,
 ) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = if (onBack == null) 20.dp else 4.dp, end = 4.dp),
@@ -123,7 +128,16 @@ private fun TopBar(
         Text(
             title,
             style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.weight(1f).semantics { heading() },
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .then(
+                        if (onTitle != null) {
+                            Modifier.clickable(onClickLabel = titleLabel, role = Role.Button, onClick = onTitle)
+                        } else {
+                            Modifier
+                        },
+                    ).semantics { heading() },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

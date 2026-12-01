@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lightcella.app.Problem
@@ -54,6 +55,8 @@ class HomeActions(
     val reconnect: () -> Unit = {},
     val allowPhotos: () -> Unit = {},
     val openHint: (Hint) -> Unit = {},
+    /** Opens the server's web app in the browser. */
+    val openWebApp: () -> Unit = {},
     /** Turns on Use mobile data and backs up now. */
     val useMobileData: () -> Unit = {},
 )
@@ -91,6 +94,7 @@ fun HomeScreen(
             reconnect = onReconnect,
             allowPhotos = { openAppSettings(context) },
             openHint = { openHint(context, it) },
+            openWebApp = { state.connection?.let { openWebApp(context, it.server) } },
             useMobileData = {
                 model.setUseMobileData(true)
                 model.backUpNow()
@@ -133,6 +137,8 @@ fun HomeContent(
         },
         refreshing = state.refreshing,
         onRefresh = actions.refresh,
+        onTitle = actions.openWebApp,
+        titleLabel = "Open the web app",
         bottom = {
             when (status.action) {
                 Action.BACK_UP_GOLD -> {
@@ -535,6 +541,18 @@ private fun openHint(
     } catch (_: ActivityNotFoundException) {
         // Some makers leave these screens out.
         context.startActivity(appDetails.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+/** Opens [server] in the browser, where the photos are. */
+fun openWebApp(
+    context: Context,
+    server: String,
+) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, server.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: ActivityNotFoundException) {
+        // No browser on the phone.
     }
 }
 
