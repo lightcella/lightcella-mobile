@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
@@ -35,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.lightcella.app.Messages
 import com.lightcella.app.Problem
 import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
@@ -53,6 +53,8 @@ class HomeActions(
     val reconnect: () -> Unit = {},
     val allowPhotos: () -> Unit = {},
     val openHint: (Hint) -> Unit = {},
+    /** Turns on Use mobile data and backs up now. */
+    val useMobileData: () -> Unit = {},
 )
 
 @Composable
@@ -88,6 +90,10 @@ fun HomeScreen(
             reconnect = onReconnect,
             allowPhotos = { openAppSettings(context) },
             openHint = { openHint(context, it) },
+            useMobileData = {
+                model.setUseMobileData(true)
+                model.backUpNow()
+            },
         ),
     )
 }
@@ -107,6 +113,7 @@ fun HomeContent(
             // On and off in one tap, from the screen people open: the same as Pause backups in Settings.
             Row(
                 Modifier
+                    .heightIn(min = 48.dp)
                     .toggleable(
                         value = !state.paused,
                         role = Role.Switch,
@@ -132,6 +139,10 @@ fun HomeContent(
 
                 Action.BACK_UP -> {
                     SecondaryButton("Back up now", actions.backUpNow)
+                }
+
+                Action.USE_MOBILE_DATA -> {
+                    SecondaryButton("Use mobile data", actions.useMobileData)
                 }
 
                 Action.RESUME -> {
@@ -170,9 +181,15 @@ fun HomeContent(
                 ListRow("Folders", foldersSummary(state), onClick = actions.folders) { Chevron() }
             },
         )
-        if (status.action == Action.BACK_UP) {
+        val footer =
+            when {
+                state.lastBackupAt == 0L -> "Pull down to look for new photos."
+                status.title == "Backed up" -> null
+                else -> "Last backup " + Words.ago(state.lastBackupAt, now)
+            }
+        if (footer != null) {
             Text(
-                "Pull down to look for new photos.",
+                footer,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -226,7 +243,7 @@ private fun foldersSummary(state: HomeState): String {
     }
 }
 
-private enum class Action { BACK_UP_GOLD, BACK_UP, RESUME, TRY_AGAIN, RECONNECT, ALLOW_PHOTOS, CHOOSE_FOLDERS, NONE }
+private enum class Action { BACK_UP_GOLD, BACK_UP, USE_MOBILE_DATA, RESUME, TRY_AGAIN, RECONNECT, ALLOW_PHOTOS, CHOOSE_FOLDERS, NONE }
 
 private class HomeStatus(
     val icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -252,7 +269,7 @@ private fun homeStatus(
                 Glyphs.Warn,
                 Tone.BAD,
                 "Backup stopped",
-                Messages.problem(problem),
+                shortProblem(problem) + if (waiting > 0) " · ${Words.count(waiting)} waiting" else "",
                 details = problemDetails(problem),
                 action =
                     when (problem) {
@@ -314,7 +331,7 @@ private fun homeStatus(
                 Glyphs.Folder,
                 Tone.WAITING,
                 "Nothing is backed up",
-                "No folder is chosen.",
+                "No folder chosen",
                 action = Action.CHOOSE_FOLDERS,
             )
         }
@@ -327,7 +344,8 @@ private fun homeStatus(
                 "${Words.count(waiting)} waiting",
                 line,
                 details = details,
-                action = Action.BACK_UP_GOLD,
+                // Back up now waits for Wi-Fi too: on mobile data, the one thing that helps is allowing it.
+                action = if (state.waitingFor == WaitingFor.WIFI) Action.USE_MOBILE_DATA else Action.BACK_UP_GOLD,
             )
         }
 
@@ -337,7 +355,7 @@ private fun homeStatus(
                 Tone.GOOD,
                 "Backed up",
                 Words.ago(state.lastBackupAt, now).replaceFirstChar { it.uppercase() } +
-                    " · ${Words.count(backedUp)} photos and videos",
+                    " · ${Words.count(backedUp)} backed up",
                 action = Action.BACK_UP,
             )
         }
@@ -347,12 +365,26 @@ private fun homeStatus(
                 Glyphs.Clock,
                 Tone.WAITING,
                 "No backup yet",
-                "Backs up in a few minutes.",
+                "Nothing waiting",
                 action = Action.BACK_UP,
             )
         }
     }
 }
+
+/** A problem in a few words, for the card: the notification says it in a sentence. */
+private fun shortProblem(problem: Problem): String =
+    when (problem) {
+        Problem.DISCONNECTED -> "Phone disconnected"
+        Problem.EXPIRED -> "Connection expired"
+        Problem.NOT_PERMITTED -> "This account cannot upload"
+        Problem.NO_PERMISSION -> "No access to photos"
+        Problem.NO_FOLDER -> "No upload folder set"
+        Problem.PAUSED -> "Paused in the web app"
+        Problem.FULL -> "Server full"
+        Problem.UNSUPPORTED -> "Server not supported"
+        Problem.STOPPED_BY_SYSTEM -> "Android stopped Lightcella"
+    }
 
 /** What the (i) of a problem says: where to fix it. */
 private fun problemDetails(problem: Problem): String? =
@@ -372,34 +404,34 @@ private fun problemDetails(problem: Problem): String? =
 private fun whenItGoes(state: HomeState): Pair<String, String?> =
     when (state.waitingFor) {
         WaitingFor.WIFI -> {
-            "Backs up on Wi-Fi." to "To use mobile data too, turn on Use mobile data in Settings."
+            "Backs up on Wi-Fi" to "To use mobile data too, turn on Use mobile data in Settings."
         }
 
         WaitingFor.NETWORK -> {
-            "Backs up once connected." to null
+            "Backs up once connected" to null
         }
 
         WaitingFor.CHARGING -> {
-            "Backs up when charging." to "Only while charging is on in Settings."
+            "Backs up when charging" to "Only while charging is on in Settings."
         }
 
         WaitingFor.BATTERY -> {
-            "Backs up once the battery is charged." to "Android holds back backups while the battery is low."
+            "Backs up once the battery is charged" to "Android holds back backups while the battery is low."
         }
 
         WaitingFor.NOTHING -> {
             when (state.stopReason) {
                 // A condition that holds again now: the run goes on by itself.
                 "", "network", "battery", "charging" -> {
-                    "Backs up in a few minutes." to null
+                    "Backs up in a few minutes" to null
                 }
 
                 "restricted" -> {
-                    "Android restricts Lightcella in the background." to "Allow it in the phone's battery settings."
+                    "Restricted by Android" to "Allow it in the phone's battery settings."
                 }
 
                 else -> {
-                    "Android stopped the backup. It goes on later." to
+                    "Stopped by Android for now" to
                         "Android limits how long apps run in the background. The backup goes on from where it stopped."
                 }
             }
@@ -487,18 +519,4 @@ internal fun EmptyLine(text: String) {
 @Composable
 internal fun Spaced(content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { content() }
-}
-
-@Composable
-internal fun EndValue(
-    text: String,
-    on: Boolean,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
 }

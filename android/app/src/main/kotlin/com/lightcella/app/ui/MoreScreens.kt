@@ -108,19 +108,20 @@ fun FoldersContent(
                         val rule = ruleOf(folder)
                         ListRow(
                             folder.name.ifEmpty { "Other" },
-                            folderLine(folder, rule),
+                            // The choice first, on the line: beside the name it squeezes it at large font sizes.
+                            ruleName(rule) + " · " + folderLine(folder, rule, state.folders),
                             onClick = { open = folder.id },
                             clickLabel = "Change",
-                        ) { EndValue(ruleName(rule), rule != FolderRule.Off) }
+                        ) { Chevron() }
                     }
                 }.toTypedArray(),
             {
                 ListRow(
                     "New folders",
-                    "Folders that get their first photo later",
+                    ruleName(state.defaultRule) + " · folders that get their first photo later",
                     onClick = { open = NEW_FOLDERS },
                     clickLabel = "Change",
-                ) { EndValue(ruleName(state.defaultRule), state.defaultRule != FolderRule.Off) }
+                ) { Chevron() }
             },
         )
     }
@@ -142,19 +143,30 @@ fun FoldersContent(
 
 private const val NEW_FOLDERS = -1L
 
-/** "SD card · DCIM/Camera · 1,204 of 1,210 backed up", or the count alone for a folder left out. */
+/**
+ * "1,204 of 1,210 backed up", or "812 photos and videos" for a folder left out. Where the folder is shows only when
+ * another one has its name: "SD card", "Phone", or its path when both are on the phone.
+ */
 private fun folderLine(
     folder: Folder,
     rule: FolderRule,
+    all: List<Folder>,
 ): String {
-    val place = listOfNotNull("SD card".takeIf { folder.removable }, folder.path.ifEmpty { null })
+    val twins = all.filter { it.name == folder.name && it.id != folder.id }
+    val place =
+        when {
+            twins.isEmpty() -> null
+            twins.any { it.removable == folder.removable } -> folder.path.ifEmpty { null }
+            folder.removable -> "SD card"
+            else -> "Phone"
+        }
     val count =
         if (rule == FolderRule.Off) {
-            Words.count(folder.items)
+            "${Words.count(folder.items)} photos and videos"
         } else {
             "${Words.count(folder.backedUp)} of ${Words.count(folder.items)} backed up"
         }
-    return (place + count).joinToString(" · ")
+    return listOfNotNull(place, count).joinToString(" · ")
 }
 
 fun ruleName(rule: FolderRule) =
@@ -182,23 +194,27 @@ private fun RuleSheet(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
-            Choice("Off", "Nothing from this folder.", current == FolderRule.Off) { onRule(FolderRule.Off) }
+            Choice(
+                "Off",
+                if (folder != null) "Nothing from this folder" else "Nothing from new folders",
+                current == FolderRule.Off,
+            ) { onRule(FolderRule.Off) }
             // For folders made later, every photo is new: From now on would be Everything.
             if (folder != null) {
                 Choice(
                     "From now on",
-                    "New photos only, not the ${Words.count(items ?: 0)} already here.",
+                    "New photos only, not the ${Words.count(items ?: 0)} already here",
                     current is FolderRule.FromNow,
                 ) { onRule(FolderRule.FromNow(System.currentTimeMillis() / 1000)) }
             }
             Choice(
                 if (current is FolderRule.Since) "Since " + Words.day(current.sinceMillis) else "Since a date",
-                "Taken on or after a day you pick.",
+                "Taken on or after a day you pick",
                 current is FolderRule.Since,
             ) { picking = true }
             Choice(
                 "Everything",
-                if (items != null) "All ${Words.count(items)}." else "All their photos and videos.",
+                if (items != null) "All ${Words.count(items)}" else "All their photos and videos",
                 current == FolderRule.Everything,
             ) { onRule(FolderRule.Everything) }
         }
@@ -322,12 +338,12 @@ fun SettingsContent(
     var licences by remember { mutableStateOf(false) }
     Page("Settings", onBack = onBack) {
         Rows(
-            { SwitchRow("Pause backups", "Nothing is sent until you turn this off.", state.paused, onPaused) },
-            { SwitchRow("Use mobile data", "Otherwise only on Wi-Fi.", state.useMobileData, onMobileData) },
+            { SwitchRow("Pause backups", "Nothing is sent while on", state.paused, onPaused) },
+            { SwitchRow("Use mobile data", "Otherwise only on Wi-Fi", state.useMobileData, onMobileData) },
             {
                 SwitchRow(
                     "Only while charging",
-                    "Large backups also go faster then.",
+                    "Saves battery",
                     state.onlyWhileCharging,
                     onCharging,
                 )
@@ -336,7 +352,14 @@ fun SettingsContent(
         state.connection?.let { ServerCard(it) }
         Column {
             LinkButton("Disconnect this phone", color = MaterialTheme.colorScheme.error) { confirm = true }
-            LinkButton("Lightcella $version · Licences") { licences = true }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Muted("Lightcella $version")
+                DialogButton("Licences", color = MaterialTheme.colorScheme.onSurfaceVariant) { licences = true }
+            }
         }
     }
     if (confirm) {
@@ -383,7 +406,7 @@ private fun ServerCard(connection: Connection) {
             url.isHttps && url.port == 443 -> url.host
             else -> url.toString().removeSuffix("/")
         }
-    val expiry = connection.expiresAt?.let { "expires " + Words.day(it * 1000) } ?: "never expires"
+    val expiry = connection.expiresAt?.let { "connected until " + Words.day(it * 1000) } ?: "connected, no end date"
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionLabel("Server")
         Column(
@@ -430,7 +453,8 @@ fun NotBackedUpContent(
             EmptyLine("Everything is backed up.")
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Muted("Try again sends these again and asks the server about the deleted ones.", Modifier.weight(1f))
+                Muted("These files were not backed up.", Modifier.weight(1f))
+                InfoTip("Try again sends them again, and asks the server whether the deleted ones may come back.")
             }
             Rows(
                 *state.notBackedUp
@@ -453,11 +477,11 @@ fun NotBackedUpContent(
 /** The app's own words: what the server said is not shown. */
 private fun reason(record: BackupRecord): String =
     when {
-        record.state == BackupState.BLOCKED -> "Deleted in the web app. Not uploaded again."
-        record.error == "The server does not take this file type" -> "The server does not take this type of file."
-        record.error == "Larger than the server accepts" -> "Larger than the server accepts."
-        record.error == "Empty file" -> "Empty file."
-        record.error?.startsWith("The server computed another hash") == true -> "Arrived damaged twice."
-        record.state == BackupState.FAILED -> "Failed 5 times. Tried again in a week."
-        else -> "Could not be sent. Tried again on the next backup."
+        record.state == BackupState.BLOCKED -> "Deleted in the web app"
+        record.error == "The server does not take this file type" -> "The server does not take this type"
+        record.error == "Larger than the server accepts" -> "Larger than the server accepts"
+        record.error == "Empty file" -> "Empty file"
+        record.error?.startsWith("The server computed another hash") == true -> "Arrived damaged twice"
+        record.state == BackupState.FAILED -> "Failed 5 times · retries in a week"
+        else -> "Not sent yet · retries next backup"
     }

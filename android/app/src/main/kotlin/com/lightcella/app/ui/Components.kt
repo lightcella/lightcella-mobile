@@ -261,7 +261,7 @@ fun StatusCard(
             .background(colors.surfaceContainer, RoundedCornerShape(12.dp))
             .border(1.dp, colors.outlineVariant, RoundedCornerShape(12.dp))
             .padding(16.dp)
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            .semantics(mergeDescendants = true) {},
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -269,7 +269,11 @@ fun StatusCard(
                 Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(22.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
                 if (line != null) Muted(line)
             }
             if (details != null) InfoTip(details)
@@ -387,7 +391,7 @@ fun SectionLabel(text: String) {
     )
 }
 
-/** A bordered box for something the user should do on the phone, with the button that does it under the text. */
+/** A bordered box for something the user should do on the phone, with the button that does it. */
 @Composable
 fun TipCard(
     text: String,
@@ -404,9 +408,9 @@ fun TipCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             InfoTip(details)
-        }
-        TextButton(onClick = onAction, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(action, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
+            TextButton(onClick = onAction, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(action, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }
