@@ -25,6 +25,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.Handshake
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.IOException
@@ -32,8 +35,9 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.cert.CertPathValidatorException
+import java.security.cert.CertificateException
 import javax.net.ssl.SSLException
-import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 enum class Step { START, SCAN, CODE, PASSWORD, CONFIRM, WAITING, PERMISSIONS }
 
@@ -59,7 +63,20 @@ class ConnectViewModel(
     private val saved: SavedStateHandle,
 ) : AndroidViewModel(application) {
     private val app = application as LightcellaApp
-    private val http = lightcellaHttpClient().build()
+    private val http =
+        lightcellaHttpClient()
+            .eventListener(
+                object : EventListener() {
+                    // A server that finished a TLS handshake speaks https: http is never offered for it again.
+                    override fun secureConnectEnd(
+                        call: Call,
+                        handshake: Handshake?,
+                    ) {
+                        // On OkHttp's thread: kept here, and read into the saved state on the main thread.
+                        if (handshake != null) tlsSeen = true
+                    }
+                },
+            ).build()
 
     private val _state =
         MutableStateFlow(
@@ -76,10 +93,13 @@ class ConnectViewModel(
 
     /** Whether the address came from a QR or a server that already answered over https: then http is never offered. */
     private var httpsKnown: Boolean
-        get() = saved[HTTPS_KNOWN] ?: false
+        get() = tlsSeen || (saved[HTTPS_KNOWN] ?: false)
         set(value) {
             saved[HTTPS_KNOWN] = value
         }
+
+    @Volatile
+    private var tlsSeen = false
 
     init {
         if (_state.value.step == Step.WAITING) poll()
@@ -87,6 +107,10 @@ class ConnectViewModel(
 
     fun go(step: Step) {
         poller?.cancel()
+        // A pairing that is left is dead on the server; its secret has no business staying around.
+        if (step == Step.START || step == Step.CODE || step == Step.PASSWORD) {
+            listOf(PAIRING_ID, POLL_SECRET, CHECK, CODE, DEADLINE).forEach { saved.remove<Any>(it) }
+        }
         saved[STEP] = step.name
         _state.value = _state.value.copy(step = step, error = null, offerHttp = false, busy = false, tooMany = false)
     }
@@ -222,10 +246,13 @@ class ConnectViewModel(
         address: String,
         password: String,
         scheme: String = "https",
+        httpAccepted: Boolean = false,
     ) {
         val server = ServerAddress.parse(address, scheme) ?: return fail("Enter the server address.")
         val clean = password.trim()
         if (!DevicePassword.isWellFormed(clean)) return fail("This is not a device password. Copy it again.")
+        // A typed http:// address gets the warning before the password goes out unencrypted.
+        if (!server.isHttps && !httpAccepted) return fail("No secure connection to this server.", offerHttp = true)
         busy()
         viewModelScope.launch {
             val client = UploadClient(server, clean, http, RunRetries())
@@ -267,7 +294,7 @@ class ConnectViewModel(
     ) {
         when {
             password != null -> {
-                usePassword(address.substringAfter("://"), password, scheme = "http")
+                usePassword(address.substringAfter("://"), password, scheme = "http", httpAccepted = true)
             }
 
             code != null -> {
@@ -291,11 +318,14 @@ class ConnectViewModel(
         e: IOException,
         server: HttpUrl,
     ) {
+        val chain = generateSequence(e as Throwable) { it.cause }
+        // A name that does not match is a certificate error too, though not a failed handshake.
         val certificate =
-            e is SSLHandshakeException &&
-                generateSequence(e as Throwable) { it.cause }.any { it is CertPathValidatorException }
-        // Refused, or something answered on that port without TLS: maybe a plain http server.
-        val noTls = e is ConnectException || (e is SSLException && !certificate)
+            e is SSLPeerUnverifiedException ||
+                chain.any { it is CertificateException || it is CertPathValidatorException }
+        // Refused, or a handshake that never completed with a server not known to speak TLS: maybe plain http. An
+        // attacker on the network can fake either, which is why the offer comes with a warning and needs a tap.
+        val noTls = e is ConnectException || (e is SSLException && !certificate && !httpsKnown)
         when {
             certificate -> fail("The server's certificate is not trusted.")
             e is UnknownHostException -> fail("Server not found. Check the address.")

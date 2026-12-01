@@ -76,9 +76,17 @@ class Credentials(
                 .put("password", connection.password)
                 .put("name", connection.name)
                 .put("expires_at", connection.expiresAt ?: JSONObject.NULL)
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val sealed = cipher.iv + cipher.doFinal(json.toString().toByteArray(Charsets.UTF_8))
+        // Some Keystores fail now and then; the caller says so instead of the app crashing.
+        val sealed =
+            try {
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.ENCRYPT_MODE, key())
+                cipher.iv + cipher.doFinal(json.toString().toByteArray(Charsets.UTF_8))
+            } catch (_: GeneralSecurityException) {
+                return false
+            } catch (_: java.security.ProviderException) {
+                return false
+            }
 
         // The KTX edit {} drops commit()'s answer, which is the point here.
         @SuppressLint("UseKtx")

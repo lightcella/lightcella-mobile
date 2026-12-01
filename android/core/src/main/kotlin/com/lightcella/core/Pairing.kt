@@ -57,7 +57,10 @@ object ServerAddress {
         return url.newBuilder().encodedPath(url.encodedPath.trimEnd('/') + "/").build()
     }
 
-    /** The QR of the web's *Add a phone*: `https://<server>/pair#<code>`, nothing else. */
+    /**
+     * The QR of the web's *Add a phone*: `<server>/pair#<code>`, where the server is the web app's own origin, https or
+     * http. An http one gets the warning on the confirm screen.
+     */
     fun parsePairingLink(text: String): PairingLink? {
         val url = text.trim().toHttpUrlOrNull() ?: return null
         if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null) return null

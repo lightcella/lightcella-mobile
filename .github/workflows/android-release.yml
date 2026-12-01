@@ -1,0 +1,75 @@
+name: Android release
+
+# A tag android-v<version> publishes a signed APK on GitHub Releases. The APK is built twice from a clean checkout
+# and both must match, so anyone (F-Droid included) can rebuild it and get the same bytes before signing.
+on:
+  push:
+    tags: ['android-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-disabled: true
+      - run: ./gradlew --no-build-cache :app:assembleRelease
+      - run: cp app/build/outputs/apk/release/app-release-unsigned.apk /tmp/first.apk
+      - run: ./gradlew --no-build-cache clean :app:assembleRelease
+      - name: Compare the two builds
+        run: cmp /tmp/first.apk app/build/outputs/apk/release/app-release-unsigned.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    # Needs approval, and holds the signing key.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned
+      - name: Sign
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          echo "$KEYSTORE" | base64 -d > release.jks
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BUILD_TOOLS/zipalign" -p -f 4 app-release-unsigned.apk aligned.apk
+          "$BUILD_TOOLS/apksigner" sign --ks release.jks --ks-pass env:KEYSTORE_PASSWORD --ks-key-alias "$KEY_ALIAS" \
+            --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
+            --out "lightcella-${GITHUB_REF_NAME#android-}.apk" aligned.apk
+          rm release.jks
+          "$BUILD_TOOLS/apksigner" verify --print-certs lightcella-*.apk | tee certs.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=$(ls lightcella-*.apk)
+          {
+            echo "APK SHA-256: \`$(sha256sum "$APK" | cut -d' ' -f1)\`"
+            echo
+            echo "Signing certificate SHA-256: \`$(grep 'SHA-256 digest' certs.txt | head -1 | awk '{print $NF}')\`"
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" "$APK" --repo "$GITHUB_REPOSITORY" --title "Android ${GITHUB_REF_NAME#android-v}" --notes-file notes.md

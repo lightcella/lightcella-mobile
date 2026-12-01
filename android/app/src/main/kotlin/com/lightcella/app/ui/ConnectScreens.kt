@@ -1,6 +1,8 @@
 package com.lightcella.app.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.os.Build
 import android.view.WindowManager
@@ -31,6 +33,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
+import com.lightcella.core.DevicePassword
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** The connect flow, one screen per [Step]. [onDone] once the phone is connected and the permissions asked. */
@@ -73,6 +76,7 @@ private fun CodeScreen(
 ) {
     var address by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
+    SecureWindow()
     Page("Enter a code", onBack = { model.go(Step.START) }) {
         AddressField(address) { address = it }
         OutlinedTextField(
@@ -117,6 +121,7 @@ private fun PasswordScreen(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
             modifier = Modifier.fillMaxWidth(),
         )
+        ClearClipboardOffer(password.text.toString())
         ErrorLine(state.error)
         if (state.offerHttp) HttpChoice { model.useHttp(address, null, password.text.toString()) }
         PrimaryButton(
@@ -264,5 +269,37 @@ private fun PermissionsScreen(onDone: () -> Unit) {
         }
         PrimaryButton("Allow", { launcher.launch(wanted.toTypedArray()) })
         if (denied) SecondaryButton("Open settings") { openAppSettings(context) }
+    }
+}
+
+/**
+ * After a paste, offers to clear the clipboard, where the password would otherwise stay for any app to read. A paste
+ * shows as the field filling with the whole password at once.
+ */
+@Composable
+private fun ClearClipboardOffer(text: String) {
+    val context = LocalContext.current
+    var offered by rememberSaveable { mutableStateOf(false) }
+    var cleared by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(text) {
+        if (!offered && !cleared && DevicePassword.isWellFormed(text.trim())) {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            offered = clipboard.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString()
+                ?.trim() == text.trim()
+        }
+    }
+    if (offered && !cleared) {
+        SecondaryButton("Clear the copied password") {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                clipboard.clearPrimaryClip()
+            } else {
+                clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+            }
+            cleared = true
+        }
     }
 }
