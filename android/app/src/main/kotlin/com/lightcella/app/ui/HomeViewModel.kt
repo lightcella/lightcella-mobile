@@ -2,6 +2,9 @@ package com.lightcella.app.ui
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
@@ -30,6 +33,9 @@ import kotlinx.coroutines.withContext
 /** Something on the phone that holds backups back, with the setting that fixes it. */
 enum class Hint { BATTERY, UNUSED_APPS, AUTOSTART }
 
+/** What the next run waits for, when files are waiting and nothing runs. */
+enum class WaitingFor { WIFI, NETWORK, CHARGING, BATTERY, NOTHING }
+
 data class HomeState(
     val connection: Connection? = null,
     val counts: Map<BackupState, Int> = emptyMap(),
@@ -44,6 +50,12 @@ data class HomeState(
     val notBackedUp: List<BackupRecord> = emptyList(),
     val useMobileData: Boolean = false,
     val onlyWhileCharging: Boolean = false,
+    val paused: Boolean = false,
+    /** Back up now was tapped and its run has not started. */
+    val starting: Boolean = false,
+    val waitingFor: WaitingFor = WaitingFor.NOTHING,
+    /** A pull to refresh is listing the phone's photos. */
+    val refreshing: Boolean = false,
 ) {
     /** No folder is backed up, and new ones are not either: nothing will ever be sent. */
     val nothingChosen: Boolean
@@ -68,11 +80,14 @@ class HomeViewModel(
         }
     }
 
-    fun refresh() {
+    /** Reads the state again; with [scan], lists the phone's photos first so new ones are counted. */
+    fun refresh(scan: Boolean = false) {
         viewModelScope.launch {
             val now = System.currentTimeMillis()
+            if (scan) _state.update { it.copy(refreshing = true) }
             val loaded =
                 withContext(Dispatchers.IO) {
+                    if (scan) Backup.scanIfIdle(app)
                     checkProblems(now)
                     Loaded(
                         app.credentials.load(),
@@ -82,6 +97,7 @@ class HomeViewModel(
                         app.store.defaultRule(),
                         app.store.notBackedUp(),
                         hints(app),
+                        waitingFor(),
                     )
                 }
             // Only what was read: [HomeState.running] is the collector's alone.
@@ -99,8 +115,50 @@ class HomeViewModel(
                     notBackedUp = loaded.notBackedUp,
                     useMobileData = app.status.useMobileData,
                     onlyWhileCharging = app.status.onlyWhileCharging,
+                    paused = app.status.paused,
+                    starting = app.status.startRequested,
+                    waitingFor = loaded.waitingFor,
+                    refreshing = false,
                 )
             }
+        }
+    }
+
+    fun pause() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { Scheduler.pause(app) }
+            refresh()
+        }
+    }
+
+    fun resume() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { Scheduler.resume(app) }
+            refresh()
+        }
+    }
+
+    /** What the queue's constraints wait for now, as the phone stands. */
+    private fun waitingFor(): WaitingFor {
+        val network = app.getSystemService(ConnectivityManager::class.java)
+        val caps = network.getNetworkCapabilities(network.activeNetwork)
+        val battery = app.getSystemService(BatteryManager::class.java)
+        val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        return when {
+            caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> WaitingFor.NETWORK
+
+            !app.status.useMobileData &&
+                !caps.hasCapability(
+                    NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+                )
+            -> WaitingFor.WIFI
+
+            app.status.onlyWhileCharging && !battery.isCharging -> WaitingFor.CHARGING
+
+            // WorkManager's "battery not low" is Android's own low-battery state, near 15 %.
+            level in 0..15 && !battery.isCharging -> WaitingFor.BATTERY
+
+            else -> WaitingFor.NOTHING
         }
     }
 
@@ -112,6 +170,7 @@ class HomeViewModel(
         val defaultRule: FolderRule,
         val notBackedUp: List<BackupRecord>,
         val hints: List<Hint>,
+        val waitingFor: WaitingFor,
     )
 
     /**

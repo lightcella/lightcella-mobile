@@ -58,12 +58,32 @@ object Backup {
         network: Network?,
         stop: StopSignal,
     ): RunOutcome {
+        val status = (context.applicationContext as LightcellaApp).status
+        if (status.paused) return RunOutcome.BLOCKED
         if (!running.tryLock(1, TimeUnit.MINUTES)) return RunOutcome.BUSY
+        status.startRequested = false
         _active.value = true
         try {
             return runAlone(context.applicationContext, network, stop)
         } finally {
             _active.value = false
+            running.unlock()
+        }
+    }
+
+    /**
+     * Lists what changed in MediaStore, so the screens count new photos before a run does. Skipped while a run is
+     * going: it is listing them itself.
+     */
+    fun scanIfIdle(context: Context) {
+        if (!running.tryLock()) return
+        try {
+            val app = context.applicationContext as LightcellaApp
+            if (!canReadMedia(app) || !app.status.setupDone) return
+            val scanner = MediaScanner(app)
+            MediaSync(app.store, scanner.indexVersion(), scanner.incremental, System.currentTimeMillis() / 1000)
+                .sync(scanner.mountedVolumes(), scanner::scan)
+        } finally {
             running.unlock()
         }
     }

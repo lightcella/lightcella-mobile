@@ -85,6 +85,7 @@ object Scheduler {
      * more when it ends, instead of a second request piling up behind it. One only waiting for its hour is replaced.
      */
     fun backupSoon(context: Context) {
+        if ((context.applicationContext as LightcellaApp).status.paused) return
         if (Backup.active.value) {
             (context.applicationContext as LightcellaApp).status.changedDuringRun = true
             return
@@ -92,11 +93,28 @@ object Scheduler {
         enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.REPLACE)
     }
 
+    /** Stops the run in progress and anything waiting; MediaStore triggers still come, and find backups paused. */
+    fun pause(context: Context) {
+        val status = (context.applicationContext as LightcellaApp).status
+        status.paused = true
+        status.startRequested = false
+        WorkManager.getInstance(context).cancelUniqueWork(BACKUP)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
+        }
+    }
+
+    fun resume(context: Context) {
+        (context.applicationContext as LightcellaApp).status.paused = false
+        backupSoon(context)
+    }
+
     /**
      * After a settings change: the waiting run takes the new constraints, and a run in progress stops (it goes on from
      * the server's offset), so turning mobile data off takes effect at once.
      */
     fun restart(context: Context) {
+        if ((context.applicationContext as LightcellaApp).status.paused) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
         }
@@ -151,8 +169,9 @@ object Scheduler {
      * nothing while a run is in progress.
      */
     fun backupNow(context: Context) {
-        if (Backup.active.value) return
         val status = (context.applicationContext as LightcellaApp).status
+        if (Backup.active.value || status.paused) return
+        status.startRequested = true
         if (scheduleUserJob(context, status)) return
         val request =
             OneTimeWorkRequestBuilder<BackupWorker>()

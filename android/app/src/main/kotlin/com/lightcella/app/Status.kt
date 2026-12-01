@@ -84,6 +84,16 @@ class Status(
         get() = prefs.getBoolean("setup_done", false)
         set(value) = prefs.edit { putBoolean("setup_done", value) }
 
+    /** The user paused backups: nothing runs until they resume. */
+    var paused: Boolean
+        get() = prefs.getBoolean("paused", false)
+        set(value) = prefs.edit { putBoolean("paused", value) }
+
+    /** Back up now was tapped and its run has not started yet (it waits for Wi-Fi, say). */
+    var startRequested: Boolean
+        get() = prefs.getBoolean("start_requested", false)
+        set(value) = prefs.edit { putBoolean("start_requested", value) }
+
     var useMobileData: Boolean
         get() = prefs.getBoolean("mobile_data", false)
         set(value) = prefs.edit { putBoolean("mobile_data", value) }
