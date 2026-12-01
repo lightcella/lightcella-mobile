@@ -226,7 +226,7 @@ class ConnectViewModel(
                     // Measured on a clock that the user cannot set and that keeps running while the phone sleeps.
                     if (SystemClock.elapsedRealtime() > (saved[DEADLINE] ?: 0L)) {
                         go(Step.START)
-                        fail("This request ended. Try again.")
+                        fail("Declined or timed out. Start again.")
                         return@launch
                     }
                     val result =
@@ -234,7 +234,7 @@ class ConnectViewModel(
                             withContext(Dispatchers.IO) { client.poll(claim) }
                         } catch (_: PairingException.Over) {
                             go(Step.START)
-                            fail("This request ended. Try again.")
+                            fail("Declined or timed out. Start again.")
                             return@launch
                         } catch (_: PairingException) {
                             go(Step.START)
@@ -273,7 +273,7 @@ class ConnectViewModel(
         val clean = password.trim()
         if (!DevicePassword.isWellFormed(clean)) return fail("This is not a device password. Copy it again.")
         // A typed http:// address gets the warning before the password goes out unencrypted.
-        if (!server.isHttps && !httpAccepted) return fail("Not encrypted (http). Use it only on your home network.")
+        if (!server.isHttps && !httpAccepted) return fail("Not encrypted. Use only on your home network")
         busy()
         viewModelScope.launch {
             val client = UploadClient(server, clean, http, RunRetries())

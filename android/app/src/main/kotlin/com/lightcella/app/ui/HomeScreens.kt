@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -107,8 +108,9 @@ fun HomeContent(
 ) {
     var confirmReconnect by remember { mutableStateOf(false) }
     val status = homeStatus(state, now)
+    // At the largest font sizes the name would be cut off beside the switch: the switch matters more.
     Page(
-        "Lightcella",
+        if (LocalDensity.current.fontScale > 1.5f) "" else "Lightcella",
         actions = {
             // On and off in one tap, from the screen people open: the same as Pause backups in Settings.
             Row(
@@ -183,9 +185,24 @@ fun HomeContent(
         )
         val footer =
             when {
-                state.lastBackupAt == 0L -> "Pull down to look for new photos."
-                status.title == "Backed up" -> null
-                else -> "Last backup " + Words.ago(state.lastBackupAt, now)
+                status.showsLastBackup -> {
+                    null
+                }
+
+                // Only where pulling can help: idle, nothing waiting, never backed up.
+                state.lastBackupAt == 0L -> {
+                    if (status.action ==
+                        Action.BACK_UP
+                    ) {
+                        "Pull down to look for new photos."
+                    } else {
+                        null
+                    }
+                }
+
+                else -> {
+                    "Last backup " + Words.ago(state.lastBackupAt, now)
+                }
             }
         if (footer != null) {
             Text(
@@ -263,6 +280,8 @@ private class HomeStatus(
     val details: String? = null,
     val progress: Float? = null,
     val action: Action,
+    /** The card itself says when the last backup was. */
+    val showsLastBackup: Boolean = false,
 )
 
 /** The one state the card shows, most pressing first, and the one action that goes with it. */
@@ -365,8 +384,9 @@ private fun homeStatus(
                 Tone.GOOD,
                 "Backed up",
                 Words.ago(state.lastBackupAt, now).replaceFirstChar { it.uppercase() } +
-                    " · ${Words.count(backedUp)} backed up",
+                    " · ${Words.count(backedUp)} files",
                 action = Action.BACK_UP,
+                showsLastBackup = true,
             )
         }
 
@@ -457,7 +477,7 @@ private fun HintCard(
     when (hint) {
         Hint.BATTERY -> {
             TipCard(
-                "Let Lightcella run in the background.",
+                "Let it run in the background",
                 "Otherwise Android may wait hours before letting Lightcella back up.",
                 "Allow",
                 onAction,
@@ -466,7 +486,7 @@ private fun HintCard(
 
         Hint.UNUSED_APPS -> {
             TipCard(
-                "Turn off Pause app activity if unused.",
+                "Turn off Pause app activity if unused",
                 "Otherwise Android stops Lightcella, and its backups, when you do not open it for a few months.",
                 "Phone settings",
                 onAction,
@@ -475,7 +495,7 @@ private fun HintCard(
 
         Hint.AUTOSTART -> {
             TipCard(
-                "Turn on Autostart for Lightcella.",
+                "Turn on Autostart",
                 "On this phone, apps without it do not back up after a restart. The setting may be called " +
                     "Auto-launch or Launch on startup.",
                 "Phone settings",

@@ -118,7 +118,7 @@ fun FoldersContent(
             {
                 ListRow(
                     "New folders",
-                    ruleName(state.defaultRule) + " · folders that get their first photo later",
+                    ruleName(state.defaultRule) + " · For folders made later",
                     onClick = { open = NEW_FOLDERS },
                     clickLabel = "Change",
                 ) { Chevron() }
@@ -338,7 +338,7 @@ fun SettingsContent(
     var licences by remember { mutableStateOf(false) }
     Page("Settings", onBack = onBack) {
         Rows(
-            { SwitchRow("Pause backups", "Nothing is sent while on", state.paused, onPaused) },
+            { SwitchRow("Pause backups", "Stops all uploads", state.paused, onPaused) },
             { SwitchRow("Use mobile data", "Otherwise only on Wi-Fi", state.useMobileData, onMobileData) },
             {
                 SwitchRow(
@@ -419,7 +419,7 @@ private fun ServerCard(connection: Connection) {
             Muted(listOf(connection.name, expiry).filter { it.isNotEmpty() }.joinToString(" · "))
             if (url != null && !url.isHttps) {
                 Text(
-                    "Not encrypted (http).",
+                    "Not encrypted",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )

@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lightcella.app.R
@@ -209,7 +210,7 @@ private fun PasswordScreen(
             modifier = Modifier.fillMaxWidth(),
         )
         ClearClipboardOffer(password.text.toString())
-        if (typedHttp) ErrorLine("Not encrypted (http). Use it only on your home network.")
+        if (typedHttp) ErrorLine("Not encrypted. Use only on your home network")
         ErrorLine(state.error)
         if (state.offerHttp) HttpChoice { model.useHttp(address, null, password.text.toString()) }
     }
@@ -252,7 +253,7 @@ fun ConfirmContent(
                 )
                 Muted("Continue only if this is your server.")
             }
-            if (!server.isHttps) ErrorLine("Not encrypted (http). Use it only on your home network.")
+            if (!server.isHttps) ErrorLine("Not encrypted. Use only on your home network")
         }
         OutlinedTextField(
             value = state.name,
@@ -298,7 +299,12 @@ fun WaitingContent(
                 },
         )
         Muted("Allow only if the numbers match.")
-        if (state.tooMany) ErrorLine("Your account has 20 device passwords. Delete one in the web app.")
+        if (state.tooMany) {
+            ErrorLine(
+                "20 device passwords already. Delete one in the web app",
+                details = "This screen goes on by itself once one is deleted.",
+            )
+        }
         ErrorLine(state.error)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -323,7 +329,7 @@ fun WaitingContent(
 
 @Composable
 private fun HttpChoice(onUse: () -> Unit) {
-    ErrorLine("Not encrypted (http). Use it only on your home network.")
+    ErrorLine("Not encrypted. Use only on your home network")
     SecondaryButton("Use http instead", onUse)
 }
 
@@ -362,6 +368,8 @@ private fun PermissionsScreen(
 ) {
     val context = LocalContext.current
     var denied by rememberSaveable { mutableStateOf(false) }
+    var blocked by rememberSaveable { mutableStateOf(false) }
+    val activity = LocalActivity.current
     val media =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
@@ -384,13 +392,20 @@ private fun PermissionsScreen(
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             // "Selected photos only" leaves READ_MEDIA_IMAGES denied: the backup needs them all.
             val granted = media.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
-            if (granted) onDone() else denied = true
+            if (granted) {
+                onDone()
+            } else {
+                denied = true
+                // Asked and refused twice, Android stops asking: only its settings can give access then.
+                blocked = activity != null &&
+                    media.none { ActivityCompat.shouldShowRequestPermissionRationale(activity, it) }
+            }
         }
     // At once if already allowed, and on coming back from the phone's settings.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (media.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) onDone()
     }
-    PermissionsContent(state, denied, onAllow = { launcher.launch(wanted.toTypedArray()) }) {
+    PermissionsContent(state, denied, blocked, onAllow = { launcher.launch(wanted.toTypedArray()) }) {
         openAppSettings(context)
     }
 }
@@ -400,14 +415,19 @@ private fun PermissionsScreen(
 fun PermissionsContent(
     state: ConnectState,
     denied: Boolean,
+    /** Android no longer asks: only its settings can give access. */
+    blocked: Boolean,
     onAllow: () -> Unit,
     onSettings: () -> Unit,
 ) {
     Page(
         "Connected",
         bottom = {
-            PrimaryButton(if (denied) "Try again" else "Continue", onAllow)
-            if (denied) SecondaryButton("Phone settings", onSettings)
+            when {
+                blocked -> PrimaryButton("Phone settings", onSettings)
+                denied -> PrimaryButton("Try again", onAllow)
+                else -> PrimaryButton("Continue", onAllow)
+            }
         },
     ) {
         StatusCard(
@@ -416,8 +436,6 @@ fun PermissionsContent(
             state.server?.toHttpUrl()?.host ?: "Your server",
             state.expiresAt?.let { "Until " + Words.day(it * 1000) },
         )
-        Text("Next, allow access to all photos and videos.")
-        Muted("Lightcella sends them as they are, with their location.")
         if (denied) {
             ErrorLine(
                 "Lightcella needs access to all photos and videos.",
@@ -425,7 +443,10 @@ fun PermissionsContent(
                     "Choosing selected photos only, or denying, stops the backup. " +
                         "Allow all photos in Android's settings for Lightcella, under Permissions.",
             )
+        } else {
+            Text("Next, allow access to all photos and videos.")
         }
+        Muted("Lightcella sends them as they are, with their location.")
     }
 }
 
