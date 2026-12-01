@@ -11,6 +11,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +34,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lightcella.core.DevicePassword
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -45,13 +48,38 @@ fun ConnectFlow(
     val state by model.state.collectAsState()
     BackHandler(enabled = state.step != Step.START && state.step != Step.PERMISSIONS) { model.back() }
     when (state.step) {
-        Step.START -> StartScreen(state, model)
-        Step.SCAN -> ScanScreen(onCode = model::scanned, onBack = { model.go(Step.START) }, error = state.error)
-        Step.CODE -> CodeScreen(state, model)
-        Step.PASSWORD -> PasswordScreen(state, model)
-        Step.CONFIRM -> ConfirmScreen(state, model)
-        Step.WAITING -> WaitingScreen(state, model)
-        Step.PERMISSIONS -> PermissionsScreen(onDone)
+        Step.START -> {
+            StartScreen(state, model)
+        }
+
+        Step.SCAN -> {
+            ScanScreen(
+                onCode = model::scanned,
+                onBack = { model.go(Step.START) },
+                onEnterCode = { model.go(Step.CODE) },
+                error = state.error,
+            )
+        }
+
+        Step.CODE -> {
+            CodeScreen(state, model)
+        }
+
+        Step.PASSWORD -> {
+            PasswordScreen(state, model)
+        }
+
+        Step.CONFIRM -> {
+            ConfirmScreen(state, model)
+        }
+
+        Step.WAITING -> {
+            WaitingScreen(state, model)
+        }
+
+        Step.PERMISSIONS -> {
+            PermissionsScreen(onDone)
+        }
     }
 }
 
@@ -74,8 +102,9 @@ private fun CodeScreen(
     state: ConnectState,
     model: ConnectViewModel,
 ) {
-    var address by rememberSaveable { mutableStateOf("") }
-    var code by rememberSaveable { mutableStateOf("") }
+    var address by rememberSaveable { mutableStateOf(state.typedAddress) }
+    var code by rememberSaveable { mutableStateOf(state.typedCode) }
+    val canContinue = address.isNotBlank() && code.isNotBlank()
     SecureWindow()
     Page("Enter a code", onBack = { model.go(Step.START) }) {
         AddressField(address) { address = it }
@@ -91,15 +120,11 @@ private fun CodeScreen(
                     autoCorrectEnabled = false,
                     imeAction = ImeAction.Done,
                 ),
+            keyboardActions = KeyboardActions(onDone = { if (canContinue) model.enterCode(address, code) }),
             modifier = Modifier.fillMaxWidth(),
         )
         ErrorLine(state.error)
-        PrimaryButton(
-            "Continue",
-            { model.enterCode(address, code) },
-            enabled =
-                address.isNotBlank() && code.isNotBlank(),
-        )
+        PrimaryButton("Continue", { model.enterCode(address, code) }, enabled = canContinue)
     }
 }
 
@@ -108,7 +133,7 @@ private fun PasswordScreen(
     state: ConnectState,
     model: ConnectViewModel,
 ) {
-    var address by rememberSaveable { mutableStateOf("") }
+    var address by rememberSaveable { mutableStateOf(state.typedAddress) }
     // Not saved across process death: a password is not written to the saved state.
     val password = androidx.compose.runtime.remember { TextFieldState() }
     SecureWindow()
@@ -118,7 +143,17 @@ private fun PasswordScreen(
         OutlinedSecureTextField(
             state = password,
             label = { Text("Device password") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+            keyboardOptions =
+                KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    autoCorrectEnabled = false,
+                    imeAction = ImeAction.Done,
+                ),
+            onKeyboardAction = {
+                if (address.isNotBlank() && password.text.isNotBlank() && !state.busy) {
+                    model.usePassword(address, password.text.toString())
+                }
+            },
             modifier = Modifier.fillMaxWidth(),
         )
         ClearClipboardOffer(password.text.toString())
@@ -254,7 +289,8 @@ private fun PermissionsScreen(onDone: () -> Unit) {
             val granted = media.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
             if (granted) onDone() else denied = true
         }
-    LaunchedEffect(Unit) {
+    // At once if already allowed, and on coming back from the phone's settings.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (media.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) onDone()
     }
     Page("Allow access to your photos") {

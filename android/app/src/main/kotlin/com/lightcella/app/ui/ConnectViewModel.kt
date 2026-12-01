@@ -52,6 +52,9 @@ data class ConnectState(
     val name: String = "",
     val check: String? = null,
     val tooMany: Boolean = false,
+    /** What the user typed, given back after an error that returns to the form. */
+    val typedAddress: String = "",
+    val typedCode: String = "",
 )
 
 /**
@@ -126,10 +129,16 @@ class ConnectViewModel(
             else -> true.also { go(Step.START) }
         }
 
-    fun scanned(text: String) {
-        val link = ServerAddress.parsePairingLink(text) ?: return fail("This QR code is not from Lightcella.")
+    /** False when [text] is not a Lightcella pairing link. */
+    fun scanned(text: String): Boolean {
+        val link = ServerAddress.parsePairingLink(text)
+        if (link == null) {
+            fail("This QR code is not from Lightcella.")
+            return false
+        }
         httpsKnown = link.server.isHttps
         toConfirm(link.server, link.code)
+        return true
     }
 
     fun enterCode(
@@ -182,15 +191,21 @@ class ConnectViewModel(
                 poll()
             } catch (_: PairingException.UnknownCode) {
                 go(Step.CODE)
+                _state.value = _state.value.copy(typedAddress = typed(server), typedCode = code)
                 fail("This code is wrong or has expired.")
             } catch (_: PairingException) {
                 go(Step.PASSWORD)
+                _state.value = _state.value.copy(typedAddress = typed(server))
                 fail("This server cannot pair. Use a device password.")
             } catch (e: IOException) {
                 networkFail(e, server)
             }
         }
     }
+
+    /** The address as a person would type it: no scheme or port when they are the defaults. */
+    private fun typed(server: HttpUrl): String =
+        if (server.isHttps && server.port == 443) server.host else server.toString().removeSuffix("/")
 
     private fun poll() {
         val server = saved.get<String>(SERVER)?.toHttpUrl() ?: return go(Step.START)

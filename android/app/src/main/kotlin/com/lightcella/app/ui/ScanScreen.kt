@@ -27,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
@@ -37,12 +39,15 @@ import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** The camera, asked for only here, reading QR codes with zxing: no Google Play services needed. */
 @Composable
 fun ScanScreen(
-    onCode: (String) -> Unit,
+    /** False when the code is refused: the camera then reads on. */
+    onCode: (String) -> Boolean,
     onBack: () -> Unit,
+    onEnterCode: () -> Unit,
     error: String?,
 ) {
     val context = LocalContext.current
@@ -56,20 +61,25 @@ fun ScanScreen(
             asked = true
         }
     LaunchedEffect(Unit) { if (!allowed) launcher.launch(Manifest.permission.CAMERA) }
+    // Allowed in the phone's settings meanwhile.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        allowed = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    }
     Page("Scan QR code", onBack = onBack) {
         Muted("Point the camera at the code in the web app.")
         ErrorLine(error)
         if (allowed) {
             CameraPreview(onCode)
         } else if (asked) {
-            ErrorLine("Lightcella needs the camera to scan. Or enter the code.")
+            ErrorLine("Lightcella needs the camera to scan.")
             SecondaryButton("Open settings") { openAppSettings(context) }
+            SecondaryButton("Enter a code", onEnterCode)
         }
     }
 }
 
 @Composable
-private fun CameraPreview(onCode: (String) -> Unit) {
+private fun CameraPreview(onCode: (String) -> Boolean) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
@@ -88,6 +98,8 @@ private fun CameraPreview(onCode: (String) -> Unit) {
         }
     val released = remember { AtomicBoolean(false) }
     val found = remember { AtomicBoolean(false) }
+    // The code last refused, so the same code in the next frames is not refused again and again.
+    val refused = remember { AtomicReference<String?>(null) }
     DisposableEffect(Unit) {
         onDispose {
             released.set(true)
@@ -112,8 +124,13 @@ private fun CameraPreview(onCode: (String) -> Unit) {
                     val text = if (found.get()) null else decode(reader, image)
                     image.close()
                     // One answer: the first readable code, not one per frame.
-                    if (text != null && found.compareAndSet(false, true)) {
-                        ContextCompat.getMainExecutor(context).execute { onCode(text) }
+                    if (text != null && text != refused.get() && found.compareAndSet(false, true)) {
+                        ContextCompat.getMainExecutor(context).execute {
+                            if (!onCode(text)) {
+                                refused.set(text)
+                                found.set(false)
+                            }
+                        }
                     }
                 }
                 provider.unbindAll()
