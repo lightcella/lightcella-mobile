@@ -339,8 +339,12 @@ class HomeViewModel(
         loadFolder()
     }
 
-    /** The folder's screen is gone: its grid is no longer read again. */
-    fun closeFolder() {
+    /**
+     * The screen of [folderId] is gone: its grid is no longer read again. A screen leaving goes after the next one
+     * came, so this does nothing once another folder is open.
+     */
+    fun closeFolder(folderId: Long) {
+        if (openFolderId != folderId) return
         openFolderId = null
         folderLoad?.cancel()
     }

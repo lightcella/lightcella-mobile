@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -76,7 +77,6 @@ import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
 import com.lightcella.core.Pick
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
@@ -181,7 +181,7 @@ fun FolderScreen(
     // Read again with the rest while on screen, and no longer once left.
     DisposableEffect(folderId) {
         model.openFolder(folderId)
-        onDispose { model.closeFolder() }
+        onDispose { model.closeFolder(folderId) }
     }
     FolderContent(
         state = state,
@@ -219,7 +219,12 @@ fun FolderContent(
                 selected.value.filterTo(HashSet()) { it in positions }
         }
     }
-    val pickedSelected = remember(view, selected.value) { view?.picked.orEmpty().any { it in selected.value } }
+    val pickedSelected =
+        remember(view, selected.value) {
+            val picked = view?.picked.orEmpty()
+            val chosen = selected.value
+            if (picked.size < chosen.size) picked.any { it in chosen } else chosen.any { it in picked }
+        }
     Page(
         folder?.name?.ifEmpty { "Other" } ?: "",
         // As system Back: a selection is cleared before the screen is left.
@@ -333,7 +338,7 @@ private fun ColumnScope.PhotoGrid(
 ) {
     val grid = rememberLazyGridState()
     val drag = remember { DragSelect(grid, selected) }
-    drag.view = view
+    SideEffect { drag.view = view }
     // While a drag-select is held at the top or bottom edge, the grid scrolls on its own, a step a frame, and the
     // selection follows what passes under the finger.
     LaunchedEffect(drag) {

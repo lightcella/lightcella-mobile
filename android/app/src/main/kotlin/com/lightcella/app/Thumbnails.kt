@@ -22,6 +22,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** A photo or video of the media index, shown small: what Android keeps for it, not its original bytes. */
 data class Thumbnail(
@@ -45,20 +46,21 @@ private class ThumbnailFetcher(
         val signal = CancellationSignal()
         val bitmap =
             coroutineScope {
-                var done = false
+                // Either the load ends or it is stopped, never both: a stop after the end could hit the next request.
+                val over = AtomicBoolean(false)
                 // Android works on a request until told to stop: cancelled (scrolled away), it is told.
                 val watch =
                     launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
                             awaitCancellation()
                         } finally {
-                            if (!done) stop(signal)
+                            if (over.compareAndSet(false, true)) stop(signal)
                         }
                     }
                 try {
                     runInterruptible { load(side, signal) }
                 } finally {
-                    done = true
+                    over.set(true)
                     watch.cancel()
                 }
             } ?: throw java.io.FileNotFoundException(thumbnail.uri.toString())
