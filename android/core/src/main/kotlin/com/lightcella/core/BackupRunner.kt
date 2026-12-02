@@ -83,6 +83,16 @@ class BackupRunner(
     /** Stores [record]; once it is sent, refused for good or left out, it counts as done for [onProgress]. */
     private fun save(record: BackupRecord) {
         store.save(record)
+        counted(record)
+    }
+
+    /** [record], with the server's answer to it: see [BackupStore.saveAnswered]. */
+    private fun saveAnswered(record: BackupRecord) {
+        store.saveAnswered(record)
+        counted(record)
+    }
+
+    private fun counted(record: BackupRecord) {
         val now = progress ?: return
         if (record.state != BackupState.PENDING) {
             progress = now.copy(done = minOf(now.done + 1, now.total)).also(onProgress)
@@ -126,16 +136,23 @@ class BackupRunner(
         hashed: List<BackupRecord>,
         info: ServerInfo,
     ) {
-        // A folder may have been turned off since these were read: what the store no longer has waiting stays.
-        val waiting = hashed.filter { store.find(it.mediaId)?.state == BackupState.PENDING }
+        // A folder may have been turned off since these were read: what the store no longer has waiting stays. The pick
+        // is the one of now too: one withdrawn while the batch was hashed is not sent.
+        val waiting =
+            hashed.mapNotNull { record ->
+                store
+                    .find(
+                        record.mediaId,
+                    )?.takeIf { it.state == BackupState.PENDING }
+                    ?.let { record.copy(pick = it.pick) }
+            }
         // A file with a session is part way to the server, which does not know its hash yet.
         val check = client.check(waiting.filter { it.sessionId == null }.mapNotNull { it.contentHash }, info)
         for (record in waiting) {
             if (shouldStop()) throw CancellationException()
             when {
                 record.contentHash in check.present -> {
-                    save(uploaded(record, photoId = null))
-                    store.settlePick(record.mediaId)
+                    saveAnswered(uploaded(record, photoId = null))
                 }
 
                 record.contentHash in check.blocked && record.pick != Pick.ANYWAY -> {
@@ -250,8 +267,7 @@ class BackupRunner(
                             record.copy(sessionId = it).also(::save)
                     },
                 )
-            save(uploaded(record, uploaded.photoId))
-            store.settlePick(record.mediaId)
+            saveAnswered(uploaded(record, uploaded.photoId))
             // The server takes uploads, so what it refused before this was about those files.
             countRefusals()
         } catch (e: MediaReadException) {
@@ -272,8 +288,7 @@ class BackupRunner(
         } catch (_: UploadException.Blocked) {
             // About this file only, so it is neither a refusal that could end the run nor a failed try. Refused even
             // with the user's agreement, it is not sent again: the agreement was for this once.
-            store.settlePick(record.mediaId)
-            save(blocked(record))
+            saveAnswered(blocked(record))
         } catch (_: UploadException.InProgress) {
             // The server is busy with an earlier send of this file. The next run asks again.
         } catch (e: UploadException.ServerError) {

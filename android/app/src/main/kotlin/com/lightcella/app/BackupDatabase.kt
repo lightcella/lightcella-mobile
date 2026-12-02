@@ -210,13 +210,14 @@ class BackupDatabase(
             }
         }
 
-    override fun settlePick(mediaId: Long) {
-        writableDatabase.update(
-            "records",
-            ContentValues().apply { put("pick", Pick.ALWAYS.code) },
-            "media_id = ? AND pick = ?",
-            arrayOf(mediaId.toString(), Pick.ANYWAY.code.toString()),
-        )
+    override fun saveAnswered(record: BackupRecord) {
+        val db = writableDatabase
+        db.transaction {
+            val stored = pickOf(db, record.mediaId, record.pick)
+            val pick = if (record.pick == Pick.ANYWAY && stored == Pick.ANYWAY) Pick.ALWAYS else stored
+            val ruled = record.copy(pick = pick).ruledBy(rules(db)[record.media.folderId] ?: defaultRule(db))
+            insertWithOnConflict("records", null, values(ruled), SQLiteDatabase.CONFLICT_REPLACE)
+        }
     }
 
     override fun setPick(

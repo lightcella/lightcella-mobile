@@ -230,6 +230,27 @@ class BackupRunnerTest {
     }
 
     @Test
+    fun anAgreementWithdrawnDuringTheRunIsNotSent() {
+        deletedInTheWebApp(1)
+        store.setPick(listOf(1), Pick.ANYWAY)
+        // Hashed again: the user withdraws while the run reads the file.
+        store.save(store.find(1)!!.copy(contentHash = null, size = null))
+        val client =
+            UploadClient(server.url("/"), "lcdav_x", lightcellaHttpClient().build(), RunRetries(sleep = {}))
+        val reader =
+            MediaReader {
+                store.setPick(listOf(1), null)
+                ByteArrayInputStream(files[it.mediaId])
+            }
+        runner = BackupRunner(store, reader, client, "server-1", clock = { now }, shouldStop = { false })
+        checkSays(1L to "blocked")
+        assertTrue(runner.run(info))
+
+        assertEquals(1, server.requestCount)
+        assertEquals(BackupState.BLOCKED, state(1))
+    }
+
+    @Test
     fun theAgreementOutlivesARunThatCouldNotReachTheServer() {
         deletedInTheWebApp(1)
         store.setPick(listOf(1), Pick.ANYWAY)

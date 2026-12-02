@@ -89,7 +89,7 @@ enum class Pick(
 
     /**
      * [ALWAYS], and sent once although deleted in the web app with no upload again (BLOCKED): the user agreed to undo
-     * that. [ALWAYS] once tried and answered ([BackupStore.settlePick]), so a later delete in the web app holds.
+     * that. [ALWAYS] once the server has answered ([BackupStore.saveAnswered]), so a later delete in the web app holds.
      */
     ANYWAY(3),
     ;
@@ -182,8 +182,11 @@ interface BackupStore {
         pick: Pick?,
     )
 
-    /** The [Pick.ANYWAY] of [mediaId] was used: it is [Pick.ALWAYS] from now on. Any other pick stays. */
-    fun settlePick(mediaId: Long)
+    /**
+     * Stores [record] as [save] does, with the server's answer to a request made with [BackupRecord.pick]: if that was
+     * [Pick.ANYWAY] and still is, it is [Pick.ALWAYS] from now on, in the same write. A pick changed since stays.
+     */
+    fun saveAnswered(record: BackupRecord)
 
     /** How many records are in [state]. */
     fun count(state: BackupState): Int

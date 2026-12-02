@@ -216,9 +216,15 @@ fun FolderContent(
     val folder = state.folders.firstOrNull { it.id == folderId }
     val rule = state.rules[folderId] ?: state.defaultRule
     var choosing by rememberSaveable { mutableStateOf(false) }
-    // Back up these, with items deleted in the web app among them: asked first.
-    var asking by rememberSaveable { mutableStateOf(initiallyAsking) }
-    val deletedSelected = remember(view, selected.value) { view?.blocked.orEmpty().count { it in selected.value } }
+    val deletedSelected =
+        remember(view, selected.value) {
+            view?.blocked.orEmpty().filterTo(ArrayList()) {
+                it in
+                    selected.value
+            }
+        }
+    // Back up these, with items deleted in the web app among them: asked first, about those then deleted.
+    var asking by rememberSaveable { mutableStateOf<List<Long>?>(if (initiallyAsking) deletedSelected else null) }
     BackHandler(enabled = selected.value.isNotEmpty()) { selected.value = emptySet() }
     // Items deleted meanwhile are no longer selected.
     LaunchedEffect(view) {
@@ -249,8 +255,8 @@ fun FolderContent(
                         count = selected.value.size,
                         canUndo = pickedSelected,
                         onPick = { pick ->
-                            if (pick == Pick.ALWAYS && deletedSelected > 0) {
-                                asking = true
+                            if (pick == Pick.ALWAYS && deletedSelected.isNotEmpty()) {
+                                asking = deletedSelected
                             } else {
                                 onPick(selected.value, pick)
                                 selected.value = emptySet()
@@ -283,29 +289,29 @@ fun FolderContent(
             }
         }
     }
-    if (asking) {
+    asking?.let { deleted ->
         val count = selected.value.size
         // "This was" or "these were" only when all of the selection was deleted; else how many of it.
         val which =
             when {
-                deletedSelected == 1 && count == 1 -> "This was"
-                deletedSelected == count -> "These were"
-                deletedSelected == 1 -> "1 of these was"
-                else -> "${Words.count(deletedSelected)} of these were"
+                deleted.size == 1 && count == 1 -> "This was"
+                deleted.size == count -> "These were"
+                deleted.size == 1 -> "1 of these was"
+                else -> "${Words.count(deleted.size)} of these were"
             }
         AlertDialog(
-            onDismissRequest = { asking = false },
+            onDismissRequest = { asking = null },
             text = { Text("$which deleted in the web app. Back up anyway?") },
             confirmButton = {
                 DialogButton("Back up anyway") {
-                    asking = false
-                    val (deleted, others) = selected.value.partition { it in view?.blocked.orEmpty() }
+                    asking = null
+                    val others = selected.value - deleted.toSet()
                     onPick(deleted.toSet(), Pick.ANYWAY)
-                    if (others.isNotEmpty()) onPick(others.toSet(), Pick.ALWAYS)
+                    if (others.isNotEmpty()) onPick(others, Pick.ALWAYS)
                     selected.value = emptySet()
                 }
             },
-            dismissButton = { DialogButton("Cancel") { asking = false } },
+            dismissButton = { DialogButton("Cancel") { asking = null } },
         )
     }
     if (choosing && folder != null) {

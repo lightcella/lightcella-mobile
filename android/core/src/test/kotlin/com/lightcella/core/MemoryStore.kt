@@ -48,8 +48,10 @@ class MemoryStore : BackupStore {
         records[record.mediaId] = ruledByNow(record.copy(pick = pickOf(record.mediaId, record.pick)))
     }
 
-    override fun settlePick(mediaId: Long) {
-        records[mediaId]?.takeIf { it.pick == Pick.ANYWAY }?.let { records[mediaId] = it.copy(pick = Pick.ALWAYS) }
+    override fun saveAnswered(record: BackupRecord) {
+        val stored = pickOf(record.mediaId, record.pick)
+        val pick = if (record.pick == Pick.ANYWAY && stored == Pick.ANYWAY) Pick.ALWAYS else stored
+        records[record.mediaId] = ruledByNow(record.copy(pick = pick))
     }
 
     /** The pick stored under [id], or [otherwise] if nothing is. */
