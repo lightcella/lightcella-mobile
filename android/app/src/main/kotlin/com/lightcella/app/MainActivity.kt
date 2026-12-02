@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.lightcella.app.ui.ConnectFlow
 import com.lightcella.app.ui.ConnectViewModel
 import com.lightcella.app.ui.FolderScreen
@@ -19,6 +20,34 @@ import com.lightcella.app.ui.LightcellaTheme
 import com.lightcella.app.ui.NotBackedUpScreen
 import com.lightcella.app.ui.SettingsScreen
 import com.lightcella.app.ui.SetupScreen
+import kotlinx.serialization.Serializable
+
+/** Where the app can be. */
+internal object Route {
+    @Serializable
+    object Connect
+
+    /** The first listing of the phone's photos, after connecting. */
+    @Serializable
+    object Setup
+
+    @Serializable
+    object Home
+
+    @Serializable
+    object Folders
+
+    @Serializable
+    data class Folder(
+        val id: Long,
+    )
+
+    @Serializable
+    object NotBackedUp
+
+    @Serializable
+    object Settings
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,47 +59,41 @@ class MainActivity : ComponentActivity() {
                 val nav = rememberNavController()
                 // Read once, from preferences, not the Keystore or the database: this is the main thread. Later moves
                 // between connect and home are navigations, which a changed start would undo.
-                val start =
-                    rememberSaveable {
-                        if (app.credentials.exists() &&
-                            app.status.setupDone
-                        ) {
-                            "home"
-                        } else {
-                            "connect"
-                        }
-                    }
+                val connected = rememberSaveable { app.credentials.exists() && app.status.setupDone }
                 val home: HomeViewModel = viewModel()
-                NavHost(nav, startDestination = start) {
-                    composable("connect") {
+                NavHost(nav, startDestination = if (connected) Route.Home else Route.Connect) {
+                    composable<Route.Connect> {
                         val model: ConnectViewModel = viewModel()
-                        ConnectFlow(model) { nav.navigate("setup") { popUpTo("connect") { inclusive = true } } }
+                        ConnectFlow(model) { nav.navigate(Route.Setup) { popUpTo<Route.Connect> { inclusive = true } } }
                     }
-                    composable("setup") {
-                        SetupScreen(home) { nav.navigate("home") { popUpTo("setup") { inclusive = true } } }
+                    composable<Route.Setup> {
+                        SetupScreen(home) { nav.navigate(Route.Home) { popUpTo<Route.Setup> { inclusive = true } } }
                     }
-                    composable("home") {
+                    composable<Route.Home> {
                         HomeScreen(
                             home,
-                            onFolders = { nav.navigate("folders") },
-                            onSettings = { nav.navigate("settings") },
-                            onNotBackedUp = { nav.navigate("not-backed-up") },
+                            onFolders = { nav.navigate(Route.Folders) },
+                            onSettings = { nav.navigate(Route.Settings) },
+                            onNotBackedUp = { nav.navigate(Route.NotBackedUp) },
                             onReconnect = {
-                                home.disconnect { nav.navigate("connect") { popUpTo("home") { inclusive = true } } }
+                                home.disconnect {
+                                    nav.navigate(
+                                        Route.Connect,
+                                    ) { popUpTo<Route.Home> { inclusive = true } }
+                                }
                             },
                         )
                     }
-                    composable("folders") {
-                        FoldersScreen(home, onBack = { nav.popBackStack() }) { nav.navigate("folder/$it") }
+                    composable<Route.Folders> {
+                        FoldersScreen(home, onBack = { nav.popBackStack() }) { nav.navigate(Route.Folder(it)) }
                     }
-                    composable("folder/{id}") { entry ->
-                        val id = entry.arguments?.getString("id")?.toLongOrNull() ?: return@composable
-                        FolderScreen(home, id) { nav.popBackStack() }
+                    composable<Route.Folder> { entry ->
+                        FolderScreen(home, entry.toRoute<Route.Folder>().id) { nav.popBackStack() }
                     }
-                    composable("not-backed-up") { NotBackedUpScreen(home) { nav.popBackStack() } }
-                    composable("settings") {
+                    composable<Route.NotBackedUp> { NotBackedUpScreen(home) { nav.popBackStack() } }
+                    composable<Route.Settings> {
                         SettingsScreen(home, onBack = { nav.popBackStack() }) {
-                            nav.navigate("connect") { popUpTo("home") { inclusive = true } }
+                            nav.navigate(Route.Connect) { popUpTo<Route.Home> { inclusive = true } }
                         }
                     }
                 }
