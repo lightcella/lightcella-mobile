@@ -1,5 +1,9 @@
 package com.lightcella.app
 
+import com.lightcella.app.data.Connection
+import com.lightcella.app.data.Folder
+import com.lightcella.app.data.Problem
+import com.lightcella.app.data.StopReason
 import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
@@ -7,6 +11,9 @@ import com.lightcella.core.FolderRule
 
 /** The most records the not-backed-up list reads. */
 const val NOT_BACKED_UP_SHOWN = 200
+
+/** What a backup waiting in the queue waits for ([com.lightcella.app.work.Scheduler.waitingFor]). */
+enum class WaitingFor { WIFI, NETWORK, CHARGING, BATTERY, NOTHING }
 
 /** Something on the phone that holds backups back, with the setting that fixes it. */
 enum class Hint { LOCATION, BATTERY, UNUSED_APPS, AUTOSTART }

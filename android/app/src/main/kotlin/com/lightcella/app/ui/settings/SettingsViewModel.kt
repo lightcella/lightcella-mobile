@@ -1,0 +1,20 @@
+package com.lightcella.app.ui.settings
+
+import androidx.lifecycle.ViewModel
+import com.lightcella.app.BackupRepository
+
+/** When backups may run, and the server this phone is connected to. */
+class SettingsViewModel(
+    private val repository: BackupRepository,
+) : ViewModel() {
+    val state = repository.state
+
+    fun setPaused(paused: Boolean) = if (paused) repository.pause() else repository.resume()
+
+    fun setUseMobileData(on: Boolean) = repository.setUseMobileData(on)
+
+    fun setOnlyWhileCharging(on: Boolean) = repository.setOnlyWhileCharging(on)
+
+    /** Forgets the server on this phone; [onDone] after. */
+    fun disconnect(onDone: () -> Unit) = repository.disconnect(onDone)
+}

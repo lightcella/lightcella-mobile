@@ -2,6 +2,14 @@ package com.lightcella.app
 
 import android.os.Build
 import android.os.PowerManager
+import com.lightcella.app.LightcellaApp
+import com.lightcella.app.data.Connection
+import com.lightcella.app.data.Folder
+import com.lightcella.app.data.MediaScanner
+import com.lightcella.app.data.Problem
+import com.lightcella.app.work.Backup
+import com.lightcella.app.work.Connections
+import com.lightcella.app.work.Scheduler
 import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
@@ -224,7 +232,7 @@ class BackupRepository(
 
     private fun hints(): List<Hint> {
         val hints = mutableListOf<Hint>()
-        if (app.status.withoutLocation && !Backup.canReadLocation(app)) hints += Hint.LOCATION
+        if (app.status.withoutLocation && !MediaScanner.canReadLocation(app)) hints += Hint.LOCATION
         val power = app.getSystemService(PowerManager::class.java)
         if (!power.isIgnoringBatteryOptimizations(app.packageName)) hints += Hint.BATTERY
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !app.packageManager.isAutoRevokeWhitelisted) {

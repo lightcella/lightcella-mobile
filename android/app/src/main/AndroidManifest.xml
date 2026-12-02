@@ -72,13 +72,13 @@
             tools:node="merge" />
 
         <service
-            android:name=".BackupJobService"
+            android:name=".work.BackupJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE"
             tools:targetApi="34" />
 
         <service
-            android:name=".BackupTile"
+            android:name=".work.BackupTile"
             android:exported="true"
             android:icon="@drawable/ic_notification"
             android:label="@string/tile_label"

@@ -7,6 +7,12 @@ import androidx.work.Configuration
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import com.lightcella.app.data.BackupDatabase
+import com.lightcella.app.data.Credentials
+import com.lightcella.app.data.Status
+import com.lightcella.app.data.thumbnailLoader
+import com.lightcella.app.work.Notifications
+import com.lightcella.app.work.Scheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,7 +27,7 @@ class LightcellaApp :
 
     val store by lazy { BackupDatabase(this) }
     val credentials by lazy { Credentials(this) }
-    val status by lazy { Status(this) }
+    val status by lazy { Status(this) { problem, since, now -> Notifications.update(this, problem, since, now) } }
 
     /** What the screens share; its work outlives them, so a change the user made is carried out after they leave. */
     val repository by lazy {
