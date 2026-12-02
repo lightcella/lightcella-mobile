@@ -686,6 +686,10 @@ private fun Cell(
 
 private val Scrim = Color(0xB3011216)
 
+// The disc is dark in both themes: its marks take the dark theme's tints.
+private val MarkError = Color(0xFFE0714F)
+private val MarkMuted = Color(0xFFD6D0C7)
+
 /** The state of an item in a small disc: backed up, waiting, or not backed up. None for what is left out. */
 @Composable
 private fun Mark(
@@ -696,8 +700,8 @@ private fun Mark(
         when (state) {
             BackupState.UPLOADED -> Glyphs.Check to Success
             BackupState.PENDING -> Glyphs.Dot to Color.White
-            BackupState.FAILED -> Glyphs.Bang to MaterialTheme.colorScheme.error
-            BackupState.BLOCKED -> Glyphs.Blocked to MaterialTheme.colorScheme.onSurfaceVariant
+            BackupState.FAILED -> Glyphs.Bang to MarkError
+            BackupState.BLOCKED -> Glyphs.Blocked to MarkMuted
             else -> return
         }
     Icon(
