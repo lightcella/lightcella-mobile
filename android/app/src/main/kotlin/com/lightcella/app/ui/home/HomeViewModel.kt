@@ -24,10 +24,7 @@ class HomeViewModel(
 
     fun autostartSeen() = repository.autostartSeen()
 
-    fun useMobileData() {
-        repository.setUseMobileData(true)
-        repository.backUpNow()
-    }
+    fun useMobileData() = repository.backUpNowOnMobileData()
 
     /** Forgets the server, for the user to connect again; [onDone] after. */
     fun reconnect(onDone: () -> Unit) = repository.disconnect(onDone)

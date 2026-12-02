@@ -119,10 +119,13 @@ object Scheduler {
      * the server's offset), so turning mobile data off takes effect at once.
      */
     fun restart(context: Context) {
-        if ((context.applicationContext as LightcellaApp).status.paused) return
+        val status = (context.applicationContext as LightcellaApp).status
+        if (status.paused) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
         }
+        // A Back up now still waiting for its job stays one, with the new network.
+        if (status.startRequested && status.startByJob) status.startByJob = scheduleUserJob(context, status)
         enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.REPLACE)
     }
 

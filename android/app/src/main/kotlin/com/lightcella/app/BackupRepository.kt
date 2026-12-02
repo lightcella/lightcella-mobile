@@ -42,6 +42,11 @@ class BackupRepository(
     @Suppress("unused")
     private val statusListener = app.status.listen { if (app.status.paused != _state.value.paused) refresh() }
 
+    /** [refresh] calls started, and the one whose read the state shows. */
+    private val readsStarted = AtomicInteger()
+    private var readShown = 0
+
+    // After the fields [refresh] uses: on the main thread, the collectors run at once.
     init {
         // A run from WorkManager or from Back up now alike.
         scope.launch {
@@ -52,10 +57,6 @@ class BackupRepository(
         }
         scope.launch { Backup.progress.collect { p -> _state.update { it.copy(progress = p) } } }
     }
-
-    /** [refresh] calls started, and the one whose read the state shows. */
-    private val readsStarted = AtomicInteger()
-    private var readShown = 0
 
     /** Reads the state again; with [scan], lists the phone's photos first so new ones are counted. */
     fun refresh(scan: Boolean = false) {
@@ -166,15 +167,24 @@ class BackupRepository(
 
     fun resume() = change { Scheduler.resume(app) }
 
-    fun backUpNow() =
+    fun backUpNow() = change(::startNow)
+
+    /** Mobile data on, then a backup now: one change, so the restart cannot cancel the backup it follows. */
+    fun backUpNowOnMobileData() =
         change {
-            // The user asks again: an answer that may have changed on the server is asked again too.
-            val problem = app.status.problem
-            if (problem != null && problem != Problem.DISCONNECTED && problem != Problem.EXPIRED) {
-                app.status.setProblem(null, System.currentTimeMillis())
-            }
-            Scheduler.backupNow(app)
+            app.status.useMobileData = true
+            Scheduler.restart(app)
+            startNow()
         }
+
+    private fun startNow() {
+        // The user asks again: an answer that may have changed on the server is asked again too.
+        val problem = app.status.problem
+        if (problem != null && problem != Problem.DISCONNECTED && problem != Problem.EXPIRED) {
+            app.status.setProblem(null, System.currentTimeMillis())
+        }
+        Scheduler.backupNow(app)
+    }
 
     /** The user agreed to back up without where photos were taken, until the permission is given. */
     fun backUpWithoutLocation() =
@@ -224,6 +234,8 @@ class BackupRepository(
         if (!disconnecting.compareAndSet(false, true)) return
         scope.launch {
             withContext(io) { Connections.forget(app) }
+            // A read started before this would put the old server back when it ends.
+            readShown = readsStarted.incrementAndGet()
             _state.value = AppState()
             disconnecting.set(false)
             onDone()
