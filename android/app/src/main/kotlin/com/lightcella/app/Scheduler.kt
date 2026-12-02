@@ -88,7 +88,8 @@ object Scheduler {
         if ((context.applicationContext as LightcellaApp).status.paused) return
         if (Backup.active.value) {
             (context.applicationContext as LightcellaApp).status.changedDuringRun = true
-            return
+            // A run that ended meanwhile has looked at the flag already: queue one instead.
+            if (Backup.active.value) return
         }
         enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.REPLACE)
     }
