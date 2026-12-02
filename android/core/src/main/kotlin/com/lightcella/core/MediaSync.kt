@@ -3,9 +3,10 @@ package com.lightcella.core
 /**
  * Keeps the store in step with the device's media index.
  *
- * Where the index numbers its changes ([incremental], Android 11+) a scan lists only what changed since the last one.
- * That cannot show an item that went away, or one an earlier scan never saw, so the index is listed in full when it
- * is another index than last time ([indexVersion] changed: ids and generations start over) and otherwise once a day.
+ * A scan lists only what changed since the last one: by the index's own numbering of changes where it has one
+ * ([generations], Android 11+), by date before. That cannot show an item that went away, or one an earlier scan never
+ * saw, so the index is listed in full when it is another index than last time ([indexVersion] changed: ids and
+ * generations start over, or the device went from dates to generations) and otherwise once a day.
  * A full listing drops the records of items that are gone from a mounted volume, and keeps what is known of the others,
  * hashes included.
  *
@@ -14,10 +15,10 @@ package com.lightcella.core
 class MediaSync(
     private val store: BackupStore,
     indexVersion: String,
-    private val incremental: Boolean,
+    generations: Boolean,
     private val now: Long,
 ) {
-    private val indexVersion = "$indexVersion ${if (incremental) "generations" else "dates"}"
+    private val indexVersion = "$indexVersion ${if (generations) "generations" else "dates"}"
 
     /**
      * [scan] lists the items whose generation is above the one it is given: all of them for 0. [mountedVolumes] are the
@@ -29,7 +30,7 @@ class MediaSync(
     ) {
         val previous = store.scanPosition()?.takeIf { it.indexVersion == indexVersion }
         // A time of the last full listing that lies ahead is one from a clock that was wrong.
-        val full = !incremental || previous == null || now - previous.fullScanAt !in 0..FULL_SCAN_SECONDS
+        val full = previous == null || now - previous.fullScanAt !in 0..FULL_SCAN_SECONDS
         val items = scan(if (full) 0 else previous.generation)
 
         val known = if (full) store.all() else items.mapNotNull { store.find(it.mediaId) }.associateBy { it.mediaId }

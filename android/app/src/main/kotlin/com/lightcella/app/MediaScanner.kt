@@ -22,8 +22,8 @@ import java.io.InputStream
 class MediaScanner(
     private val context: Context,
 ) : MediaReader {
-    /** Android 11+ numbers each change, so a scan can ask for what changed since the last one. */
-    val incremental = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+    /** Android 11+ numbers each change. Before, what changed is found by the dates an item was added and modified. */
+    val generations = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
     /** Changes when MediaStore is rebuilt, after which ids and generations start over. */
     fun indexVersion(): String =
@@ -49,7 +49,10 @@ class MediaScanner(
                 .mapNotNullTo(HashSet()) { if (it.isPrimary) LEGACY_VOLUME else it.uuid?.lowercase() }
         }
 
-    /** The items whose generation is above [changedSince]: all of them for 0. */
+    /**
+     * The items whose generation is above [changedSince]: all of them for 0. Without [generations], the items added or
+     * modified in that second or after, with the modification date as their generation.
+     */
     fun scan(changedSince: Long): List<ScannedMedia> =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             mountedVolumes().flatMap { scanVolume(it, changedSince) }
@@ -62,7 +65,7 @@ class MediaScanner(
         volume: String,
         changedSince: Long,
     ): List<ScannedMedia> {
-        val generation = if (incremental) "generation_modified" else MediaStore.MediaColumns.DATE_MODIFIED
+        val generation = if (generations) "generation_modified" else MediaStore.MediaColumns.DATE_MODIFIED
         val columns =
             arrayOf(
                 MediaStore.MediaColumns._ID,
@@ -79,7 +82,15 @@ class MediaScanner(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.MediaColumns.RELATIVE_PATH else "_data",
             )
         // On Android 10+ MediaStore leaves out items still being written (a video being recorded) and trashed ones.
-        val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?) AND $generation > ?"
+        // By date, the second of the last listing again: an item written later in that second has the same date. A file
+        // copied with its old modification date is found by when it was added.
+        val changed =
+            if (generations) {
+                "$generation > ?"
+            } else {
+                "($generation >= ? OR ${MediaStore.MediaColumns.DATE_ADDED} >= ?)"
+            }
+        val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?) AND $changed"
         val args =
             arrayOf(
                 MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE
@@ -87,8 +98,9 @@ class MediaScanner(
                 MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
                     .toString(),
                 changedSince.toString(),
-            )
+            ) + if (generations) emptyArray() else arrayOf(changedSince.toString())
         val items = mutableListOf<ScannedMedia>()
+        val now = System.currentTimeMillis() / 1000
         val uri = MediaStore.Files.getContentUri(volume)
         context.contentResolver.query(uri, columns, selection, args, null)?.use { c ->
             while (c.moveToNext()) {
@@ -106,7 +118,8 @@ class MediaScanner(
                         name = name,
                         mtimeSeconds = modified,
                         takenMillis = takenMillis,
-                        generation = c.getLong(9),
+                        // A date ahead of the clock would hide what comes after it until then.
+                        generation = if (generations) c.getLong(9) else minOf(c.getLong(9), now),
                         scannedSize = c.getLong(2),
                         folderPath = path?.let(::folderPath),
                     )

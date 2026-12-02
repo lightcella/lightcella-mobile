@@ -23,10 +23,10 @@ class MediaSyncTest {
         vararg items: ScannedMedia,
         now: Long = 100_000,
         index: String = "v1",
-        incremental: Boolean = true,
+        generations: Boolean = true,
     ): Long? {
         var asked: Long? = null
-        MediaSync(store, index, incremental, now).sync(mounted) { since ->
+        MediaSync(store, index, generations, now).sync(mounted) { since ->
             asked = since
             items.filter { it.generation > since }
         }
@@ -117,14 +117,14 @@ class MediaSyncTest {
     @Test
     fun followsFilesToNewIdsWhereTheIndexHasNoVersion() {
         // Below Android 10 a rebuilt index cannot be told from the old one: only a full listing shows it.
-        sync(item(1), item(2), incremental = false)
+        sync(item(1), item(2), generations = false)
         store.setPick(listOf(1), Pick.NEVER)
         sync(
             item(2, generation = 1, name = "IMG_1.jpg"),
             item(3, generation = 2, name = "IMG_2.jpg"),
             item(1, generation = 3, name = "new.jpg", size = 300),
-            incremental = false,
-            now = 100_100,
+            generations = false,
+            now = 100_000 + 24 * 3600 + 1,
         )
         assertEquals("IMG_1.jpg", store.find(2)!!.media.name)
         assertEquals(Pick.NEVER, store.find(2)!!.pick)
@@ -132,7 +132,7 @@ class MediaSyncTest {
         assertEquals("IMG_2.jpg", store.find(3)!!.media.name)
         assertEquals(100_000L, store.find(3)!!.firstSeenAt)
         assertNull(store.find(1)!!.pick)
-        assertEquals(100_100L, store.find(1)!!.firstSeenAt)
+        assertEquals(100_000L + 24 * 3600 + 1, store.find(1)!!.firstSeenAt)
         assertEquals(BackupState.PENDING, store.find(1)!!.state)
     }
 
@@ -188,9 +188,20 @@ class MediaSyncTest {
     }
 
     @Test
-    fun withoutGenerationsListsEverythingEachTime() {
-        sync(item(1), incremental = false)
-        assertEquals(0L, sync(item(1), item(2), incremental = false, now = 100_100))
+    fun withoutGenerationsListsWhatChangedByDateWithinADay() {
+        sync(item(1, generation = 500), generations = false)
+        assertEquals(
+            500L,
+            sync(item(1, generation = 500), item(2, generation = 600), generations = false, now = 100_100),
+        )
         assertTrue(store.find(2) != null)
+        assertEquals(0L, sync(item(1, generation = 500), generations = false, now = 100_000 + 24 * 3600 + 1))
+    }
+
+    @Test
+    fun switchingToGenerationsListsEverythingOnce() {
+        // An update to Android 11: the dates kept so far mean nothing as generations.
+        sync(item(1, generation = 1_700_000_000), generations = false)
+        assertEquals(0L, sync(item(1, generation = 3), now = 100_100))
     }
 }

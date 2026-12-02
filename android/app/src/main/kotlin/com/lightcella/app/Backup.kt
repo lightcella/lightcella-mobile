@@ -98,7 +98,7 @@ object Backup {
             if (!canReadMedia(app) || !app.status.setupDone) return
             val before = app.store.count(BackupState.PENDING)
             val scanner = MediaScanner(app)
-            MediaSync(app.store, scanner.indexVersion(), scanner.incremental, System.currentTimeMillis() / 1000)
+            MediaSync(app.store, scanner.indexVersion(), scanner.generations, System.currentTimeMillis() / 1000)
                 .sync(scanner.mountedVolumes(), scanner::scan)
             // New photos it found (taken while the phone kept the app from running) need a run. Not when Back up
             // now is on its way, nor when the server already said no; and never in place of a run already queued.
@@ -188,7 +188,7 @@ object Backup {
             MediaSync(
                 store,
                 scanner.indexVersion(),
-                scanner.incremental,
+                scanner.generations,
                 now / 1000,
             ).sync(scanner.mountedVolumes(), scanner::scan)
             val finished = runner.run(info, recheckBlocked = stop.manual)

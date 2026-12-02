@@ -280,7 +280,7 @@ class HomeViewModel(
                     if (!app.status.setupDone) {
                         val scanner = MediaScanner(app)
                         val now = System.currentTimeMillis() / 1000
-                        MediaSync(app.store, scanner.indexVersion(), scanner.incremental, now)
+                        MediaSync(app.store, scanner.indexVersion(), scanner.generations, now)
                             .sync(scanner.mountedVolumes(), scanner::scan)
                         for (folder in app.store.folders()) {
                             if (folder.name.equals("Camera", ignoreCase = true)) {

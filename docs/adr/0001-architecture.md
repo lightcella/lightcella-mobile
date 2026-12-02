@@ -91,8 +91,8 @@ server whether it can pair; it tries.
 
 ### 4. Finding what to back up
 
-- MediaStore is listed by `GENERATION_MODIFIED` on Android 11+, by `DATE_MODIFIED` below. A full listing runs once
-  a day and when the MediaStore version changes.
+- MediaStore is listed by `GENERATION_MODIFIED` on Android 11+, by `DATE_MODIFIED` or `DATE_ADDED` below. A full
+  listing runs once a day and when the MediaStore version changes.
 - A change with the same size and modification time is metadata only (a favourite, tags, an OS update filling
   columns): the stored hash and state are kept.
 - Each item keeps its volume. Items count as gone only on a volume that is mounted, so an SD card taken out does not
