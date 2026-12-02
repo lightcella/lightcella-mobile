@@ -20,6 +20,7 @@ import com.lightcella.core.UploadException
 import com.lightcella.core.lightcellaHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -98,7 +99,8 @@ class ConnectViewModel(
         )
     val state: StateFlow<ConnectState> = _state
 
-    private var poller: Job? = null
+    /** The claim, check or polling in flight: leaving the step stops it, so its answer cannot take the user back. */
+    private var pending: Job? = null
 
     /** Whether the address came from a QR or a server that already answered over https: then http is never offered. */
     private var httpsKnown: Boolean
@@ -115,7 +117,7 @@ class ConnectViewModel(
     }
 
     fun go(step: Step) {
-        poller?.cancel()
+        pending?.cancel()
         // A pairing that is left is dead on the server; its secret has no business staying around.
         if (step == Step.START || step == Step.CODE || step == Step.PASSWORD) {
             listOf(PAIRING_ID, POLL_SECRET, CHECK, CODE, DEADLINE).forEach { saved.remove<Any>(it) }
@@ -174,35 +176,38 @@ class ConnectViewModel(
         val code = saved.get<String>(CODE) ?: return go(Step.START)
         val name = ServerAddress.deviceName(_state.value.name).ifEmpty { "Android phone" }
         busy()
-        viewModelScope.launch {
-            val client = PairingClient(server, http)
-            try {
-                val claim =
-                    withContext(Dispatchers.IO) {
-                        if (!client.isLightcella()) throw PairingException.CannotPair("Not a Lightcella server")
-                        if (server.isHttps) httpsKnown = true
-                        client.claim(code, name)
-                    }
-                saved[PAIRING_ID] = claim.pairingId
-                saved[POLL_SECRET] = claim.pollSecret
-                saved[CHECK] = claim.check
-                saved[INTERVAL] = claim.pollIntervalSeconds
-                saved[DEADLINE] = SystemClock.elapsedRealtime() + STEP_MILLIS
-                saved[STEP] = Step.WAITING.name
-                _state.value = _state.value.copy(step = Step.WAITING, check = claim.check, busy = false, error = null)
-                poll()
-            } catch (_: PairingException.UnknownCode) {
-                go(Step.CODE)
-                _state.value = _state.value.copy(typedAddress = typed(server), typedCode = code)
-                fail("This code is wrong or has expired.")
-            } catch (_: PairingException) {
-                go(Step.PASSWORD)
-                _state.value = _state.value.copy(typedAddress = typed(server))
-                fail("This server cannot pair. Use a device password.")
-            } catch (e: IOException) {
-                networkFail(e, server)
+        pending?.cancel()
+        pending =
+            viewModelScope.launch {
+                val client = PairingClient(server, http)
+                try {
+                    val claim =
+                        withContext(Dispatchers.IO) {
+                            if (!client.isLightcella()) throw PairingException.CannotPair("Not a Lightcella server")
+                            if (server.isHttps) httpsKnown = true
+                            client.claim(code, name)
+                        }
+                    saved[PAIRING_ID] = claim.pairingId
+                    saved[POLL_SECRET] = claim.pollSecret
+                    saved[CHECK] = claim.check
+                    saved[INTERVAL] = claim.pollIntervalSeconds
+                    saved[DEADLINE] = SystemClock.elapsedRealtime() + STEP_MILLIS
+                    saved[STEP] = Step.WAITING.name
+                    _state.value =
+                        _state.value.copy(step = Step.WAITING, check = claim.check, busy = false, error = null)
+                    poll()
+                } catch (_: PairingException.UnknownCode) {
+                    go(Step.CODE)
+                    _state.value = _state.value.copy(typedAddress = typed(server), typedCode = code)
+                    fail("This code is wrong or has expired.")
+                } catch (_: PairingException) {
+                    go(Step.PASSWORD)
+                    _state.value = _state.value.copy(typedAddress = typed(server))
+                    fail("This server cannot pair. Use a device password.")
+                } catch (e: IOException) {
+                    networkFail(e, server)
+                }
             }
-        }
     }
 
     /** The address as a person would type it: no scheme or port when they are the defaults. */
@@ -218,8 +223,8 @@ class ConnectViewModel(
                 saved[CHECK] ?: "",
                 saved[INTERVAL] ?: 5L,
             )
-        poller?.cancel()
-        poller =
+        pending?.cancel()
+        pending =
             viewModelScope.launch {
                 val client = PairingClient(server, http)
                 while (true) {
@@ -275,39 +280,43 @@ class ConnectViewModel(
         // A typed http:// address gets the warning before the password goes out unencrypted.
         if (!server.isHttps && !httpAccepted) return fail("Not encrypted. Use only on your home network")
         busy()
-        viewModelScope.launch {
-            val client = UploadClient(server, clean, http, RunRetries())
-            try {
-                withContext(Dispatchers.IO) { client.connect() }
-                connected(Connection(server.toString(), clean, "", null))
-            } catch (_: UploadException.AuthRefused) {
-                fail("This password is wrong, expired or deleted.")
-            } catch (_: UploadException.NotPermitted) {
-                fail("This account cannot upload.")
-            } catch (_: UploadException) {
-                fail("This is not a Lightcella server, or not a supported one.")
-            } catch (e: IOException) {
-                networkFail(e, server)
+        pending?.cancel()
+        pending =
+            viewModelScope.launch {
+                val client = UploadClient(server, clean, http, RunRetries())
+                try {
+                    withContext(Dispatchers.IO) { client.connect() }
+                    connected(Connection(server.toString(), clean, "", null))
+                } catch (_: UploadException.AuthRefused) {
+                    fail("This password is wrong, expired or deleted.")
+                } catch (_: UploadException.NotPermitted) {
+                    fail("This account cannot upload.")
+                } catch (_: UploadException) {
+                    fail("This is not a Lightcella server, or not a supported one.")
+                } catch (e: IOException) {
+                    networkFail(e, server)
+                }
             }
-        }
     }
 
     /**
      * Stores the connection at once: a password from a pairing is handed out once. Then checks it against the server;
      * backups are scheduled only once the permissions are given.
      */
-    private suspend fun connected(connection: Connection) {
-        val stored = withContext(Dispatchers.IO) { app.credentials.save(connection) }
-        if (!stored) return fail("The connection could not be saved. Try again.")
-        withContext(Dispatchers.IO) {
-            app.store.reset()
-            app.status.setupDone = false
-            app.status.setProblem(null, System.currentTimeMillis())
+    private suspend fun connected(connection: Connection) =
+        // Not stopped by leaving the step: a password from a pairing is handed out once.
+        withContext(NonCancellable) {
+            val stored = withContext(Dispatchers.IO) { app.credentials.save(connection) }
+            if (!stored) return@withContext fail("The connection could not be saved. Try again.")
+            withContext(Dispatchers.IO) {
+                app.store.reset()
+                app.status.setupDone = false
+                app.status.setProblem(null, System.currentTimeMillis())
+            }
+            listOf(PAIRING_ID, POLL_SECRET, CHECK, CODE).forEach { saved.remove<Any>(it) }
+            go(Step.PERMISSIONS)
+            _state.value = _state.value.copy(server = connection.server, expiresAt = connection.expiresAt)
         }
-        listOf(PAIRING_ID, POLL_SECRET, CHECK, CODE).forEach { saved.remove<Any>(it) }
-        go(Step.PERMISSIONS)
-        _state.value = _state.value.copy(server = connection.server, expiresAt = connection.expiresAt)
-    }
 
     /** The http choice: only when nothing answered over TLS, never after a certificate error. */
     fun useHttp(
