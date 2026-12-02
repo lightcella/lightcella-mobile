@@ -39,13 +39,19 @@ class UploadClientTest {
     private val sessionId = "0f8fad5b-d9cb-469f-a165-70867728950e"
     private val stored = StoredSession(sessionId, "a".repeat(64))
 
+    // The ids the client chooses for new sessions, in turn; then sessionId.
+    private val newIds = ArrayDeque<String>()
+
     @Before
     fun setUp() {
         // A request with no answer queued fails at once instead of waiting for the read timeout.
         (server.dispatcher as QueueDispatcher).setFailFast(true)
         server.start()
         val retries = RunRetries(sleep = { sleeps += it }, random = kotlin.random.Random(1))
-        client = UploadClient(server.url("/lc/"), password, lightcellaHttpClient().build(), retries)
+        client =
+            UploadClient(server.url("/lc/"), password, lightcellaHttpClient().build(), retries) {
+                newIds.removeFirstOrNull() ?: sessionId
+            }
     }
 
     @After
@@ -291,6 +297,7 @@ class UploadClientTest {
         assertEquals(listOf(sessionId), sessions)
 
         val create = take()
+        assertEquals(sessionId, create.url.queryParameter("staging_id"))
         assertEquals("14", create.headers["Upload-Length"])
         assertEquals("?0", create.headers["Upload-Complete"])
         assertNull(create.url.queryParameter("client_mtime"))
@@ -362,7 +369,8 @@ class UploadClientTest {
     }
 
     @Test
-    fun aStoredSessionThatIsGoneIsReplaced() {
+    fun aStoredSessionThatIsGoneIsOpenedAgainUnderItsId() {
+        newIds += otherId
         respond(404)
         respond(200, """{"results":{}}""")
         sessionCreated()
@@ -372,6 +380,10 @@ class UploadClientTest {
         respond(201, """{"success":true,"duplicate":false}""")
         client.upload(Source(large), info, session = stored)
         assertEquals(7, server.requestCount)
+        take()
+        take()
+        // Its opening may have been lost on the way and still arrive: under the same id, that copy finds this session.
+        assertEquals(sessionId, take().url.queryParameter("staging_id"))
     }
 
     private fun sessionHasEveryByte() =
@@ -510,6 +522,113 @@ class UploadClientTest {
         client.upload(Source(large), info, session = StoredSession("../x", "a".repeat(64)))
         take()
         assertEquals("POST", take().method)
+    }
+
+    private val otherId = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+
+    private fun partsToTheEnd() {
+        partIn(4)
+        partIn(8)
+        partIn(12)
+        respond(201, """{"success":true,"duplicate":false,"photo_id":7}""")
+    }
+
+    @Test
+    fun anOpeningWhoseAnswerIsLostIsSentAgainUnderTheSameId() {
+        dropAfterRequest()
+        sessionCreated()
+        partsToTheEnd()
+        val sessions = mutableListOf<String>()
+        assertEquals(7L, client.upload(Source(large), info, onSession = { sessions += it }).photoId)
+        val (first, again) = List(2) { take() }
+        assertEquals(listOf("POST", "POST"), listOf(first.method, again.method))
+        assertEquals(sessionId, first.url.queryParameter("staging_id"))
+        assertEquals(sessionId, again.url.queryParameter("staging_id"))
+        // Known before the first copy was sent.
+        assertEquals(listOf(sessionId), sessions)
+    }
+
+    @Test
+    fun anOpeningSentAgainGoesOnFromWhereTheSessionIs() {
+        dropAfterRequest()
+        respond(201, """{"staging_id":"$sessionId"}""", "Upload-Offset" to "8", "Upload-Complete" to "?0")
+        partIn(12)
+        respond(201, """{"success":true,"duplicate":false}""")
+        client.upload(Source(large), info)
+        take()
+        take()
+        assertEquals(listOf("8", "12"), List(2) { take().headers["Upload-Offset"] })
+    }
+
+    @Test
+    fun anOpeningSentAgainToACompleteSessionIsLeftForTheNextRun() {
+        respond(201, """{"staging_id":"$sessionId"}""", "Upload-Offset" to "14", "Upload-Complete" to "?1")
+        assertThrows<UploadException.InProgress> { client.upload(Source(large), info) }
+        assertEquals(1, server.requestCount)
+    }
+
+    private fun busy() = respond(409, """{"error":"Another request is writing this upload","code":"session_busy"}""")
+
+    @Test
+    fun anOpeningWaitsWhileAnotherRequestHoldsItsId() {
+        busy()
+        busy()
+        sessionCreated()
+        partsToTheEnd()
+        client.upload(Source(large), info)
+        assertEquals(listOf(1000L, 1000L, 1000L), sleeps)
+        assertEquals(List(3) { sessionId }, List(3) { take().url.queryParameter("staging_id") })
+    }
+
+    @Test
+    fun anOpeningBusyForTwoMinutesIsLeftForTheNextRun() {
+        // Waits of 1, 2, 4, 8, 16, 30, 30 and 30 seconds.
+        repeat(9) { busy() }
+        val sessions = mutableListOf<String>()
+        assertThrows<UploadException.InProgress> {
+            client.upload(Source(large), info, onSession = { sessions += it })
+        }
+        assertEquals(121, sleeps.size)
+        assertEquals(9, server.requestCount)
+        assertEquals(listOf(sessionId), sessions)
+    }
+
+    @Test
+    fun anIdInUseForAnotherUploadIsReplacedOnce() {
+        newIds += otherId
+        val inUse = """{"error":"This staging_id is in use","code":"staging_id_in_use"}"""
+        respond(422, inUse)
+        sessionCreated()
+        partsToTheEnd()
+        val sessions = mutableListOf<String>()
+        client.upload(Source(large), info, onSession = { sessions += it })
+        assertEquals(listOf(otherId, sessionId), sessions)
+        assertEquals(listOf(otherId, sessionId), List(2) { take().url.queryParameter("staging_id") })
+
+        newIds += otherId
+        respond(422, inUse)
+        respond(422, inUse)
+        assertThrows<UploadException.Rejected> { client.upload(Source(large), info) }
+    }
+
+    @Test
+    fun anOlderServerNamesTheSessionItself() {
+        newIds += otherId
+        sessionCreated()
+        partsToTheEnd()
+        val sessions = mutableListOf<String>()
+        client.upload(Source(large), info, onSession = { sessions += it })
+        // The id it answers with is the one to go on with.
+        assertEquals(listOf(otherId, sessionId), sessions)
+        take()
+        assertEquals("/lc/api/v1/uploads/$sessionId", take().url.encodedPath)
+    }
+
+    @Test
+    fun aPartWhileAnotherRequestHoldsTheSessionIsLeftForTheNextRun() {
+        sessionCreated()
+        busy()
+        assertThrows<UploadException.InProgress> { client.upload(Source(large), info) }
     }
 
     @Test

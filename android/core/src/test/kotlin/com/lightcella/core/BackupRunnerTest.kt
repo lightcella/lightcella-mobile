@@ -378,6 +378,22 @@ class BackupRunnerTest {
         assertEquals(BackupState.UPLOADED, state(1))
     }
 
+    @Test
+    fun aServerErrorKeepsTheSessionForTheNextTry() {
+        add(1)
+        // Sent in parts.
+        val inParts = ServerInfo("0.4.0", 1000, 4, 4, 100, setOf(".jpg"))
+        checkSays()
+        respond(502, "<html>Bad gateway</html>")
+        connected()
+        respond(200, CAPABILITIES)
+        runner.run(inParts)
+        val sessionId = server.takeRequest().let { server.takeRequest().url.queryParameter("staging_id") }
+        // The session may have been opened before the error: the next try asks for it by its id.
+        assertEquals(sessionId, store.find(1)!!.sessionId)
+        assertEquals(BackupState.PENDING, state(1))
+    }
+
     /** A runner whose reader runs [meanwhile] the second time a file is opened: once hashed, as it is sent. */
     private fun runnerWithScanMeanwhile(meanwhile: () -> Unit): BackupRunner {
         var opened = 0

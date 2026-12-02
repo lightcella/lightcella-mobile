@@ -17,6 +17,7 @@ import okio.BufferedSink
 import okio.source
 import java.io.IOException
 import java.io.InputStream
+import java.util.UUID
 import java.util.concurrent.CancellationException
 
 /** A file to send. [size] and [contentHash] must describe the bytes [open] returns. */
@@ -135,6 +136,7 @@ class UploadClient(
     private val http: Call.Factory,
     private val retries: RunRetries,
     private val shouldStop: () -> Boolean = { false },
+    private val newSessionId: () -> String = { UUID.randomUUID().toString() },
 ) {
     /**
      * Checks that [baseUrl] is a Lightcella server whose upload API and content hash this client implements, and
@@ -204,9 +206,10 @@ class UploadClient(
     }
 
     /**
-     * Sends [source], unmodified. A file over [ServerInfo.maxSingleRequestSize] goes in parts through an upload session:
-     * [onSession] gets the session's id as soon as there is one, and passing it back as [session] in a later run
-     * continues where the server says it stopped. A session opened for other bytes than [source]'s is not used.
+     * Sends [source], unmodified. A file over [ServerInfo.maxSingleRequestSize] goes in parts through an upload session
+     * whose id this client chooses (ADR 0037 on the server): [onSession] gets it before the session is opened, and
+     * passing it back as [session] in a later run continues where the server says it stopped, or opens the session
+     * again under that id when its opening was lost. A session opened for other bytes than [source]'s is not used.
      *
      * Throws [UploadException] for a refusal, [IOException] when the server cannot be reached (the file may then have
      * arrived: check its hash before sending it again), [SourceChangedException] when the file no longer matches, and
@@ -222,6 +225,8 @@ class UploadClient(
 
         var id = session?.takeIf { it.contentHash == source.contentHash }?.id?.takeIf(STAGING_ID::matches)
         var offset = 0L
+        // An id whose opening may still reach the server: opened again under it, a late copy finds that session.
+        var reopen: String? = null
         if (id != null) {
             val status = retries.retrying { sessionStatus(id!!) }
             when {
@@ -233,7 +238,7 @@ class UploadClient(
                         source.contentHash in check.present -> return Uploaded(duplicate = false, photoId = null)
                         source.contentHash in check.blocked && !source.allowBlocked -> throw UploadException.Blocked()
                         status != null -> throw UploadException.InProgress()
-                        else -> id = null
+                        else -> reopen = id.also { id = null }
                     }
                 }
 
@@ -248,7 +253,12 @@ class UploadClient(
         }
         // A session that ends under us (expired, cancelled from elsewhere) is replaced once.
         repeat(2) {
-            val session = id ?: createSession(source).also(onSession).also { offset = 0 }
+            val session =
+                id ?: openSession(source, reopen ?: newSessionId(), onSession).let {
+                    offset = it.offset
+                    it.id
+                }
+            reopen = null
             sendParts(source, info, session, offset)?.let { return it }
             id = null
         }
@@ -302,18 +312,84 @@ class UploadClient(
         }
     }
 
-    private fun createSession(source: UploadSource): String {
+    /** A session the server opened, or found already open under the same id, and the offset to go on from. */
+    private class Opened(
+        val id: String,
+        val offset: Long,
+    )
+
+    /**
+     * Opens a session for [source] under [chosen]. Sent again after a network error: a copy under the same id finds the
+     * session the first one opened. While another request holds the id the server answers busy, and is asked again for
+     * up to [BUSY_BUDGET_SECONDS]. An id the server has for another upload is replaced once.
+     */
+    private fun openSession(
+        source: UploadSource,
+        chosen: String,
+        onSession: (String) -> Unit,
+        replaceInUse: Boolean = true,
+    ): Opened {
+        // Kept before it is sent: when the answer is lost, the next try asks for the session by this id.
+        onSession(chosen)
         val request =
             authorized("uploads") {
                 addQueryParameter("original_filename", source.filename)
                 addQueryParameter("content_hash", source.contentHash)
+                addQueryParameter("staging_id", chosen)
             }.header("Upload-Length", source.size.toString())
                 .header("Upload-Complete", "?0")
                 .post(ByteArray(0).toRequestBody(OCTET_STREAM))
-        return execute(request.build()).use { response ->
-            if (response.code != 201) fail(response)
-            response.jsonObject()?.string("staging_id")?.takeIf(STAGING_ID::matches)
-        } ?: throw UploadException.ServerError(201, "No valid staging_id in the answer to a new upload session")
+                .build()
+        var waited = 0L
+        var wait = 1L
+        while (true) {
+            // Null while the id is busy.
+            val opened =
+                try {
+                    retries.retrying {
+                        execute(request).use { response -> openingAnswer(response, source, chosen, replaceInUse) }
+                    }
+                } catch (_: IdInUse) {
+                    return openSession(source, newSessionId(), onSession, replaceInUse = false)
+                }
+            if (opened != null) {
+                // A server from before ADR 0037 ignores the chosen id and makes its own.
+                if (opened.id != chosen) onSession(opened.id)
+                return opened
+            }
+            if (waited >= BUSY_BUDGET_SECONDS) throw UploadException.InProgress()
+            retries.waitSeconds(wait)
+            waited += wait
+            wait = minOf(wait * 2, MAX_BUSY_BACKOFF_SECONDS)
+        }
+    }
+
+    /** The server has [chosen] for another upload: a rename, or someone else's. */
+    private class IdInUse : Exception()
+
+    /** The session a 201 to the opening request names; null when another request holds [chosen]. */
+    private fun openingAnswer(
+        response: Response,
+        source: UploadSource,
+        chosen: String,
+        replaceInUse: Boolean,
+    ): Opened? {
+        val json = response.jsonObject()
+        val code = json?.string("code")
+        if (response.code == 409 && code == "session_busy") return null
+        if (response.code == 422 && code == "staging_id_in_use" && replaceInUse) throw IdInUse()
+        if (response.code != 201) throw refusal(response, json)
+        val id =
+            json?.string("staging_id")?.takeIf(STAGING_ID::matches)
+                ?: throw UploadException.ServerError(201, "No valid staging_id in the answer to a new upload session")
+        if (id != chosen) return Opened(id, 0)
+        // Every byte already arrived through a session opened under this id: the next run asks what became of it.
+        if (response.header("Upload-Complete") == "?1") throw UploadException.InProgress()
+        val offset = response.header("Upload-Offset")?.toLongOrNull() ?: 0
+        if (offset !in 0 until source.size) {
+            throw UploadException.ServerError(201, "Upload session at $offset of ${source.size}")
+        }
+        return Opened(id, offset)
     }
 
     private class SessionStatus(
@@ -392,7 +468,9 @@ class UploadClient(
                                     val json = response.jsonObject()
                                     // Without an offset or a code: it is still writing an earlier send, or already
                                     // has every byte.
-                                    if (json != null && json.string("code") == null) throw UploadException.InProgress()
+                                    if (json != null && json.string("code") in setOf(null, "session_busy")) {
+                                        throw UploadException.InProgress()
+                                    }
                                     throw refusal(response, json)
                                 }
 
@@ -570,6 +648,10 @@ class UploadClient(
         const val BUSY_RETRIES = 5
         const val MAX_BUSY_WAIT_SECONDS = 60L
         const val MAX_STALLED_PARTS = 3
+
+        // How long the opening of a session waits for another request on its id (ADR 0037 decision 5).
+        const val BUSY_BUDGET_SECONDS = 120L
+        const val MAX_BUSY_BACKOFF_SECONDS = 30L
         val JSON = "application/json".toMediaType()
         val OCTET_STREAM = "application/octet-stream".toMediaType()
         val DESTINATION_REASONS =

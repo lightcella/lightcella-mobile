@@ -302,15 +302,19 @@ class BackupRunner(
 
     /**
      * The server answered and did not take the file. That is the file's fault only if the server still answers at all:
-     * when it does not, asking ends the run with the file as it was. Otherwise the next try starts clean, without the
-     * session.
+     * when it does not, asking ends the run with the file as it was. Otherwise the next try starts without the session,
+     * unless the answer was a server error or a timeout, which may have come after the session was opened: the next
+     * try asks for it by its id.
      */
     private fun refused(
         record: BackupRecord,
         refusal: UploadException,
     ) {
         client.connect()
-        val clean = record.copy(sessionId = null, error = refusal.message)
+        val keepSession =
+            (refusal as? UploadException.ServerError)?.status in 500..599 ||
+                (refusal as? UploadException.Rejected)?.status == 408
+        val clean = record.copy(sessionId = record.sessionId.takeIf { keepSession }, error = refusal.message)
         save(clean)
         refusedInARow += Refused(clean, refusal, failedBefore = record.error != null)
         if (refusedInARow.size >= SYSTEMIC_REFUSALS) {
