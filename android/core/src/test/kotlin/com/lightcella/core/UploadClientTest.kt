@@ -70,6 +70,7 @@ class UploadClientTest {
         val bytes: ByteArray,
         override val size: Long = bytes.size.toLong(),
         override val deviceFolder: String? = "Camera",
+        override val allowBlocked: Boolean = false,
     ) : UploadSource {
         override val filename = "IMG_1.jpg"
         override val contentHash = "a".repeat(64)
@@ -179,6 +180,7 @@ class UploadClientTest {
         assertEquals("a".repeat(64), request.url.queryParameter("content_hash"))
         assertEquals("1700000000", request.url.queryParameter("client_mtime"))
         assertEquals("Camera", request.url.queryParameter("device_folder"))
+        assertNull(request.url.queryParameter("allow_blocked"))
         assertEquals("10", request.headers["Upload-Length"])
         assertEquals("?1", request.headers["Upload-Complete"])
         assertEquals("0123456789", request.body!!.utf8())
@@ -388,6 +390,37 @@ class UploadClientTest {
         respond(200, """{"results":{"${"a".repeat(64)}":{"status":"blocked"}}}""")
         assertThrows<UploadException.Blocked> { client.upload(Source(large), info, session = stored) }
         assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun aFileTheUserAgreedToSendAnywayGoesWithTheOverride() {
+        respond(201, """{"success":true,"duplicate":false,"photo_id":42}""")
+        client.upload(Source("0123456789".toByteArray(), allowBlocked = true), info)
+        assertEquals("true", take().url.queryParameter("allow_blocked"))
+    }
+
+    @Test
+    fun theOverrideGoesWithTheLastPartOnly() {
+        sessionCreated()
+        partIn(4)
+        partIn(8)
+        partIn(12)
+        respond(201, """{"success":true,"duplicate":false,"photo_id":7}""")
+        client.upload(Source(large, allowBlocked = true), info)
+        val requests = List(5) { take() }
+        assertEquals(listOf(null, null, null, null, "true"), requests.map { it.url.queryParameter("allow_blocked") })
+    }
+
+    @Test
+    fun aGoneSessionOfABlockedFileTheUserAgreedToIsStartedAgain() {
+        respond(404)
+        respond(200, """{"results":{"${"a".repeat(64)}":{"status":"blocked"}}}""")
+        sessionCreated()
+        partIn(4)
+        partIn(8)
+        partIn(12)
+        respond(201, """{"success":true,"duplicate":false,"photo_id":7}""")
+        assertEquals(7L, client.upload(Source(large, allowBlocked = true), info, session = stored).photoId)
     }
 
     @Test

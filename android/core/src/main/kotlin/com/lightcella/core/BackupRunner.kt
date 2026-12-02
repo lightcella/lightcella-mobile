@@ -132,10 +132,19 @@ class BackupRunner(
         val check = client.check(waiting.filter { it.sessionId == null }.mapNotNull { it.contentHash }, info)
         for (record in waiting) {
             if (shouldStop()) throw CancellationException()
-            when (record.contentHash) {
-                in check.present -> save(uploaded(record, photoId = null))
-                in check.blocked -> save(blocked(record))
-                else -> upload(record, info)
+            when {
+                record.contentHash in check.present -> {
+                    save(uploaded(record, photoId = null))
+                    store.settlePick(record.mediaId)
+                }
+
+                record.contentHash in check.blocked && record.pick != Pick.ANYWAY -> {
+                    save(blocked(record))
+                }
+
+                else -> {
+                    upload(record, info)
+                }
             }
         }
     }
@@ -224,6 +233,7 @@ class BackupRunner(
                 override val contentHash = record.contentHash!!
                 override val mtimeSeconds = record.media.mtimeSeconds
                 override val deviceFolder = record.media.folderName
+                override val allowBlocked = record.pick == Pick.ANYWAY
 
                 override fun open() = open(record)
             }
@@ -241,6 +251,7 @@ class BackupRunner(
                     },
                 )
             save(uploaded(record, uploaded.photoId))
+            store.settlePick(record.mediaId)
             // The server takes uploads, so what it refused before this was about those files.
             countRefusals()
         } catch (e: MediaReadException) {
@@ -259,7 +270,9 @@ class BackupRunner(
                 else -> upload(again, info, mismatched = true)
             }
         } catch (_: UploadException.Blocked) {
-            // About this file only, so it is neither a refusal that could end the run nor a failed try.
+            // About this file only, so it is neither a refusal that could end the run nor a failed try. Refused even
+            // with the user's agreement, it is not sent again: the agreement was for this once.
+            store.settlePick(record.mediaId)
             save(blocked(record))
         } catch (_: UploadException.InProgress) {
             // The server is busy with an earlier send of this file. The next run asks again.

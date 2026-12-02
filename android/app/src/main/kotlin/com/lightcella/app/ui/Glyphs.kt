@@ -40,6 +40,7 @@ object Glyphs {
     val Down = glyph("M6 9l6 6 6-6")
     val Dot = glyph("M12 11.9v0.2", width = 6f)
     val Bang = glyph("M12 6.5v7", "M12 17.4v0.2", width = 2.6f)
+    val Blocked = glyph("M12 4a8 8 0 1 0 0.01 0z", "M6.4 6.4l11.2 11.2", width = 2.2f)
     val Play = glyph("M8.5 6v12l9.5-6z", width = 1.8f)
     val Search = glyph("M10.5 4a6.5 6.5 0 1 0 0.01 0z", "M15.5 15.5L20 20")
 

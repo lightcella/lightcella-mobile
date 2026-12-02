@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -115,6 +116,8 @@ class FolderView(
     val failed: Int,
     /** The items set by hand. */
     val picked: Set<Long>,
+    /** The items deleted in the web app with no upload again. */
+    val blocked: Set<Long>,
 )
 
 fun folderView(
@@ -140,6 +143,7 @@ fun folderView(
         waiting = items.count { it.state == BackupState.PENDING },
         failed = items.count { it.state == BackupState.FAILED },
         picked = items.filter { it.pick != null }.mapTo(HashSet()) { it.id },
+        blocked = items.filter { it.state == BackupState.BLOCKED }.mapTo(HashSet()) { it.id },
     )
 }
 
@@ -206,10 +210,15 @@ fun FolderContent(
     onPick: (Set<Long>, Pick?) -> Unit,
     /** Kept by the caller, so that it outlives a rotation however large it is. */
     selected: MutableState<Set<Long>> = remember { mutableStateOf(emptySet()) },
+    /** For screenshots: the question about deleted items is open. */
+    initiallyAsking: Boolean = false,
 ) {
     val folder = state.folders.firstOrNull { it.id == folderId }
     val rule = state.rules[folderId] ?: state.defaultRule
     var choosing by rememberSaveable { mutableStateOf(false) }
+    // Back up these, with items deleted in the web app among them: asked first.
+    var asking by rememberSaveable { mutableStateOf(initiallyAsking) }
+    val deletedSelected = remember(view, selected.value) { view?.blocked.orEmpty().count { it in selected.value } }
     BackHandler(enabled = selected.value.isNotEmpty()) { selected.value = emptySet() }
     // Items deleted meanwhile are no longer selected.
     LaunchedEffect(view) {
@@ -240,8 +249,12 @@ fun FolderContent(
                         count = selected.value.size,
                         canUndo = pickedSelected,
                         onPick = { pick ->
-                            onPick(selected.value, pick)
-                            selected.value = emptySet()
+                            if (pick == Pick.ALWAYS && deletedSelected > 0) {
+                                asking = true
+                            } else {
+                                onPick(selected.value, pick)
+                                selected.value = emptySet()
+                            }
                         },
                     )
                 }
@@ -269,6 +282,31 @@ fun FolderContent(
                 PhotoGrid(view, selected, header)
             }
         }
+    }
+    if (asking) {
+        val count = selected.value.size
+        // "This was" or "these were" only when all of the selection was deleted; else how many of it.
+        val which =
+            when {
+                deletedSelected == 1 && count == 1 -> "This was"
+                deletedSelected == count -> "These were"
+                deletedSelected == 1 -> "1 of these was"
+                else -> "${Words.count(deletedSelected)} of these were"
+            }
+        AlertDialog(
+            onDismissRequest = { asking = false },
+            text = { Text("$which deleted in the web app. Back up anyway?") },
+            confirmButton = {
+                DialogButton("Back up anyway") {
+                    asking = false
+                    val (deleted, others) = selected.value.partition { it in view?.blocked.orEmpty() }
+                    onPick(deleted.toSet(), Pick.ANYWAY)
+                    if (others.isNotEmpty()) onPick(others.toSet(), Pick.ALWAYS)
+                    selected.value = emptySet()
+                }
+            },
+            dismissButton = { DialogButton("Cancel") { asking = false } },
+        )
     }
     if (choosing && folder != null) {
         RuleSheet(
@@ -520,7 +558,7 @@ private fun stateWords(item: FolderItem): String =
         BackupState.UPLOADED -> "backed up"
         BackupState.PENDING -> "waiting"
         BackupState.FAILED -> "not backed up"
-        BackupState.BLOCKED -> "deleted on the server"
+        BackupState.BLOCKED -> "deleted in the web app"
         BackupState.EXCLUDED -> "left out"
     }
 
@@ -536,7 +574,7 @@ private fun Cell(
     val out = item.state == BackupState.EXCLUDED || item.state == BackupState.BLOCKED
     val pick =
         when (item.pick) {
-            Pick.ALWAYS -> "Always"
+            Pick.ALWAYS, Pick.ANYWAY -> "Always"
             Pick.NEVER -> "Never"
             null -> null
         }
@@ -546,7 +584,7 @@ private fun Cell(
             Words.day(item.takenMillis),
             stateWords(item),
             when (item.pick) {
-                Pick.ALWAYS -> "set to always back up"
+                Pick.ALWAYS, Pick.ANYWAY -> "set to always back up"
                 Pick.NEVER -> "set to never back up"
                 null -> null
             },
@@ -569,7 +607,16 @@ private fun Cell(
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alpha = if (out) 0.35f else 1f,
-            modifier = Modifier.fillMaxSize().then(if (out) Modifier.hatched(colors.background) else Modifier),
+            modifier =
+                Modifier.fillMaxSize().then(
+                    if (item.state ==
+                        BackupState.EXCLUDED
+                    ) {
+                        Modifier.hatched(colors.background)
+                    } else {
+                        Modifier
+                    },
+                ),
         )
         if (item.thumbnail.video) {
             Icon(
@@ -644,6 +691,7 @@ private fun Mark(
             BackupState.UPLOADED -> Glyphs.Check to Success
             BackupState.PENDING -> Glyphs.Dot to Color.White
             BackupState.FAILED -> Glyphs.Bang to MaterialTheme.colorScheme.error
+            BackupState.BLOCKED -> Glyphs.Blocked to MaterialTheme.colorScheme.onSurfaceVariant
             else -> return
         }
     Icon(

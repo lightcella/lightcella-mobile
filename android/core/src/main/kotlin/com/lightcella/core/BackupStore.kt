@@ -86,6 +86,12 @@ enum class Pick(
 
     /** Never sent from now on, whatever its folder's rule. What the server has already stays there. */
     NEVER(2),
+
+    /**
+     * [ALWAYS], and sent once although deleted in the web app with no upload again (BLOCKED): the user agreed to undo
+     * that. [ALWAYS] once tried and answered ([BackupStore.settlePick]), so a later delete in the web app holds.
+     */
+    ANYWAY(3),
     ;
 
     companion object {
@@ -176,6 +182,9 @@ interface BackupStore {
         pick: Pick?,
     )
 
+    /** The [Pick.ANYWAY] of [mediaId] was used: it is [Pick.ALWAYS] from now on. Any other pick stays. */
+    fun settlePick(mediaId: Long)
+
     /** How many records are in [state]. */
     fun count(state: BackupState): Int
 
@@ -238,13 +247,16 @@ fun BackupStore.ruledByNow(record: BackupRecord): BackupRecord =
 fun BackupRecord.ruledBy(rule: FolderRule): BackupRecord {
     val taken =
         when (pick) {
-            Pick.ALWAYS -> true
+            Pick.ALWAYS, Pick.ANYWAY -> true
             Pick.NEVER -> false
             null -> rule.includes(this)
         }
     val wanted = if (taken) BackupState.PENDING else BackupState.EXCLUDED
     return when (state) {
         BackupState.PENDING, BackupState.EXCLUDED -> copy(state = wanted)
+
+        // The user agreed to send it although it was deleted in the web app.
+        BackupState.BLOCKED -> if (pick == Pick.ANYWAY) copy(state = BackupState.PENDING, attempts = 0) else this
 
         // A file that failed, in a folder now left out, is no longer one to report.
         BackupState.FAILED -> if (wanted == BackupState.EXCLUDED) copy(state = wanted) else this

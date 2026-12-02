@@ -193,6 +193,53 @@ class BackupRunnerTest {
         assertEquals(BackupState.UPLOADED, state(1))
     }
 
+    private fun deletedInTheWebApp(id: Long) {
+        add(id)
+        store.save(store.find(id)!!.copy(state = BackupState.BLOCKED, contentHash = hashOf(id), size = 7))
+    }
+
+    @Test
+    fun aDeletedPhotoTheUserAgreedToIsSentOnceWithTheOverride() {
+        deletedInTheWebApp(1)
+        store.setPick(listOf(1), Pick.ANYWAY)
+        assertEquals(BackupState.PENDING, state(1))
+        checkSays(1L to "blocked")
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertTrue(runner.run(info))
+
+        assertEquals(BackupState.UPLOADED, state(1))
+        // Used: deleted in the web app again later, it stays deleted.
+        assertEquals(Pick.ALWAYS, store.find(1)!!.pick)
+        server.takeRequest()
+        assertEquals("true", server.takeRequest().url.queryParameter("allow_blocked"))
+    }
+
+    @Test
+    fun aDeletedPhotoRefusedDespiteTheAgreementIsNotSentAgain() {
+        deletedInTheWebApp(1)
+        store.setPick(listOf(1), Pick.ANYWAY)
+        checkSays(1L to "blocked")
+        respond(409, """{"error":"Blocked","code":"blocked"}""")
+        assertTrue(runner.run(info))
+        assertEquals(BackupState.BLOCKED, state(1))
+        assertEquals(Pick.ALWAYS, store.find(1)!!.pick)
+
+        val asked = server.requestCount
+        assertTrue(runner.run(info))
+        assertEquals(asked, server.requestCount)
+    }
+
+    @Test
+    fun theAgreementOutlivesARunThatCouldNotReachTheServer() {
+        deletedInTheWebApp(1)
+        store.setPick(listOf(1), Pick.ANYWAY)
+        checkSays(1L to "blocked")
+        server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build())
+        runCatching { runner.run(info) }
+        assertEquals(Pick.ANYWAY, store.find(1)!!.pick)
+        assertEquals(BackupState.PENDING, state(1))
+    }
+
     @Test
     fun theRuleOfNewFoldersLeavesTheFoldersThereAlone() {
         store.saveRule(null, FolderRule.Off)

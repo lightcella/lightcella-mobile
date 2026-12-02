@@ -31,6 +31,9 @@ interface UploadSource {
     /** The phone folder the file is in ("Camera"); null when unknown. */
     val deviceFolder: String?
 
+    /** Sent although deleted in the web app with no upload again: the user agreed, for this file. */
+    val allowBlocked: Boolean get() = false
+
     /** A new stream at the first byte. */
     fun open(): InputStream
 }
@@ -230,7 +233,7 @@ class UploadClient(
                     val check = check(listOf(source.contentHash), info)
                     when {
                         source.contentHash in check.present -> return Uploaded(duplicate = false, photoId = null)
-                        source.contentHash in check.blocked -> throw UploadException.Blocked()
+                        source.contentHash in check.blocked && !source.allowBlocked -> throw UploadException.Blocked()
                         status != null -> throw UploadException.InProgress()
                         else -> id = null
                     }
@@ -489,6 +492,8 @@ class UploadClient(
         if (source.mtimeSeconds > 0) addQueryParameter("client_mtime", source.mtimeSeconds.toString())
         val folder = source.deviceFolder?.takeIf { it.isNotBlank() }
         if (folder != null) addQueryParameter("device_folder", folder)
+        // Read on the completing request only; elsewhere the server ignores it.
+        if (source.allowBlocked) addQueryParameter("allow_blocked", "true")
     }
 
     private fun url(

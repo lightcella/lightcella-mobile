@@ -210,6 +210,15 @@ class BackupDatabase(
             }
         }
 
+    override fun settlePick(mediaId: Long) {
+        writableDatabase.update(
+            "records",
+            ContentValues().apply { put("pick", Pick.ALWAYS.code) },
+            "media_id = ? AND pick = ?",
+            arrayOf(mediaId.toString(), Pick.ANYWAY.code.toString()),
+        )
+    }
+
     override fun setPick(
         mediaIds: Collection<Long>,
         pick: Pick?,
