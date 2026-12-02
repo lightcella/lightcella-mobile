@@ -44,6 +44,8 @@ import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.lightcella.app.Backup
 import com.lightcella.app.Problem
 import com.lightcella.core.BackupState
@@ -108,11 +110,14 @@ fun HomeScreen(
     }
     // Coming back to the app looks for new photos at once, so the count is right without a run.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refresh(scan = true) }
-    // Counts move while a run sends; read them again every few seconds then.
-    LaunchedEffect(state.running) {
-        while (state.running) {
-            delay(3000)
-            model.refresh()
+    // Counts move while a run sends; read them again every few seconds then, while the app is in front.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(state.running, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (state.running) {
+                delay(3000)
+                model.refreshSent()
+            }
         }
     }
     HomeContent(

@@ -151,6 +151,22 @@ class HomeViewModel(
         }
     }
 
+    /** The progress [refreshSent] last read the store at. */
+    private var sentReadAt: BackupRunner.Progress? = null
+
+    /** During a run, only what sending changes, and only once another file is done. */
+    fun refreshSent() {
+        val progress = Backup.progress.value
+        if (progress == sentReadAt) return
+        sentReadAt = progress
+        viewModelScope.launch {
+            val (counts, folders, notBackedUp) =
+                withContext(Dispatchers.IO) { Triple(app.store.counts(), app.store.folders(), app.store.notBackedUp()) }
+            loadFolder()
+            _state.update { it.copy(counts = counts, folders = folders, notBackedUp = notBackedUp) }
+        }
+    }
+
     fun pause() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { Scheduler.pause(app) }
