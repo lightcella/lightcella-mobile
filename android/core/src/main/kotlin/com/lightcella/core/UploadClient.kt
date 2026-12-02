@@ -17,6 +17,9 @@ import okio.BufferedSink
 import okio.source
 import java.io.IOException
 import java.io.InputStream
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 import java.util.UUID
 import java.util.concurrent.CancellationException
 
@@ -352,11 +355,7 @@ class UploadClient(
                 } catch (_: IdInUse) {
                     return openSession(source, newSessionId(), onSession, replaceInUse = false)
                 }
-            if (opened != null) {
-                // A server from before ADR 0037 ignores the chosen id and makes its own.
-                if (opened.id != chosen) onSession(opened.id)
-                return opened
-            }
+            if (opened != null) return opened
             if (waited >= BUSY_BUDGET_SECONDS) throw UploadException.InProgress()
             retries.waitSeconds(wait)
             waited += wait
@@ -379,17 +378,17 @@ class UploadClient(
         if (response.code == 409 && code == "session_busy") return null
         if (response.code == 422 && code == "staging_id_in_use" && replaceInUse) throw IdInUse()
         if (response.code != 201) throw refusal(response, json)
-        val id =
-            json?.string("staging_id")?.takeIf(STAGING_ID::matches)
-                ?: throw UploadException.ServerError(201, "No valid staging_id in the answer to a new upload session")
-        if (id != chosen) return Opened(id, 0)
+        // A server that ignores the chosen id cannot be sent the opening again: it would open a second session.
+        if (json?.string("staging_id") != chosen) {
+            throw UploadException.ServerError(201, "Upload session opened under another id than $chosen")
+        }
         // Every byte already arrived through a session opened under this id: the next run asks what became of it.
         if (response.header("Upload-Complete") == "?1") throw UploadException.InProgress()
         val offset = response.header("Upload-Offset")?.toLongOrNull() ?: 0
         if (offset !in 0 until source.size) {
             throw UploadException.ServerError(201, "Upload session at $offset of ${source.size}")
         }
-        return Opened(id, offset)
+        return Opened(chosen, offset)
     }
 
     private class SessionStatus(
@@ -466,11 +465,9 @@ class UploadClient(
 
                                 response.code == 409 -> {
                                     val json = response.jsonObject()
-                                    // Without an offset or a code: it is still writing an earlier send, or already
-                                    // has every byte.
-                                    if (json != null && json.string("code") in setOf(null, "session_busy")) {
-                                        throw UploadException.InProgress()
-                                    }
+                                    // Without an offset: it is still writing an earlier send, or already has every
+                                    // byte.
+                                    if (json?.string("code") == "session_busy") throw UploadException.InProgress()
                                     throw refusal(response, json)
                                 }
 
@@ -602,11 +599,23 @@ class UploadClient(
                     if (shouldStop()) throw CancellationException("Stopped").apply { initCause(e) }
                     throw e
                 }
-            val retryAfter = response.header("Retry-After")?.toLongOrNull()
+            val retryAfter = response.retryAfterSeconds()
             if (!(response.code == 503 && retryAfter != null) && response.code != 429) return response
             response.close()
             if (++attempt > BUSY_RETRIES) throw UploadException.Busy()
             retries.waitSeconds((retryAfter ?: 1).coerceIn(1, MAX_BUSY_WAIT_SECONDS))
+        }
+    }
+
+    /** Retry-After in seconds, or as a date (RFC 9110), as a proxy may send it; null when there is none. */
+    private fun Response.retryAfterSeconds(): Long? {
+        val value = header("Retry-After") ?: return null
+        value.toLongOrNull()?.let { return it }
+        return try {
+            ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toEpochSecond() -
+                System.currentTimeMillis() / 1000
+        } catch (_: DateTimeParseException) {
+            null
         }
     }
 
@@ -657,7 +666,7 @@ class UploadClient(
         val DESTINATION_REASONS =
             setOf("no_default", "target_missing", "target_ineligible", "target_disabled", "uploads_paused")
 
-        // The server makes UUIDs; anything else stored as an id must not reach a URL path.
+        // Session ids are lowercase UUIDs; anything else stored as one must not reach a URL path.
         val STAGING_ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     }
 }

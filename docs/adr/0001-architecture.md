@@ -123,7 +123,7 @@ server whether it can pair; it tries.
   that opens it, so that request can be sent again: a lost answer, a stored id whose session the server does not have,
   a server error or a timeout keep the id, and the session is opened again under it. While another request holds the
   id (409 `session_busy`) it is asked again for up to two minutes, then left for the next run. An id the server has for
-  another upload (422 `staging_id_in_use`) is replaced once. An older server ignores the id and answers with its own.
+  another upload (422 `staging_id_in_use`) is replaced once. An answer naming another session is a server error.
 - `device_folder` is sent with every upload.
 - A blocked file is a state, not an error. It is not retried, and is asked about again during later runs and when
   the user taps *Try again*.
@@ -212,10 +212,10 @@ server whether it can pair; it tries.
 - lightcella/lightcella#1182 (the *Add a phone* card and the `/pair` page), and release v0.4.0.
 - A duplicate check at completion that also covers uploads still being filed.
   Without it, a whole file is not resent in the same run.
+- lightcella/lightcella#1213 (ADR 0037: the client names the upload session it opens, and `session_busy`).
 - Not required: lightcella/lightcella#1187 (scope of a paired password, self-delete, default expiry),
   lightcella/lightcella#1189 (edits as a display source), `Upload-Offset` on the 409 a PATCH gets while another
-  request writes the same session, lightcella/lightcella#1213 (the client names the session it opens; without it a
-  lost answer to the opening leaves a session to expire). ADR 0034 names zxing-android-embedded for scanning; it
+  request writes the same session. ADR 0034 names zxing-android-embedded for scanning; it
   should name CameraX and zxing-core.
 
 ## Not verified

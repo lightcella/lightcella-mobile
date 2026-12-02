@@ -212,6 +212,20 @@ class UploadClientTest {
     }
 
     @Test
+    fun waitsForABusyServerThatGivesADate() {
+        val inTenSeconds =
+            java.time.ZonedDateTime
+                .now(java.time.ZoneOffset.UTC)
+                .plusSeconds(10)
+                .format(java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
+        respond(503, "", "Retry-After" to inTenSeconds)
+        respond(201, """{"success":true,"duplicate":false}""")
+        client.upload(Source("abc".toByteArray()), info)
+        assertEquals(2, server.requestCount)
+        assertTrue(sleeps.size in 8..10)
+    }
+
+    @Test
     fun givesUpOnAServerThatStaysBusy() {
         repeat(6) { respond(503, "", "Retry-After" to "1") }
         assertThrows<UploadException.Busy> { client.upload(Source("abc".toByteArray()), info) }
@@ -505,7 +519,7 @@ class UploadClientTest {
         assertThrows<UploadException.InProgress> { client.upload(Source(large), info, session = stored) }
 
         sessionCreated()
-        respond(409, """{"error":"Another request is writing this upload"}""")
+        busy()
         assertThrows<UploadException.InProgress> { client.upload(Source(large), info) }
     }
 
@@ -612,23 +626,11 @@ class UploadClientTest {
     }
 
     @Test
-    fun anOlderServerNamesTheSessionItself() {
+    fun aServerThatIgnoresTheChosenIdIsNotUsed() {
         newIds += otherId
         sessionCreated()
-        partsToTheEnd()
-        val sessions = mutableListOf<String>()
-        client.upload(Source(large), info, onSession = { sessions += it })
-        // The id it answers with is the one to go on with.
-        assertEquals(listOf(otherId, sessionId), sessions)
-        take()
-        assertEquals("/lc/api/v1/uploads/$sessionId", take().url.encodedPath)
-    }
-
-    @Test
-    fun aPartWhileAnotherRequestHoldsTheSessionIsLeftForTheNextRun() {
-        sessionCreated()
-        busy()
-        assertThrows<UploadException.InProgress> { client.upload(Source(large), info) }
+        assertThrows<UploadException.ServerError> { client.upload(Source(large), info) }
+        assertEquals(1, server.requestCount)
     }
 
     @Test

@@ -394,6 +394,24 @@ class BackupRunnerTest {
         assertEquals(BackupState.PENDING, state(1))
     }
 
+    @Test
+    fun refusalsBeforeAStopDoNotCountAgainstTheFiles() {
+        for (id in 1L..3L) add(id)
+        checkSays()
+        repeat(2) {
+            respond(413, "<html>Request too large</html>")
+            connected()
+            respond(200, CAPABILITIES)
+        }
+        // Stopped after two refusals: whether a third would have come is not known.
+        val client = UploadClient(server.url("/"), "lcdav_x", lightcellaHttpClient().build(), RunRetries(sleep = {}))
+        val reader = MediaReader { ByteArrayInputStream(files[it.mediaId]) }
+        val stopping =
+            BackupRunner(store, reader, client, "server-1", clock = { now }, shouldStop = { server.requestCount >= 7 })
+        assertFalse(stopping.run(info))
+        for (id in 1L..3L) assertEquals(0, store.find(id)!!.attempts)
+    }
+
     /** A runner whose reader runs [meanwhile] the second time a file is opened: once hashed, as it is sent. */
     private fun runnerWithScanMeanwhile(meanwhile: () -> Unit): BackupRunner {
         var opened = 0

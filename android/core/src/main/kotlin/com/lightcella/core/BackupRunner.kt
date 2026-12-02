@@ -66,7 +66,9 @@ class BackupRunner(
             } catch (_: CancellationException) {
                 false
             }
-        countRefusals()
+        // Refused at the end of a run, they were about those files. A stop leaves it unknown, as a run ended by a
+        // refusal does.
+        if (finished) countRefusals() else refusedInARow.clear()
         progress = null
         return finished
     }
