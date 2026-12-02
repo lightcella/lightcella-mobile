@@ -179,6 +179,9 @@ fun FolderScreen(
         model.openFolder(folderId)
         onDispose { model.closeFolder(folderId) }
     }
+    // Its last photo deleted, the folder leaves the list: back to the list, not an empty page with nothing to change.
+    val gone = state.folders.isNotEmpty() && state.folders.none { it.id == folderId }
+    LaunchedEffect(gone) { if (gone) onBack() }
     FolderContent(
         state = state,
         folderId = folderId,
