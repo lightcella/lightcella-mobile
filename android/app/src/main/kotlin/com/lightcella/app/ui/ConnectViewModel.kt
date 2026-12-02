@@ -21,7 +21,7 @@ import com.lightcella.core.ServerAddress
 import com.lightcella.core.UploadClient
 import com.lightcella.core.UploadException
 import com.lightcella.core.lightcellaHttpClient
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -72,6 +72,7 @@ data class ConnectState(
 class ConnectViewModel(
     application: Application,
     private val saved: SavedStateHandle,
+    private val io: CoroutineDispatcher,
 ) : AndroidViewModel(application) {
     private val app = application as LightcellaApp
     private val http =
@@ -191,7 +192,7 @@ class ConnectViewModel(
                 val client = PairingClient(server, http)
                 try {
                     val claim =
-                        withContext(Dispatchers.IO) {
+                        withContext(io) {
                             if (!client.isLightcella()) throw PairingException.CannotPair("Not a Lightcella server")
                             client.claim(code, name)
                         }
@@ -246,7 +247,7 @@ class ConnectViewModel(
                     }
                     val result =
                         try {
-                            withContext(Dispatchers.IO) { client.poll(claim) }
+                            withContext(io) { client.poll(claim) }
                         } catch (_: PairingException.Over) {
                             go(Step.START)
                             fail("Declined or timed out. Start again.")
@@ -295,7 +296,7 @@ class ConnectViewModel(
             viewModelScope.launch {
                 val client = UploadClient(server, clean, http, RunRetries())
                 try {
-                    withContext(Dispatchers.IO) { client.connect() }
+                    withContext(io) { client.connect() }
                     connected(Connection(server.toString(), clean, "", null))
                 } catch (_: UploadException.AuthRefused) {
                     fail("This password is wrong, expired or deleted.")
@@ -316,7 +317,7 @@ class ConnectViewModel(
     private suspend fun connected(connection: Connection) =
         // Not stopped by leaving the step: a password from a pairing is handed out once.
         withContext(NonCancellable) {
-            val stored = withContext(Dispatchers.IO) { Connections.adopt(app, connection) }
+            val stored = withContext(io) { Connections.adopt(app, connection) }
             if (!stored) return@withContext fail("The connection could not be saved. Try again.")
             listOf(PAIRING_ID, POLL_SECRET, CHECK, CODE).forEach { saved.remove<Any>(it) }
             go(Step.PERMISSIONS)

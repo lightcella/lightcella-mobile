@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -68,7 +69,7 @@ class MainActivity : ComponentActivity() {
                 val connected = rememberSaveable { app.credentials.exists() && app.status.setupDone }
                 NavHost(nav, startDestination = if (connected) Route.Home else Route.Connect) {
                     composable<Route.Connect> {
-                        val model: ConnectViewModel = viewModel()
+                        val model = viewModel { ConnectViewModel(app, createSavedStateHandle(), Dispatchers.IO) }
                         ConnectFlow(model) { nav.navigate(Route.Setup) { popUpTo<Route.Connect> { inclusive = true } } }
                     }
                     composable<Route.Setup> {
