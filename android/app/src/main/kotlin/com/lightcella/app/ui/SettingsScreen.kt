@@ -19,13 +19,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lightcella.app.AppState
 import com.lightcella.app.Connection
 import com.lightcella.core.ServerAddress
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
 fun SettingsScreen(
-    model: HomeViewModel,
+    model: SettingsViewModel,
     onBack: () -> Unit,
     onDisconnected: () -> Unit,
 ) {
@@ -34,7 +35,7 @@ fun SettingsScreen(
     SettingsContent(
         state,
         onBack,
-        onPaused = { if (it) model.pause() else model.resume() },
+        onPaused = model::setPaused,
         onMobileData = model::setUseMobileData,
         onCharging = model::setOnlyWhileCharging,
         onDisconnect = { model.disconnect(onDisconnected) },
@@ -45,7 +46,7 @@ fun SettingsScreen(
 
 @Composable
 fun SettingsContent(
-    state: HomeState,
+    state: AppState,
     onBack: () -> Unit,
     onPaused: (Boolean) -> Unit,
     onMobileData: (Boolean) -> Unit,

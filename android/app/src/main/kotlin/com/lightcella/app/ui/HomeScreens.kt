@@ -43,7 +43,10 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.lightcella.app.AppState
 import com.lightcella.app.Backup
+import com.lightcella.app.Hint
+import com.lightcella.app.NOT_BACKED_UP_SHOWN
 import com.lightcella.app.Problem
 import com.lightcella.app.StopReason
 import com.lightcella.app.WaitingFor
@@ -142,10 +145,7 @@ fun HomeScreen(
                 if (it == Hint.AUTOSTART) model.autostartSeen()
             },
             openWebApp = { state.connection?.let { openWebApp(context, it.server) } },
-            useMobileData = {
-                model.setUseMobileData(true)
-                model.backUpNow()
-            },
+            useMobileData = model::useMobileData,
         ),
     )
 }
@@ -153,7 +153,7 @@ fun HomeScreen(
 /** The home screen for [state]; [now] in milliseconds since the epoch. */
 @Composable
 fun HomeContent(
-    state: HomeState,
+    state: AppState,
     now: Long,
     actions: HomeActions,
 ) {
@@ -316,7 +316,7 @@ fun HomeContent(
 
 @Composable
 private fun NotBackedUpRow(
-    state: HomeState,
+    state: AppState,
     onClick: () -> Unit,
 ) {
     val failed = state.counts[BackupState.FAILED] ?: 0
@@ -333,7 +333,7 @@ private fun NotBackedUpRow(
 }
 
 /** The folders backed up, in a few words: "Camera, Screenshots", "Camera and 3 more", "None". */
-private fun foldersSummary(state: HomeState): String {
+private fun foldersSummary(state: AppState): String {
     val on = state.folders.filter { (state.rules[it.id] ?: state.defaultRule) != FolderRule.Off }.map { it.name }
     return when {
         on.isEmpty() -> "None"
@@ -370,7 +370,7 @@ private class HomeStatus(
 
 /** The one state the card shows, most pressing first, and the one action that goes with it. */
 private fun homeStatus(
-    state: HomeState,
+    state: AppState,
     now: Long,
 ): HomeStatus {
     val waiting = state.counts[BackupState.PENDING] ?: 0
@@ -550,7 +550,7 @@ private fun problemDetails(problem: Problem): String? =
     }
 
 /** When the waiting files go, and why not now; with details for an (i), if any. */
-private fun whenItGoes(state: HomeState): Pair<String, String?> =
+private fun whenItGoes(state: AppState): Pair<String, String?> =
     when (state.waitingFor) {
         WaitingFor.WIFI -> {
             "Backs up on Wi-Fi" to "To use mobile data too, turn on Use mobile data in Settings."

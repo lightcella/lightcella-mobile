@@ -37,17 +37,13 @@ object Connections {
     }
 
     /** Forgets the server on this phone. The password stays valid on the server until it is deleted there. */
-    fun forget(
-        app: LightcellaApp,
-        afterStop: () -> Unit = {},
-    ) {
+    fun forget(app: LightcellaApp) {
         Scheduler.disarm(app)
         // After any run in progress has stopped writing to the store.
         Backup.exclusive {
             app.credentials.clear()
             app.store.reset()
             app.status.clear()
-            afterStop()
         }
     }
 }

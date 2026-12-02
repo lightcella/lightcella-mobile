@@ -13,13 +13,19 @@ import androidx.navigation.toRoute
 import com.lightcella.app.ui.ConnectFlow
 import com.lightcella.app.ui.ConnectViewModel
 import com.lightcella.app.ui.FolderScreen
+import com.lightcella.app.ui.FolderViewModel
 import com.lightcella.app.ui.FoldersScreen
+import com.lightcella.app.ui.FoldersViewModel
 import com.lightcella.app.ui.HomeScreen
 import com.lightcella.app.ui.HomeViewModel
 import com.lightcella.app.ui.LightcellaTheme
 import com.lightcella.app.ui.NotBackedUpScreen
+import com.lightcella.app.ui.NotBackedUpViewModel
 import com.lightcella.app.ui.SettingsScreen
+import com.lightcella.app.ui.SettingsViewModel
 import com.lightcella.app.ui.SetupScreen
+import com.lightcella.app.ui.SetupViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.Serializable
 
 /** Where the app can be. */
@@ -60,23 +66,30 @@ class MainActivity : ComponentActivity() {
                 // Read once, from preferences, not the Keystore or the database: this is the main thread. Later moves
                 // between connect and home are navigations, which a changed start would undo.
                 val connected = rememberSaveable { app.credentials.exists() && app.status.setupDone }
-                val home: HomeViewModel = viewModel()
                 NavHost(nav, startDestination = if (connected) Route.Home else Route.Connect) {
                     composable<Route.Connect> {
                         val model: ConnectViewModel = viewModel()
                         ConnectFlow(model) { nav.navigate(Route.Setup) { popUpTo<Route.Connect> { inclusive = true } } }
                     }
                     composable<Route.Setup> {
-                        SetupScreen(home) { nav.navigate(Route.Home) { popUpTo<Route.Setup> { inclusive = true } } }
+                        SetupScreen(viewModel { SetupViewModel(app, app.repository, Dispatchers.IO) }) {
+                            nav.navigate(Route.Home) {
+                                popUpTo<Route.Setup> {
+                                    inclusive =
+                                        true
+                                }
+                            }
+                        }
                     }
                     composable<Route.Home> {
+                        val home = viewModel { HomeViewModel(app.repository) }
                         HomeScreen(
                             home,
                             onFolders = { nav.navigate(Route.Folders) },
                             onSettings = { nav.navigate(Route.Settings) },
                             onNotBackedUp = { nav.navigate(Route.NotBackedUp) },
                             onReconnect = {
-                                home.disconnect {
+                                home.reconnect {
                                     nav.navigate(
                                         Route.Connect,
                                     ) { popUpTo<Route.Home> { inclusive = true } }
@@ -85,14 +98,27 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     composable<Route.Folders> {
-                        FoldersScreen(home, onBack = { nav.popBackStack() }) { nav.navigate(Route.Folder(it)) }
+                        FoldersScreen(
+                            viewModel {
+                                FoldersViewModel(app.repository)
+                            },
+                            onBack = { nav.popBackStack() },
+                        ) { nav.navigate(Route.Folder(it)) }
                     }
                     composable<Route.Folder> { entry ->
-                        FolderScreen(home, entry.toRoute<Route.Folder>().id) { nav.popBackStack() }
+                        val id = entry.toRoute<Route.Folder>().id
+                        FolderScreen(viewModel { FolderViewModel(app.repository, app.store, id, Dispatchers.IO) }) {
+                            nav.popBackStack()
+                        }
                     }
-                    composable<Route.NotBackedUp> { NotBackedUpScreen(home) { nav.popBackStack() } }
+                    composable<Route.NotBackedUp> {
+                        NotBackedUpScreen(viewModel { NotBackedUpViewModel(app.repository) }) { nav.popBackStack() }
+                    }
                     composable<Route.Settings> {
-                        SettingsScreen(home, onBack = { nav.popBackStack() }) {
+                        SettingsScreen(
+                            viewModel { SettingsViewModel(app.repository) },
+                            onBack = { nav.popBackStack() },
+                        ) {
                             nav.navigate(Route.Connect) { popUpTo<Route.Home> { inclusive = true } }
                         }
                     }

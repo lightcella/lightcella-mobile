@@ -8,27 +8,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lightcella.app.AppState
 import com.lightcella.app.WaitingFor
 import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
 import com.lightcella.core.FailReason
 
-/** The most records the not-backed-up list reads. */
-const val NOT_BACKED_UP_SHOWN = 200
-
 @Composable
 fun NotBackedUpScreen(
-    model: HomeViewModel,
+    model: NotBackedUpViewModel,
     onBack: () -> Unit,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
-    NotBackedUpContent(state, onBack, onTryAgain = model::backUpNow)
+    NotBackedUpContent(state, onBack, onTryAgain = model::tryAgain)
 }
 
 @Composable
 fun NotBackedUpContent(
-    state: HomeState,
+    state: AppState,
     onBack: () -> Unit,
     onTryAgain: () -> Unit,
 ) {

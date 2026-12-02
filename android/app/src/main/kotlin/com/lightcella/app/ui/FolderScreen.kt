@@ -30,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
@@ -64,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.lightcella.app.AppState
 import com.lightcella.app.Folder
 import com.lightcella.app.FolderItem
 import com.lightcella.core.BackupState
@@ -168,27 +168,21 @@ fun gridEntries(
 
 @Composable
 fun FolderScreen(
-    model: HomeViewModel,
-    folderId: Long,
+    model: FolderViewModel,
     onBack: () -> Unit,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
-    val view by model.folder.collectAsStateWithLifecycle()
-    // Read again with the rest while on screen, and no longer once left.
-    DisposableEffect(folderId) {
-        model.openFolder(folderId)
-        onDispose { model.closeFolder(folderId) }
-    }
+    val view by model.view.collectAsStateWithLifecycle()
     // Its last photo deleted, the folder leaves the list: back to the list, not an empty page with nothing to change.
-    val gone = state.folders.isNotEmpty() && state.folders.none { it.id == folderId }
+    val gone = state.folders.isNotEmpty() && state.folders.none { it.id == model.folderId }
     LaunchedEffect(gone) { if (gone) onBack() }
     FolderContent(
         state = state,
-        folderId = folderId,
-        view = view?.takeIf { it.folderId == folderId },
+        folderId = model.folderId,
+        view = view,
         onBack = onBack,
-        onRule = model::setRule,
-        onPick = { ids, pick -> model.setPick(ids, pick) },
+        onRule = { _, rule -> model.setRule(rule) },
+        onPick = model::setPick,
         selected = model.selection,
     )
 }
@@ -196,7 +190,7 @@ fun FolderScreen(
 /** A folder's items, by month, each with its state; its rule on top; picked by hand with a long press. */
 @Composable
 fun FolderContent(
-    state: HomeState,
+    state: AppState,
     folderId: Long,
     /** Null while it loads. */
     view: FolderView?,

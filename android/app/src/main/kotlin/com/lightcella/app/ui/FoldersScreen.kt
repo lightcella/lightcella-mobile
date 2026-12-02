@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.lightcella.app.AppState
 import com.lightcella.app.Folder
 import com.lightcella.core.FolderRule
 import java.time.Instant
@@ -47,7 +48,7 @@ private const val SEARCH_FROM = 12
 
 @Composable
 fun FoldersScreen(
-    model: HomeViewModel,
+    model: FoldersViewModel,
     onBack: () -> Unit,
     onOpen: (Long) -> Unit,
 ) {
@@ -55,16 +56,16 @@ fun FoldersScreen(
     FoldersContent(
         state,
         onBack,
-        onRefresh = { model.refresh(scan = true) },
+        onRefresh = model::refresh,
         onOpen = onOpen,
-        onDefaultRule = { model.setRule(null, it) },
+        onDefaultRule = model::setDefaultRule,
     )
 }
 
 /** Each folder of the phone with its latest photo and its rule; a tap opens the folder. */
 @Composable
 fun FoldersContent(
-    state: HomeState,
+    state: AppState,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onOpen: (Long) -> Unit,
