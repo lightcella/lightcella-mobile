@@ -18,6 +18,7 @@ import com.lightcella.app.MediaScanner
 import com.lightcella.app.Notifications
 import com.lightcella.app.Problem
 import com.lightcella.app.Scheduler
+import com.lightcella.app.StopReason
 import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
@@ -46,7 +47,7 @@ data class HomeState(
     /** The run's files done and found waiting; null while it looks for new photos. */
     val progress: BackupRunner.Progress? = null,
     val problem: Problem? = null,
-    val stopReason: String = "",
+    val stopReason: StopReason? = null,
     val hints: List<Hint> = emptyList(),
     val folders: List<Folder> = emptyList(),
     val rules: Map<Long, FolderRule> = emptyMap(),

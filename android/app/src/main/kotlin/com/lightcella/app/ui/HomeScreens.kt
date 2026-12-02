@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.lightcella.app.Backup
 import com.lightcella.app.Problem
+import com.lightcella.app.StopReason
 import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
 import kotlinx.coroutines.delay
@@ -568,17 +569,17 @@ private fun whenItGoes(state: HomeState): Pair<String, String?> =
         WaitingFor.NOTHING -> {
             when (state.stopReason) {
                 // A condition that holds again now: the run goes on by itself.
-                "", "network", "battery", "charging" -> {
+                null, StopReason.NETWORK, StopReason.BATTERY, StopReason.CHARGING -> {
                     "Backs up in a few minutes" to null
                 }
 
-                Backup.UNREACHABLE -> {
+                StopReason.UNREACHABLE -> {
                     "Server out of reach" to
                         "Retries every hour, and when you take a photo. " +
                         "Check that the server is on and reachable from this network."
                 }
 
-                "restricted" -> {
+                StopReason.RESTRICTED -> {
                     "Restricted by Android" to "Allow it in the phone's battery settings."
                 }
 

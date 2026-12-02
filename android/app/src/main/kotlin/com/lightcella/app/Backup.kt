@@ -48,9 +48,6 @@ enum class RunOutcome {
  * for a run that was asked to stop to end; a run that is still going after that is doing the work, and it leaves.
  */
 object Backup {
-    /** [Status.lastStopReason] when the server could not be reached: the next try is the hourly one. */
-    const val UNREACHABLE = "unreachable"
-
     /** Hourly runs in a row that may fail to read the password before the phone is told to connect again. */
     private const val KEYSTORE_TRIES = 24
     private const val DAY_MILLIS = 24 * 3600 * 1000L
@@ -76,7 +73,7 @@ object Backup {
         if (!running.tryLock(1, TimeUnit.MINUTES)) return RunOutcome.BUSY
         status.startRequested = false
         // Whatever stopped the last run is over: this one goes.
-        status.lastStopReason = ""
+        status.lastStopReason = null
         // A run is proof that Android lets the app run: what the weekly job also records.
         status.aliveAt = System.currentTimeMillis()
         _active.value = true
@@ -213,7 +210,7 @@ object Backup {
             RunOutcome.STOPPED
         } catch (_: IOException) {
             // Unreachable or a lost network: never a notification, the next trigger or the hourly retry tries again.
-            status.lastStopReason = UNREACHABLE
+            status.lastStopReason = StopReason.UNREACHABLE
             RunOutcome.PENDING
         } catch (e: UploadException) {
             when (e) {

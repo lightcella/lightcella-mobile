@@ -3,6 +3,7 @@ package com.lightcella.app
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import androidx.work.WorkInfo
 
 /** Something that stops backups until the user or the server's owner acts. Network and busy errors are not. */
 enum class Problem(
@@ -41,6 +42,55 @@ enum class Problem(
     STOPPED_BY_SYSTEM(false),
 }
 
+/** Why a run stopped before its end, for the home screen. */
+enum class StopReason {
+    NETWORK,
+    BATTERY,
+    CHARGING,
+    TIME_LIMIT,
+    QUOTA,
+    STANDBY,
+    RESTRICTED,
+    DEVICE,
+    SYSTEM,
+
+    /** The server could not be reached: the next try is the hourly one. */
+    UNREACHABLE,
+    ;
+
+    companion object {
+        /**
+         * Why Android stopped a run, from WorkManager's or JobScheduler's code (they share their values); null when the
+         * app stopped it itself (a settings change, a pause) or the user did.
+         */
+        fun of(code: Int): StopReason? =
+            when (code) {
+                WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY -> NETWORK
+
+                WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW -> BATTERY
+
+                WorkInfo.STOP_REASON_CONSTRAINT_CHARGING -> CHARGING
+
+                WorkInfo.STOP_REASON_TIMEOUT -> TIME_LIMIT
+
+                WorkInfo.STOP_REASON_QUOTA -> QUOTA
+
+                WorkInfo.STOP_REASON_APP_STANDBY -> STANDBY
+
+                WorkInfo.STOP_REASON_BACKGROUND_RESTRICTION -> RESTRICTED
+
+                WorkInfo.STOP_REASON_DEVICE_STATE -> DEVICE
+
+                WorkInfo.STOP_REASON_CANCELLED_BY_APP -> null
+
+                // Stopped from Android's task manager: the user's own doing, not Android's.
+                WorkInfo.STOP_REASON_USER -> null
+
+                else -> SYSTEM
+            }
+    }
+}
+
 /** What the screens show and the notifications say, kept across runs. */
 class Status(
     context: Context,
@@ -58,10 +108,10 @@ class Status(
         get() = prefs.getLong("alive_at", 0)
         set(value) = prefs.edit { putLong("alive_at", value) }
 
-    /** Why the system last stopped a run, as WorkManager or JobScheduler names it; empty when none. */
-    var lastStopReason: String
-        get() = prefs.getString("stop_reason", "")!!
-        set(value) = prefs.edit { putString("stop_reason", value) }
+    /** Why the last run stopped before its end; null when it did not, or the app or the user stopped it. */
+    var lastStopReason: StopReason?
+        get() = prefs.getString("stop_reason", null)?.let { name -> StopReason.entries.firstOrNull { it.name == name } }
+        set(value) = prefs.edit { putString("stop_reason", value?.name) }
 
     val problem: Problem?
         get() = prefs.getString("problem", null)?.let { name -> Problem.entries.firstOrNull { it.name == name } }
