@@ -55,7 +55,8 @@ class Credentials(
         return try {
             val bytes = Base64.decode(sealed, Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV_BYTES))
+            // Never a new key here: one that is not found now and then would replace the key the connection needs.
+            cipher.init(Cipher.DECRYPT_MODE, storedKey() ?: return null, GCMParameterSpec(128, bytes, 0, IV_BYTES))
             val json = JSONObject(String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8))
             Connection(
                 server = json.getString("server"),
@@ -111,9 +112,11 @@ class Credentials(
         prefs.edit { remove(KEY) }
     }
 
+    private fun storedKey(): SecretKey? =
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(ALIAS, null) as? SecretKey
+
     private fun key(): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        storedKey()?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
             KeyGenParameterSpec
