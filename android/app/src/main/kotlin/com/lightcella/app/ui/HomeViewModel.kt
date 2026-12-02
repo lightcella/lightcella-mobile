@@ -388,8 +388,13 @@ class HomeViewModel(
         refresh()
     }
 
+    /** Set while [disconnect] waits for a run to stop: a second tap would leave the user on two connect screens. */
+    private var disconnecting = false
+
     /** Forgets the server on this phone. The password stays valid on the server until it is deleted there. */
     fun disconnect(onDone: () -> Unit) {
+        if (disconnecting) return
+        disconnecting = true
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 Scheduler.disarm(app)
@@ -403,6 +408,7 @@ class HomeViewModel(
                 }
                 Notifications.update(app, null, 0, 0)
             }
+            disconnecting = false
             onDone()
         }
     }
