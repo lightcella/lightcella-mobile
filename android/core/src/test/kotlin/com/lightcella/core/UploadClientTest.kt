@@ -403,11 +403,30 @@ class UploadClientTest {
     private fun sessionHasEveryByte() =
         respond(200, "", "Upload-Offset" to "14", "Upload-Length" to "14", "Upload-Complete" to "?1")
 
+    private val uploadComplete = """{"error":"Upload already complete","code":"upload_complete"}"""
+
     @Test
-    fun aSessionWithEveryByteIsDoneOnceTheServerFiledIt() {
+    fun aSessionWithEveryByteIsAskedForItsPhoto() {
         sessionHasEveryByte()
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertEquals(9L, client.upload(Source(large), info, session = stored).photoId)
+        assertEquals("HEAD", take().method)
+        // The completing request again, with no body: the server answers as it did the first time.
+        val again = take()
+        assertEquals("PATCH", again.method)
+        assertEquals("/lc/api/v1/uploads/$sessionId", again.url.encodedPath)
+        assertEquals(0L, again.bodySize)
+        assertEquals("?1", again.headers["Upload-Complete"])
+        assertEquals("14", again.headers["Upload-Offset"])
+    }
+
+    @Test
+    fun aCompleteSessionGoneMeanwhileIsAskedAboutByItsHash() {
+        sessionHasEveryByte()
+        respond(404)
         respond(200, """{"results":{"${"a".repeat(64)}":{"status":"complete"}}}""")
         assertFalse(client.upload(Source(large), info, session = stored).duplicate)
+        assertEquals(3, server.requestCount)
     }
 
     @Test
@@ -515,7 +534,12 @@ class UploadClientTest {
     @Test
     fun aSessionStillBeingWrittenIsLeftForTheNextRun() {
         sessionHasEveryByte()
-        respond(200, """{"results":{}}""")
+        respond(409, uploadComplete)
+        assertThrows<UploadException.InProgress> { client.upload(Source(large), info, session = stored) }
+
+        // The first completion is still running.
+        sessionHasEveryByte()
+        busy()
         assertThrows<UploadException.InProgress> { client.upload(Source(large), info, session = stored) }
 
         sessionCreated()
@@ -575,10 +599,25 @@ class UploadClientTest {
     }
 
     @Test
-    fun anOpeningSentAgainToACompleteSessionIsLeftForTheNextRun() {
+    fun anOpeningSentAgainToACompleteSessionAsksForItsPhoto() {
         respond(201, """{"staging_id":"$sessionId"}""", "Upload-Offset" to "14", "Upload-Complete" to "?1")
-        assertThrows<UploadException.InProgress> { client.upload(Source(large), info) }
-        assertEquals(1, server.requestCount)
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertEquals(9L, client.upload(Source(large), info).photoId)
+        take()
+        assertEquals(0L, take().bodySize)
+    }
+
+    @Test
+    fun aLastPartSentAgainToACompleteSessionAsksForItsPhoto() {
+        sessionCreated()
+        partIn(4)
+        partIn(8)
+        partIn(12)
+        // The answer to the first copy was lost; this copy finds the session complete.
+        respond(409, uploadComplete)
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertEquals(9L, client.upload(Source(large), info).photoId)
+        assertEquals(6, server.requestCount)
     }
 
     private fun busy() = respond(409, """{"error":"Another request is writing this upload","code":"session_busy"}""")

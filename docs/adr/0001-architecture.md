@@ -124,6 +124,10 @@ server whether it can pair; it tries.
   a server error or a timeout keep the id, and the session is opened again under it. While another request holds the
   id (409 `session_busy`) it is asked again for up to two minutes, then left for the next run. An id the server has for
   another upload (422 `staging_id_in_use`) is replaced once. An answer naming another session is a server error.
+- A session that has every byte (its `HEAD`, the answer to an opening, or 409 `upload_complete` to a part) is asked what
+  became of them: its completing request is sent again with no body (server ADR 0036 decision 6), which answers with
+  the photo once it is filed. While it is being filed (409 `upload_complete` or `session_busy`) the file waits for the
+  next run; the server settles the session within a day. A session gone meanwhile is asked about by its hash.
 - `device_folder` is sent with every upload.
 - A blocked file is a state, not an error. It is not retried, and is asked about again during later runs and when
   the user taps *Try again*.
@@ -213,6 +217,7 @@ server whether it can pair; it tries.
 - A duplicate check at completion that also covers uploads still being filed.
   Without it, a whole file is not resent in the same run.
 - lightcella/lightcella#1213 (ADR 0037: the client names the upload session it opens, and `session_busy`).
+- Server ADR 0036 (a completing request sent again is answered as the first, and 409 `upload_complete`).
 - Not required: lightcella/lightcella#1187 (scope of a paired password, self-delete, default expiry),
   lightcella/lightcella#1189 (edits as a display source), `Upload-Offset` on the 409 a PATCH gets while another
   request writes the same session. ADR 0034 names zxing-android-embedded for scanning; it

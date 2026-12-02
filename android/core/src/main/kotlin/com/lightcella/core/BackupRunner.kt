@@ -292,7 +292,8 @@ class BackupRunner(
             // with the user's agreement, it is not sent again: the agreement was for this once.
             saveAnswered(blocked(record))
         } catch (_: UploadException.InProgress) {
-            // The server is busy with an earlier send of this file. The next run asks again.
+            // The server has every byte and has not filed them, or another request is writing the session. It settles
+            // the session within a day; the next run asks again.
         } catch (e: UploadException.ServerError) {
             refused(current, e)
         } catch (e: UploadException.Rejected) {

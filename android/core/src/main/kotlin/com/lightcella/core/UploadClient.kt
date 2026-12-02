@@ -231,16 +231,19 @@ class UploadClient(
         // An id whose opening may still reach the server: opened again under it, a late copy finds that session.
         var reopen: String? = null
         if (id != null) {
-            val status = retries.retrying { sessionStatus(id!!) }
+            var status = retries.retrying { sessionStatus(id!!) }
+            // Every byte arrived: the server says what became of them, unless the session is gone meanwhile.
+            if (status?.complete == true) {
+                settle(source, id)?.let { return it }
+                status = null
+            }
             when {
-                // Gone: expired, or filed after the answer to the last part was lost. Complete: every byte arrived,
-                // and the server may have filed the file already. Its hash says which.
-                status == null || status.complete -> {
+                // Gone: expired, or filed and the record of it dropped. Its hash says which.
+                status == null -> {
                     val check = check(listOf(source.contentHash), info)
                     when {
                         source.contentHash in check.present -> return Uploaded(duplicate = false, photoId = null)
                         source.contentHash in check.blocked && !source.allowBlocked -> throw UploadException.Blocked()
-                        status != null -> throw UploadException.InProgress()
                         else -> reopen = id.also { id = null }
                     }
                 }
@@ -262,7 +265,9 @@ class UploadClient(
                     it.id
                 }
             reopen = null
-            sendParts(source, info, session, offset)?.let { return it }
+            val uploaded =
+                if (offset == source.size) settle(source, session) else sendParts(source, info, session, offset)
+            uploaded?.let { return it }
             id = null
         }
         throw UploadException.ServerError(404, "Upload session lost twice")
@@ -382,8 +387,8 @@ class UploadClient(
         if (json?.string("staging_id") != chosen) {
             throw UploadException.ServerError(201, "Upload session opened under another id than $chosen")
         }
-        // Every byte already arrived through a session opened under this id: the next run asks what became of it.
-        if (response.header("Upload-Complete") == "?1") throw UploadException.InProgress()
+        // Every byte already arrived through a session opened under this id.
+        if (response.header("Upload-Complete") == "?1") return Opened(chosen, source.size)
         val offset = response.header("Upload-Offset")?.toLongOrNull() ?: 0
         if (offset !in 0 until source.size) {
             throw UploadException.ServerError(201, "Upload session at $offset of ${source.size}")
@@ -465,9 +470,13 @@ class UploadClient(
 
                                 response.code == 409 -> {
                                     val json = response.jsonObject()
-                                    // Without an offset: it is still writing an earlier send, or already has every
-                                    // byte.
-                                    if (json?.string("code") == "session_busy") throw UploadException.InProgress()
+                                    when (json?.string("code")) {
+                                        // Another request is writing it: a copy of this one, sent before.
+                                        "session_busy" -> throw UploadException.InProgress()
+
+                                        // Every byte arrived, through a copy of the last part whose answer was lost.
+                                        "upload_complete" -> return settle(source, id)
+                                    }
                                     throw refusal(response, json)
                                 }
 
@@ -502,6 +511,39 @@ class UploadClient(
             }
         } finally {
             input.close()
+        }
+    }
+
+    /**
+     * What became of session [id], which has every byte: its completing request is sent again with no body, and the
+     * server answers as it did the first time (its ADR 0036). Null when the session is gone; [UploadException.InProgress]
+     * while the server is still filing it, or cannot tell.
+     */
+    private fun settle(
+        source: UploadSource,
+        id: String,
+    ): Uploaded? {
+        val request =
+            authorized("uploads/$id") { addCompletionFields(source) }
+                // A session that is not complete after all answers with its offset instead of refusing the empty body.
+                .header("Upload-Offset", source.size.toString())
+                .header("Upload-Complete", "?1")
+                .patch(ByteArray(0).toRequestBody(OCTET_STREAM))
+                .build()
+        return retries.retrying {
+            execute(request).use { response ->
+                if (response.code == 201) return@use uploaded(response)
+                val json = response.jsonObject()
+                when {
+                    response.code == 404 && json?.string("code") == null -> null
+
+                    // upload_complete: not filed yet, or what is filed is no longer this upload, until the server drops
+                    // the session. session_busy: the first completion is still running. An offset: not complete.
+                    response.code == 409 -> throw UploadException.InProgress()
+
+                    else -> throw refusal(response, json)
+                }
+            }
         }
     }
 
