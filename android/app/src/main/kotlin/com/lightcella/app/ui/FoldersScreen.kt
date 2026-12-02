@@ -185,7 +185,7 @@ internal fun countLine(
     rule: FolderRule,
 ): String =
     if (rule == FolderRule.Off) {
-        "${Words.count(folder.items)} photos and videos"
+        Words.count(folder.items, "photo or video", "photos and videos")
     } else {
         "${Words.count(folder.backedUp)} of ${Words.count(folder.included)} backed up"
     }

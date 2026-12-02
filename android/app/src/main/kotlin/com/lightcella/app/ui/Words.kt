@@ -17,6 +17,13 @@ object Words {
     /** 1,543 */
     fun count(n: Int): String = NumberFormat.getIntegerInstance(locale).format(n)
 
+    /** 1 file, 1,543 files */
+    fun count(
+        n: Int,
+        one: String,
+        many: String,
+    ): String = "${count(n)} ${if (n == 1) one else many}"
+
     // Made once: a folder's screen formats a date for each of thousands of photos.
     private val dayFormat = DateTimeFormatter.ofPattern("d MMM yyyy", locale)
     private val monthFormat = DateTimeFormatter.ofPattern("MMMM yyyy", locale)

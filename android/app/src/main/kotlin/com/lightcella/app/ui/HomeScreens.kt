@@ -469,7 +469,7 @@ private fun homeStatus(
                 Tone.GOOD,
                 "Backed up",
                 Words.ago(state.lastBackupAt, now).replaceFirstChar { it.uppercase() } +
-                    " · ${Words.count(backedUp)} files",
+                    " · ${Words.count(backedUp, "file", "files")}",
                 action = Action.BACK_UP,
                 showsLastBackup = true,
             )

@@ -13,6 +13,13 @@ class WordsTest {
     private fun ago(millisBefore: Long) = Words.ago(now - millisBefore, now, paris)
 
     @Test
+    fun aCountTakesTheSingularForOne() {
+        assertEquals("1 file", Words.count(1, "file", "files"))
+        assertEquals("0 files", Words.count(0, "file", "files"))
+        assertEquals("1,204 files", Words.count(1204, "file", "files"))
+    }
+
+    @Test
     fun recentTimesAreInMinutesThenHours() {
         assertEquals("just now", ago(30_000))
         assertEquals("1 minute ago", ago(60_000))
