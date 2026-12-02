@@ -122,3 +122,5 @@ fun LightcellaTheme(content: @Composable () -> Unit) {
         content = content,
     )
 }
+
+internal val Success = Color(0xFF8DB363)

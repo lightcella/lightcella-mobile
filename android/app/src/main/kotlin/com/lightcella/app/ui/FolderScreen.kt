@@ -5,8 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
@@ -39,7 +36,6 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,8 +49,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -68,9 +62,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.toIntRect
 import coil3.compose.AsyncImage
 import com.lightcella.app.Folder
 import com.lightcella.app.FolderItem
@@ -437,97 +429,6 @@ private fun ColumnScope.PhotoGrid(
                 }
             }
         }
-    }
-}
-
-/**
- * A long press selects the item under it, and dragging on selects every item from there to the finger, as in a
- * gallery; taps are the items' own. After Android's photo grid sample. Items are told by id, so the grid may be
- * read again during a drag.
- */
-private class DragSelect(
-    private val grid: LazyGridState,
-    private val selected: MutableState<Set<Long>>,
-) {
-    /** The grid as it is now. */
-    var view: FolderView? = null
-
-    /** How far the grid scrolls each frame: towards the edge the finger is held at, 0 away from them. */
-    var speed by mutableFloatStateOf(0f)
-    private var anchor: Long? = null
-    private var current: Long? = null
-    private var before = emptySet<Long>()
-    private var finger = Offset.Zero
-
-    /**
-     * Watches touches before the items and the scrolling do: once a finger has stayed on an item for a long press,
-     * its moves are the selection's, not a scroll's. The item handles the press itself (see [Cell]).
-     */
-    suspend fun detect(scope: PointerInputScope) =
-        scope.awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            val edge = 48.dp.toPx()
-            // Null once the long press time is up with the finger down and still: anything else is not one.
-            val notLong =
-                withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                    while (true) {
-                        val change =
-                            awaitPointerEvent(
-                                PointerEventPass.Initial,
-                            ).changes.firstOrNull { it.id == down.id }
-                        if (change == null || !change.pressed) break
-                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
-                    }
-                    true
-                }
-            if (notLong != null) return@awaitEachGesture
-            val id = idAt(down.position) ?: return@awaitEachGesture
-            anchor = id
-            current = id
-            before = selected.value
-            finger = down.position
-            selected.value = before + id
-            while (true) {
-                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
-                if (change == null || !change.pressed) break
-                change.consume()
-                finger = change.position
-                speed =
-                    when {
-                        finger.y > size.height - edge -> (finger.y - (size.height - edge)) / 3
-                        finger.y < edge -> -(edge - finger.y) / 3
-                        else -> 0f
-                    }
-                extend()
-            }
-            anchor = null
-            speed = 0f
-        }
-
-    /** Selects from where the drag started to the item under the finger. */
-    fun extend() {
-        val from = anchor ?: return
-        val to = idAt(finger) ?: return
-        if (to == current) return
-        current = to
-        selected.value = before + between(from, to)
-    }
-
-    private fun idAt(point: Offset): Long? =
-        grid.layoutInfo.visibleItemsInfo
-            .find { it.size.toIntRect().contains(point.round() - it.offset) }
-            ?.key as? Long
-
-    private fun between(
-        a: Long,
-        b: Long,
-    ): Set<Long> {
-        val view = view ?: return emptySet()
-        val pa = view.positions[a] ?: return emptySet()
-        val pb = view.positions[b] ?: return emptySet()
-        val from = view.itemPositions.binarySearch(minOf(pa, pb))
-        val to = view.itemPositions.binarySearch(maxOf(pa, pb))
-        return (from..to).mapTo(HashSet()) { (view.entries[view.itemPositions[it]] as GridEntry.Item).item.id }
     }
 }
 

@@ -40,7 +40,6 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -473,8 +472,16 @@ fun TipCard(
     }
 }
 
-internal val Success = Color(0xFF8DB363)
-
 @Composable
 fun Centered(content: @Composable () -> Unit) =
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { content() }
+
+@Composable
+internal fun EmptyLine(text: String) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) { Muted(text) }
+}
+
+@Composable
+internal fun Spaced(content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { content() }
+}
