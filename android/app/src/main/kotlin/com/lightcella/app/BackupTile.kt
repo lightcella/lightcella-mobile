@@ -12,7 +12,23 @@ class BackupTile : TileService() {
     override fun onClick() {
         val app = application as LightcellaApp
         if (!connected(app)) return
-        if (app.status.paused) Scheduler.resume(this) else Scheduler.pause(this)
+        when {
+            app.status.paused -> {
+                Scheduler.resume(this)
+            }
+
+            // Someone holding a locked phone, a thief say, must not stop its photos from leaving it.
+            isLocked -> {
+                unlockAndRun {
+                    Scheduler.pause(this)
+                    show()
+                }
+            }
+
+            else -> {
+                Scheduler.pause(this)
+            }
+        }
         show()
     }
 
