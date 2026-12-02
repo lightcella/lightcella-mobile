@@ -1,11 +1,16 @@
 package com.lightcella.app.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +39,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -55,6 +61,9 @@ class HomeActions(
     val notBackedUp: () -> Unit = {},
     val reconnect: () -> Unit = {},
     val allowPhotos: () -> Unit = {},
+    /** Asks for where photos were taken, or opens the phone's settings once Android no longer asks. */
+    val allowLocation: () -> Unit = {},
+    val withoutLocation: () -> Unit = {},
     val openHint: (Hint) -> Unit = {},
     /** Opens the server's web app in the browser. */
     val openWebApp: () -> Unit = {},
@@ -72,6 +81,31 @@ fun HomeScreen(
 ) {
     val state by model.state.collectAsState()
     val context = LocalContext.current
+    val activity = LocalActivity.current
+    // Android asks once or twice; after that it answers no at once, and only its settings can allow it.
+    val locationAsk =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            when {
+                granted -> {
+                    model.refresh()
+                }
+
+                activity != null &&
+                    !ActivityCompat.shouldShowRequestPermissionRationale(
+                        activity,
+                        Manifest.permission.ACCESS_MEDIA_LOCATION,
+                    ) -> {
+                    openAppSettings(context)
+                }
+            }
+        }
+    val allowLocation = {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.Q
+        ) {
+            locationAsk.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+        }
+    }
     // Coming back to the app looks for new photos at once, so the count is right without a run.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refresh(scan = true) }
     // Counts move while a run sends; read them again every few seconds then.
@@ -94,8 +128,13 @@ fun HomeScreen(
             notBackedUp = onNotBackedUp,
             reconnect = onReconnect,
             allowPhotos = { openAppSettings(context) },
+            allowLocation = allowLocation,
+            withoutLocation = model::backUpWithoutLocation,
             openHint = {
-                openHint(context, it)
+                when (it) {
+                    Hint.LOCATION -> allowLocation()
+                    else -> openHint(context, it)
+                }
                 if (it == Hint.AUTOSTART) model.autostartSeen()
             },
             openWebApp = { state.connection?.let { openWebApp(context, it.server) } },
@@ -115,6 +154,7 @@ fun HomeContent(
     actions: HomeActions,
 ) {
     var confirmReconnect by remember { mutableStateOf(false) }
+    var confirmWithoutLocation by remember { mutableStateOf(false) }
     val status = homeStatus(state, now)
     // At the largest font sizes the name would be cut off beside the switch: the switch matters more.
     Page(
@@ -173,6 +213,11 @@ fun HomeContent(
                     PrimaryButton("Allow access", actions.allowPhotos)
                 }
 
+                Action.ALLOW_LOCATION -> {
+                    PrimaryButton("Allow location", actions.allowLocation)
+                    LinkButton("Back up without location") { confirmWithoutLocation = true }
+                }
+
                 Action.ALLOW_BACKGROUND -> {
                     PrimaryButton("Allow in background", { actions.openHint(Hint.BATTERY) })
                 }
@@ -228,6 +273,25 @@ fun HomeContent(
             )
         }
     }
+    if (confirmWithoutLocation) {
+        AlertDialog(
+            onDismissRequest = { confirmWithoutLocation = false },
+            title = { Text("Back up without location?") },
+            text = {
+                Text(
+                    "Photos are sent without where they were taken. If you allow location later, " +
+                        "they are sent again with it.",
+                )
+            },
+            confirmButton = {
+                DialogButton("Back up without") {
+                    confirmWithoutLocation = false
+                    actions.withoutLocation()
+                }
+            },
+            dismissButton = { DialogButton("Cancel") { confirmWithoutLocation = false } },
+        )
+    }
     if (confirmReconnect) {
         AlertDialog(
             onDismissRequest = { confirmReconnect = false },
@@ -282,6 +346,7 @@ private enum class Action {
     TRY_AGAIN,
     RECONNECT,
     ALLOW_PHOTOS,
+    ALLOW_LOCATION,
     ALLOW_BACKGROUND,
     CHOOSE_FOLDERS,
     NONE,
@@ -319,6 +384,7 @@ private fun homeStatus(
                     when (problem) {
                         Problem.DISCONNECTED, Problem.EXPIRED -> Action.RECONNECT
                         Problem.NO_PERMISSION -> Action.ALLOW_PHOTOS
+                        Problem.NO_LOCATION -> Action.ALLOW_LOCATION
                         Problem.STOPPED_BY_SYSTEM -> Action.ALLOW_BACKGROUND
                         else -> Action.TRY_AGAIN
                     },
@@ -425,6 +491,7 @@ private fun shortProblem(problem: Problem): String =
         Problem.EXPIRED -> "Connection expired"
         Problem.NOT_PERMITTED -> "This account cannot upload"
         Problem.NO_PERMISSION -> "No access to photos"
+        Problem.NO_LOCATION -> "Location off"
         Problem.NO_FOLDER -> "No upload folder set"
         Problem.PAUSED -> "Paused in the web app"
         Problem.FULL -> "Server full"
@@ -435,15 +502,45 @@ private fun shortProblem(problem: Problem): String =
 /** What the (i) of a problem says: where to fix it. */
 private fun problemDetails(problem: Problem): String? =
     when (problem) {
-        Problem.DISCONNECTED -> "Its device password was deleted, or the account was turned off."
-        Problem.EXPIRED -> "Connect again to get a new device password."
-        Problem.NOT_PERMITTED -> "Ask the server's owner to let this account upload."
-        Problem.NO_PERMISSION -> "Allow all photos and videos for Lightcella in the phone's settings."
-        Problem.NO_FOLDER -> "The account has no folder for uploads, or it was removed."
-        Problem.PAUSED -> "The server's owner paused uploads for this account."
-        Problem.FULL -> "Free some space on the server, then tap Try again."
-        Problem.UNSUPPORTED -> "Update the Lightcella app, or the server."
-        Problem.STOPPED_BY_SYSTEM -> "Let Lightcella run in the background in the phone's settings."
+        Problem.DISCONNECTED -> {
+            "Its device password was deleted, or the account was turned off."
+        }
+
+        Problem.EXPIRED -> {
+            "Connect again to get a new device password."
+        }
+
+        Problem.NOT_PERMITTED -> {
+            "Ask the server's owner to let this account upload."
+        }
+
+        Problem.NO_PERMISSION -> {
+            "Allow all photos and videos for Lightcella in the phone's settings."
+        }
+
+        Problem.NO_LOCATION -> {
+            "Without it, Android sends Lightcella copies with where each photo was taken removed."
+        }
+
+        Problem.NO_FOLDER -> {
+            "The account has no folder for uploads, or it was removed."
+        }
+
+        Problem.PAUSED -> {
+            "The server's owner paused uploads for this account."
+        }
+
+        Problem.FULL -> {
+            "Free some space on the server, then tap Try again."
+        }
+
+        Problem.UNSUPPORTED -> {
+            "Update the Lightcella app, or the server."
+        }
+
+        Problem.STOPPED_BY_SYSTEM -> {
+            "Let Lightcella run in the background in the phone's settings."
+        }
     }
 
 /** When the waiting files go, and why not now; with details for an (i), if any. */
@@ -515,6 +612,15 @@ private fun HintCard(
             )
         }
 
+        Hint.LOCATION -> {
+            TipCard(
+                "Photos sent without location",
+                "Allow location so the next photos keep where they were taken.",
+                "Allow",
+                onAction,
+            )
+        }
+
         Hint.AUTOSTART -> {
             TipCard(
                 "Turn on Autostart",
@@ -548,7 +654,7 @@ private fun openHint(
                 IntentCompat.createManageUnusedAppRestrictionsIntent(context, context.packageName)
             }
 
-            Hint.AUTOSTART -> {
+            Hint.AUTOSTART, Hint.LOCATION -> {
                 appDetails
             }
         }

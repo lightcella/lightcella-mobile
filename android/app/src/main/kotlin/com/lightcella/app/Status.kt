@@ -21,6 +21,12 @@ enum class Problem(
     /** The media permission was taken back. */
     NO_PERMISSION(true),
 
+    /**
+     * Where photos were taken may not be read (Android 10+), and the user has not agreed to back up without it:
+     * Android would hand over copies with the location taken out, under another hash than the originals.
+     */
+    NO_LOCATION(true),
+
     /** No upload folder is set for the account, or it is gone. */
     NO_FOLDER(false),
 
@@ -121,6 +127,11 @@ class Status(
     var keystoreFailures: Int
         get() = prefs.getInt("keystore_failures", 0)
         set(value) = prefs.edit { putInt("keystore_failures", value) }
+
+    /** The user agreed to back up without where photos were taken, while that permission is off. */
+    var withoutLocation: Boolean
+        get() = prefs.getBoolean("without_location", false)
+        set(value) = prefs.edit { putBoolean("without_location", value) }
 
     var useMobileData: Boolean
         get() = prefs.getBoolean("mobile_data", false)

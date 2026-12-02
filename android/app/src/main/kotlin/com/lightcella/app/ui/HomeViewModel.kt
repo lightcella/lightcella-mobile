@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Something on the phone that holds backups back, with the setting that fixes it. */
-enum class Hint { BATTERY, UNUSED_APPS, AUTOSTART }
+enum class Hint { LOCATION, BATTERY, UNUSED_APPS, AUTOSTART }
 
 /** What the next run waits for, when files are waiting and nothing runs. */
 enum class WaitingFor { WIFI, NETWORK, CHARGING, BATTERY, NOTHING }
@@ -195,6 +195,9 @@ class HomeViewModel(
         // Before connecting there is nothing to back up, and no problem to tell about.
         if (!app.credentials.exists() || !status.setupDone) return
         val canRead = Backup.canReadMedia(app)
+        val location = Backup.canReadLocation(app)
+        // Allowed again: should it be taken back later, the user is asked again.
+        if (location && status.withoutLocation) status.withoutLocation = false
         when {
             !canRead && status.problem == null -> {
                 status.setProblem(Problem.NO_PERMISSION, now)
@@ -202,6 +205,17 @@ class HomeViewModel(
             }
 
             canRead && status.problem == Problem.NO_PERMISSION -> {
+                status.setProblem(null, now)
+                Notifications.update(app, null, now, now)
+                Scheduler.backupSoon(app)
+            }
+
+            canRead && !location && !status.withoutLocation && status.problem == null -> {
+                status.setProblem(Problem.NO_LOCATION, now)
+                Notifications.update(app, Problem.NO_LOCATION, now, now)
+            }
+
+            (location || status.withoutLocation) && status.problem == Problem.NO_LOCATION -> {
                 status.setProblem(null, now)
                 Notifications.update(app, null, now, now)
                 Scheduler.backupSoon(app)
@@ -271,6 +285,22 @@ class HomeViewModel(
             }
     }
 
+    /** The user agreed to back up without where photos were taken, until the permission is given. */
+    fun backUpWithoutLocation() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val now = System.currentTimeMillis()
+                app.status.withoutLocation = true
+                if (app.status.problem == Problem.NO_LOCATION) {
+                    app.status.setProblem(null, now)
+                    Notifications.update(app, null, now, now)
+                }
+            }
+            Scheduler.backupSoon(app)
+            refresh()
+        }
+    }
+
     /** The Autostart setting was opened: Android cannot say whether it is on, so the hint goes. */
     fun autostartSeen() {
         app.status.autostartSeen = true
@@ -321,6 +351,7 @@ class HomeViewModel(
 
     private fun hints(context: Context): List<Hint> {
         val hints = mutableListOf<Hint>()
+        if (app.status.withoutLocation && !Backup.canReadLocation(app)) hints += Hint.LOCATION
         val power = context.getSystemService(PowerManager::class.java)
         if (!power.isIgnoringBatteryOptimizations(context.packageName)) hints += Hint.BATTERY
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !context.packageManager.isAutoRevokeWhitelisted) {

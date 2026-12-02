@@ -92,6 +92,7 @@ object Messages {
             Problem.EXPIRED -> "The connection expired."
             Problem.NOT_PERMITTED -> "This account cannot upload."
             Problem.NO_PERMISSION -> "Lightcella can no longer see your photos."
+            Problem.NO_LOCATION -> "Lightcella may not read where photos were taken."
             Problem.NO_FOLDER -> "Choose an upload folder in the web app."
             Problem.PAUSED -> "Uploads are paused in the web app."
             Problem.FULL -> "The server is full."

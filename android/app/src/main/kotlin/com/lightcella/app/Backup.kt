@@ -147,6 +147,7 @@ object Backup {
         status.keystoreFailures = 0
         val now = System.currentTimeMillis()
         if (!canReadMedia(context)) return problem(app, Problem.NO_PERMISSION)
+        if (!canReadLocation(context) && !status.withoutLocation) return problem(app, Problem.NO_LOCATION)
 
         val http =
             lightcellaHttpClient()
@@ -256,6 +257,11 @@ object Backup {
         // Those the server's owner fixes on the web come back by themselves: keep trying, hourly.
         return if (problem.urgent) RunOutcome.BLOCKED else RunOutcome.PENDING
     }
+
+    /** Whether the original bytes can be read, location included; always below Android 10, which has no such permission. */
+    fun canReadLocation(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     fun canReadMedia(context: Context): Boolean {
         val needed =
