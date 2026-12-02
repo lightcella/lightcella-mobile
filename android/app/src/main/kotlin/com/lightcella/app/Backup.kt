@@ -304,15 +304,16 @@ object Backup {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
             context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-    fun canReadMedia(context: Context): Boolean {
-        val needed =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
-            } else {
-                listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-            }
-        return needed.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
-    }
+    fun canReadMedia(context: Context): Boolean =
+        mediaPermissions.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
+    /** What reading the photos and videos takes on this Android version. */
+    val mediaPermissions =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+        } else {
+            listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
 }
 
 /** Set by whoever runs a backup when the system asks it to stop. [manual]: the user asked for this run. */

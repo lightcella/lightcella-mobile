@@ -8,12 +8,11 @@ import android.provider.Settings
 import androidx.core.net.toUri
 
 /** The app's page in the phone's settings, where its permissions are given. */
-fun openAppSettings(context: Context) {
-    context.startActivity(
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-    )
-}
+fun openAppSettings(context: Context) = context.startActivity(appSettings(context))
+
+internal fun appSettings(context: Context): Intent =
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
 /** Opens [server] in the browser, where the photos are. */
 fun openWebApp(

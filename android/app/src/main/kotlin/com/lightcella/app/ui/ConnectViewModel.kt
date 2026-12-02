@@ -201,21 +201,17 @@ class ConnectViewModel(
                     poll()
                 } catch (_: PairingException.UnknownCode) {
                     go(Step.CODE)
-                    _state.value = _state.value.copy(typedAddress = typed(server), typedCode = code)
+                    _state.value = _state.value.copy(typedAddress = ServerAddress.shown(server), typedCode = code)
                     fail("This code is wrong or has expired.")
                 } catch (_: PairingException) {
                     go(Step.PASSWORD)
-                    _state.value = _state.value.copy(typedAddress = typed(server))
+                    _state.value = _state.value.copy(typedAddress = ServerAddress.shown(server))
                     fail("This server cannot pair. Use a device password.")
                 } catch (e: IOException) {
                     networkFail(e, server)
                 }
             }
     }
-
-    /** The address as a person would type it: no scheme or port when they are the defaults. */
-    private fun typed(server: HttpUrl): String =
-        if (server.isHttps && server.port == 443) server.host else server.toString().removeSuffix("/")
 
     private fun poll() {
         val server = saved.get<String>(SERVER)?.toHttpUrl() ?: return go(Step.START)

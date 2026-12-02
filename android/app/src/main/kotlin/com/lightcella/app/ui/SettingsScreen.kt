@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.lightcella.app.Connection
+import com.lightcella.core.ServerAddress
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
@@ -122,12 +123,7 @@ private fun ServerCard(
     onWebApp: () -> Unit,
 ) {
     val url = connection.server.toHttpUrlOrNull()
-    val address =
-        when {
-            url == null -> connection.server
-            url.isHttps && url.port == 443 -> url.host
-            else -> url.toString().removeSuffix("/")
-        }
+    val address = url?.let(ServerAddress::shown) ?: connection.server
     val expiry = connection.expiresAt?.let { "connected until " + Words.day(it * 1000) } ?: "connected, no end date"
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionLabel("Server")

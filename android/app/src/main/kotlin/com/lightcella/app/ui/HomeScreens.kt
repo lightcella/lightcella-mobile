@@ -643,8 +643,6 @@ private fun openHint(
     context: Context,
     hint: Hint,
 ) {
-    val appDetails =
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
     val intent =
         when (hint) {
             // A backup app is what this dialog is for: Android asks "Let app always run in background?".
@@ -660,13 +658,13 @@ private fun openHint(
             }
 
             Hint.AUTOSTART, Hint.LOCATION -> {
-                appDetails
+                appSettings(context)
             }
         }
     try {
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     } catch (_: ActivityNotFoundException) {
         // Some makers leave these screens out.
-        context.startActivity(appDetails.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        openAppSettings(context)
     }
 }

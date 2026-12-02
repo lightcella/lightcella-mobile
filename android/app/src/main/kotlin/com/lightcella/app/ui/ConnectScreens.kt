@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.lightcella.app.Backup
 import com.lightcella.app.R
 import com.lightcella.core.DevicePassword
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -370,12 +371,7 @@ private fun PermissionsScreen(
     var denied by rememberSaveable { mutableStateOf(false) }
     var blocked by rememberSaveable { mutableStateOf(false) }
     val activity = LocalActivity.current
-    val media =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
-        } else {
-            listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
+    val media = Backup.mediaPermissions
     val wanted =
         media +
             listOfNotNull(

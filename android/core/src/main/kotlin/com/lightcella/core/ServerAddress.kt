@@ -24,4 +24,8 @@ object ServerAddress {
         }
         return url.newBuilder().encodedPath(url.encodedPath.trimEnd('/') + "/").build()
     }
+
+    /** [server] as a person would type it: no scheme or port when they are https's own. */
+    fun shown(server: HttpUrl): String =
+        if (server.isHttps && server.port == 443) server.host else server.toString().removeSuffix("/")
 }
