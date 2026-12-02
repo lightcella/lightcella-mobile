@@ -342,6 +342,29 @@ class BackupRunnerTest {
     }
 
     @Test
+    fun filesRefusedAgainTheNextRunAreCountedAndTheRestIsSent() {
+        for (id in 1L..4L) add(id)
+        checkSays()
+        repeat(3) {
+            respond(413, "<html>Request too large</html>")
+            connected()
+            respond(200, CAPABILITIES)
+        }
+        assertThrowsRejected { runner.run(info) }
+
+        checkSays()
+        repeat(3) {
+            respond(413, "<html>Request too large</html>")
+            connected()
+            respond(200, CAPABILITIES)
+        }
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertTrue(runner.run(info))
+        for (id in 2L..4L) assertEquals(1, store.find(id)!!.attempts)
+        assertEquals(BackupState.UPLOADED, state(1))
+    }
+
+    @Test
     fun aNetworkErrorEndsTheRunAndKeepsTheFilePending() {
         add(1)
         checkSays()

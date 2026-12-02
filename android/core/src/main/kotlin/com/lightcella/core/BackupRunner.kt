@@ -27,7 +27,8 @@ class MediaReadException(
  * A file that cannot be read, or that the server will not take while it goes on answering, is left pending and the
  * run goes on with the next one; after [MAX_ATTEMPTS] such runs it is FAILED. [SYSTEMIC_REFUSALS] files refused one
  * after the other are not about those files (a proxy that takes no upload, a server that cannot store any): the run
- * ends there and none of them is counted.
+ * ends there and none of them is counted. Unless each of them failed its last try too: then they are counted and the
+ * run goes on, so that files refused for themselves cannot hold up the older ones run after run.
  */
 class BackupRunner(
     private val store: BackupStore,
@@ -53,7 +54,13 @@ class BackupRunner(
     private var progress: Progress? = null
 
     /** Refused since the last file the server took, and not counted against the file yet. */
-    private val refusedInARow = mutableListOf<Pair<BackupRecord, UploadException>>()
+    private val refusedInARow = mutableListOf<Refused>()
+
+    private class Refused(
+        val record: BackupRecord,
+        val refusal: UploadException,
+        val failedBefore: Boolean,
+    )
 
     /**
      * Sends to the server [info] came from. [recheckBlocked], for a run the user asked for, asks about the BLOCKED
@@ -312,15 +319,16 @@ class BackupRunner(
         client.connect()
         val clean = record.copy(sessionId = null, error = refusal.message)
         save(clean)
-        refusedInARow += clean to refusal
+        refusedInARow += Refused(clean, refusal, failedBefore = record.error != null)
         if (refusedInARow.size >= SYSTEMIC_REFUSALS) {
+            if (refusedInARow.all { it.failedBefore }) return countRefusals()
             refusedInARow.clear()
             throw refusal
         }
     }
 
     private fun countRefusals() {
-        refusedInARow.forEach { (record, refusal) -> skip(record, refusal) }
+        refusedInARow.forEach { skip(it.record, it.refusal) }
         refusedInARow.clear()
     }
 
