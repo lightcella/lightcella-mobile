@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.lightcella.app.WaitingFor
 import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
@@ -31,7 +32,8 @@ fun NotBackedUpContent(
     onBack: () -> Unit,
     onTryAgain: () -> Unit,
 ) {
-    val busy = state.running || state.starting
+    // Not while Back up now waits for Wi-Fi, say, which may take hours.
+    val busy = state.running || (state.starting && state.waitingFor == WaitingFor.NOTHING)
     Page(
         "Not backed up",
         onBack = onBack,
