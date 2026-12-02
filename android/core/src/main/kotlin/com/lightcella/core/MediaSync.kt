@@ -38,6 +38,7 @@ class MediaSync(
         val sameFile = if (previous == null) known.values.groupBy { it.media.fileKey() } else emptyMap()
         val rules = store.rules()
         val default = store.defaultRule()
+        val readFrom = HashMap<Long, Long>()
         val changed =
             items.mapNotNull { item ->
                 val byId = known[item.mediaId]
@@ -58,14 +59,16 @@ class MediaSync(
                                 record.media.scannedSize == item.scannedSize &&
                                 record.media.mtimeSeconds == item.mtimeSeconds
                         ) -> {
+                        readFrom[item.mediaId] = record.mediaId
                         record.copy(media = item)
                     }
 
                     else -> {
+                        // In another index this is another file that took the id, and not its pick.
+                        if (previous != null) readFrom[item.mediaId] = record.mediaId
                         BackupRecord(
                             item,
                             firstSeenAt = record.firstSeenAt,
-                            // In another index this is another file that took the id.
                             pick = record.pick.takeIf { previous != null },
                         ).ruledBy(rules[item.folderId] ?: default)
                     }
@@ -80,7 +83,12 @@ class MediaSync(
                 emptyList()
             }
         val generation = maxOf(previous?.generation ?: 0, items.maxOfOrNull { it.generation } ?: 0)
-        store.saveScan(changed, gone, ScanPosition(indexVersion, generation, if (full) now else previous.fullScanAt))
+        store.saveScan(
+            changed,
+            gone,
+            ScanPosition(indexVersion, generation, if (full) now else previous.fullScanAt),
+            readFrom,
+        )
     }
 
     private fun ScannedMedia.fileKey() = Triple(name, scannedSize, mtimeSeconds)

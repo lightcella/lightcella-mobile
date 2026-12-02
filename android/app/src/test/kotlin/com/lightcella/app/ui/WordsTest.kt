@@ -34,4 +34,14 @@ class WordsTest {
         assertEquals("1,543", Words.count(1543))
         assertEquals("12", Words.count(12))
     }
+
+    @Test
+    fun daysAndMonthsAreInEnglishWhereTheUserIs() {
+        assertEquals("1 Dec 2026", Words.day(now, paris))
+        assertEquals("December 2026", Words.month(now, paris))
+        // 23:30 on 30 Sep in UTC is already October in Paris.
+        val lateSeptemberUtc = 1_790_811_000_000L
+        assertEquals("1 Oct 2026", Words.day(lateSeptemberUtc, paris))
+        assertEquals("September 2026", Words.month(lateSeptemberUtc, TimeZone.getTimeZone("UTC")))
+    }
 }

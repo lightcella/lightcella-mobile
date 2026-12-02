@@ -1,9 +1,9 @@
 package com.lightcella.app.ui
 
 import java.text.NumberFormat
-import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.format.DateTimeFormatter
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
@@ -17,17 +17,21 @@ object Words {
     /** 1,543 */
     fun count(n: Int): String = NumberFormat.getIntegerInstance(locale).format(n)
 
+    // Made once: a folder's screen formats a date for each of thousands of photos.
+    private val dayFormat = DateTimeFormatter.ofPattern("d MMM yyyy", locale)
+    private val monthFormat = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
+
     /** 3 Nov 2026 */
     fun day(
         millis: Long,
         zone: TimeZone = TimeZone.getDefault(),
-    ): String = SimpleDateFormat("d MMM yyyy", locale).apply { timeZone = zone }.format(Date(millis))
+    ): String = dayFormat.format(Instant.ofEpochMilli(millis).atZone(zone.toZoneId()))
 
     /** December 2026 */
     fun month(
         millis: Long,
         zone: TimeZone = TimeZone.getDefault(),
-    ): String = SimpleDateFormat("MMMM yyyy", locale).apply { timeZone = zone }.format(Date(millis))
+    ): String = monthFormat.format(Instant.ofEpochMilli(millis).atZone(zone.toZoneId()))
 
     /** How long ago [then] was: "just now", "5 minutes ago", "yesterday", "on 3 Nov 2026". */
     fun ago(

@@ -17,13 +17,18 @@ import coil3.fetch.ImageFetchResult
 import coil3.key.Keyer
 import coil3.request.Options
 import coil3.size.pxOrElse
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.job
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 
 /** A photo or video of the media index, shown small: what Android keeps for it, not its original bytes. */
 data class Thumbnail(
     val uri: Uri,
     val video: Boolean,
+    /** Changes with the item ([com.lightcella.core.ScannedMedia.generation]), so an edit shows. */
+    val generation: Long,
 )
 
 /**
@@ -38,14 +43,40 @@ private class ThumbnailFetcher(
     override suspend fun fetch(): FetchResult {
         val side = maxOf(options.size.width.pxOrElse { DEFAULT_SIDE }, options.size.height.pxOrElse { DEFAULT_SIDE })
         val signal = CancellationSignal()
-        val stop = currentCoroutineContext().job.invokeOnCompletion { signal.cancel() }
         val bitmap =
-            try {
-                load(side, signal)
-            } finally {
-                stop.dispose()
+            coroutineScope {
+                var done = false
+                // Android works on a request until told to stop: cancelled (scrolled away), it is told.
+                val watch =
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            if (!done) stop(signal)
+                        }
+                    }
+                try {
+                    runInterruptible { load(side, signal) }
+                } finally {
+                    done = true
+                    watch.cancel()
+                }
             } ?: throw java.io.FileNotFoundException(thumbnail.uri.toString())
         return ImageFetchResult(bitmap.asImage(), isSampled = true, dataSource = DataSource.DISK)
+    }
+
+    private fun stop(signal: CancellationSignal) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            signal.cancel()
+            return
+        }
+        val id = ContentUris.parseId(thumbnail.uri)
+        @Suppress("DEPRECATION")
+        if (thumbnail.video) {
+            MediaStore.Video.Thumbnails.cancelThumbnailRequest(context.contentResolver, id)
+        } else {
+            MediaStore.Images.Thumbnails.cancelThumbnailRequest(context.contentResolver, id)
+        }
     }
 
     private fun load(
@@ -80,12 +111,12 @@ private class ThumbnailFetcher(
     }
 }
 
-/** One entry in the memory cache per item, as long as it stays the same item. */
+/** One entry in the memory cache per item and version: an edited item, or another under a reused id, shows anew. */
 private class ThumbnailKeyer : Keyer<Thumbnail> {
     override fun key(
         data: Thumbnail,
         options: Options,
-    ) = data.uri.toString()
+    ) = "${data.uri} ${data.generation}"
 }
 
 /** The image loader of the screens: thumbnails of the media index, kept in memory while they are shown. */

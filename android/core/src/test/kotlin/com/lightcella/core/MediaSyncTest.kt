@@ -137,9 +137,30 @@ class MediaSyncTest {
         sync(item(1))
         val read = store.find(1)!!
         store.setPick(listOf(1), Pick.NEVER)
-        store.saveScan(listOf(read.copy(media = read.media.copy(generation = 9))), emptyList(), store.scanPosition()!!)
+        store.saveScan(
+            listOf(read.copy(media = read.media.copy(generation = 9))),
+            emptyList(),
+            store.scanPosition()!!,
+            mapOf(1L to 1L),
+        )
         assertEquals(Pick.NEVER, store.find(1)!!.pick)
         assertEquals(BackupState.EXCLUDED, store.find(1)!!.state)
+    }
+
+    @Test
+    fun aPickMadeDuringAnIndexRebuildFollowsTheFile() {
+        sync(item(1))
+        val read = store.find(1)!!
+        store.setPick(listOf(1), Pick.NEVER)
+        // The rebuild scan read the file before the pick and found it under id 7.
+        store.saveScan(
+            listOf(read.copy(media = read.media.copy(mediaId = 7))),
+            listOf(1L),
+            ScanPosition("v2", 1, 0),
+            mapOf(7L to 1L),
+        )
+        assertEquals(Pick.NEVER, store.find(7)!!.pick)
+        assertEquals(BackupState.EXCLUDED, store.find(7)!!.state)
     }
 
     @Test

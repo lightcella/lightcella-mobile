@@ -8,6 +8,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lightcella.app.Backup
@@ -66,12 +67,6 @@ data class HomeState(
         get() = defaultRule == FolderRule.Off && folders.none { (rules[it.id] ?: defaultRule) != FolderRule.Off }
 }
 
-/** The folder open on screen, and its grid. */
-class FolderView(
-    val folderId: Long,
-    val entries: List<GridEntry>,
-)
-
 class HomeViewModel(
     application: Application,
 ) : AndroidViewModel(application) {
@@ -86,8 +81,14 @@ class HomeViewModel(
 
     private val _folder = MutableStateFlow<FolderView?>(null)
 
-    /** The grid of the folder last opened, read again with the rest by [refresh]. */
+    /** The grid of the folder last opened, read again with the rest by [refresh] while it is open. */
     val folder: StateFlow<FolderView?> = _folder
+    private var openFolderId: Long? = null
+    private var folderLoad: Job? = null
+
+    /** The items selected in the open folder: here, so that it outlives a rotation however large it is. */
+    val selection = mutableStateOf(emptySet<Long>())
+    private var selectionFolderId: Long? = null
 
     // Pause from the Quick Settings tile, while the app is on screen, shows at once.
     private val statusListener = app.status.listen { if (app.status.paused != _state.value.paused) refresh() }
@@ -125,7 +126,7 @@ class HomeViewModel(
                         waitingFor(),
                     )
                 }
-            _folder.value?.let { loadFolder(it.folderId) }
+            loadFolder()
             // Only what was read: [HomeState.running] is the collector's alone.
             _state.update {
                 it.copy(
@@ -332,16 +333,31 @@ class HomeViewModel(
     }
 
     fun openFolder(folderId: Long) {
-        viewModelScope.launch { loadFolder(folderId) }
+        if (folderId != selectionFolderId) selection.value = emptySet()
+        selectionFolderId = folderId
+        openFolderId = folderId
+        loadFolder()
     }
 
-    private suspend fun loadFolder(folderId: Long) {
-        val entries =
-            withContext(Dispatchers.IO) {
-                val rule = app.store.rules()[folderId] ?: app.store.defaultRule()
-                gridEntries(app.store.folderItems(folderId), rule)
+    /** The folder's screen is gone: its grid is no longer read again. */
+    fun closeFolder() {
+        openFolderId = null
+        folderLoad?.cancel()
+    }
+
+    /** Reads the open folder's grid; a read still going is dropped, so an older grid cannot replace a newer one. */
+    private fun loadFolder() {
+        val folderId = openFolderId ?: return
+        folderLoad?.cancel()
+        folderLoad =
+            viewModelScope.launch {
+                val view =
+                    withContext(Dispatchers.IO) {
+                        val rule = app.store.rules()[folderId] ?: app.store.defaultRule()
+                        folderView(folderId, app.store.folderItems(folderId), rule)
+                    }
+                _folder.value = view
             }
-        _folder.value = FolderView(folderId, entries)
     }
 
     /** Picks the items of [mediaIds] by hand, or lets them follow their folder again with null. */

@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +25,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -31,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
@@ -40,6 +42,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,16 +51,18 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,8 +75,11 @@ import com.lightcella.app.FolderItem
 import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
 import com.lightcella.core.Pick
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withTimeoutOrNull
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneId
 
 /** A row of a folder's grid: a month, the line of a date limit, or an item. */
 sealed interface GridEntry {
@@ -94,14 +103,55 @@ sealed interface GridEntry {
     }
 }
 
+/** A folder's grid and what its screen says of it, worked out off the main thread when it loads. */
+class FolderView(
+    val folderId: Long,
+    val entries: List<GridEntry>,
+    /** Where each item is in [entries], by media id. */
+    val positions: Map<Long, Int>,
+    /** The positions in [entries] of the items, in order. */
+    val itemPositions: IntArray,
+    val waiting: Int,
+    val failed: Int,
+    /** The items set by hand. */
+    val picked: Set<Long>,
+)
+
+fun folderView(
+    folderId: Long,
+    items: List<FolderItem>,
+    rule: FolderRule,
+): FolderView {
+    val entries = gridEntries(items, rule)
+    val positions = HashMap<Long, Int>(items.size * 2)
+    val itemPositions = IntArray(items.size)
+    var n = 0
+    entries.forEachIndexed { i, entry ->
+        if (entry is GridEntry.Item) {
+            positions[entry.item.id] = i
+            itemPositions[n++] = i
+        }
+    }
+    return FolderView(
+        folderId,
+        entries,
+        positions,
+        itemPositions,
+        waiting = items.count { it.state == BackupState.PENDING },
+        failed = items.count { it.state == BackupState.FAILED },
+        picked = items.filter { it.pick != null }.mapTo(HashSet()) { it.id },
+    )
+}
+
 /** A folder's items with its months, newest first, and the line of a Since rule before the first it leaves out. */
 fun gridEntries(
     items: List<FolderItem>,
     rule: FolderRule,
 ): List<GridEntry> {
     val since = (rule as? FolderRule.Since)?.sinceMillis
+    val zone = ZoneId.systemDefault()
     val entries = ArrayList<GridEntry>(items.size + 48)
-    var month: String? = null
+    var month: YearMonth? = null
     var limitShown = false
     for (item in items) {
         if (since != null && !limitShown && item.takenMillis < since) {
@@ -109,10 +159,11 @@ fun gridEntries(
             limitShown = true
             month = null
         }
-        val label = Words.month(item.takenMillis)
-        if (label != month) {
-            entries += GridEntry.Month(label, "month ${entries.size}")
-            month = label
+        val itemMonth = YearMonth.from(Instant.ofEpochMilli(item.takenMillis).atZone(zone))
+        if (itemMonth != month) {
+            // One month can show on both sides of the limit.
+            entries += GridEntry.Month(Words.month(item.takenMillis), "$itemMonth $limitShown")
+            month = itemMonth
         }
         entries += GridEntry.Item(item)
     }
@@ -127,14 +178,19 @@ fun FolderScreen(
 ) {
     val state by model.state.collectAsState()
     val view by model.folder.collectAsState()
-    LaunchedEffect(folderId) { model.openFolder(folderId) }
+    // Read again with the rest while on screen, and no longer once left.
+    DisposableEffect(folderId) {
+        model.openFolder(folderId)
+        onDispose { model.closeFolder() }
+    }
     FolderContent(
         state = state,
         folderId = folderId,
-        entries = view?.takeIf { it.folderId == folderId }?.entries,
+        view = view?.takeIf { it.folderId == folderId },
         onBack = onBack,
         onRule = model::setRule,
         onPick = { ids, pick -> model.setPick(ids, pick) },
+        selected = model.selection,
     )
 }
 
@@ -143,23 +199,27 @@ fun FolderScreen(
 fun FolderContent(
     state: HomeState,
     folderId: Long,
-    /** Null while they load. */
-    entries: List<GridEntry>?,
+    /** Null while it loads. */
+    view: FolderView?,
     onBack: () -> Unit,
     onRule: (Long, FolderRule) -> Unit,
     onPick: (Set<Long>, Pick?) -> Unit,
-    /** For screenshots. */
-    initiallySelected: Set<Long> = emptySet(),
+    /** Kept by the caller, so that it outlives a rotation however large it is. */
+    selected: MutableState<Set<Long>> = remember { mutableStateOf(emptySet()) },
 ) {
     val folder = state.folders.firstOrNull { it.id == folderId }
     val rule = state.rules[folderId] ?: state.defaultRule
-    val selected = rememberSaveable { mutableStateOf(initiallySelected) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = selected.value.isNotEmpty()) { selected.value = emptySet() }
-    val pickedSelected =
-        remember(entries, selected.value) {
-            entries.orEmpty().any { it is GridEntry.Item && it.item.id in selected.value && it.item.pick != null }
+    // Items deleted meanwhile are no longer selected.
+    LaunchedEffect(view) {
+        val positions = view?.positions ?: return@LaunchedEffect
+        if (selected.value.any { it !in positions }) {
+            selected.value =
+                selected.value.filterTo(HashSet()) { it in positions }
         }
+    }
+    val pickedSelected = remember(view, selected.value) { view?.picked.orEmpty().any { it in selected.value } }
     Page(
         folder?.name?.ifEmpty { "Other" } ?: "",
         // As system Back: a selection is cleared before the screen is left.
@@ -187,21 +247,21 @@ fun FolderContent(
             @Composable {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     RuleBox(rule) { choosing = true }
-                    if (folder != null) Muted(folderCount(folder, rule, entries))
+                    if (folder != null) Muted(folderCount(folder, rule, view))
                 }
             }
         when {
-            entries == null -> {
+            view == null -> {
                 header()
             }
 
-            entries.isEmpty() -> {
+            view.entries.isEmpty() -> {
                 header()
                 EmptyLine("No photos here any more.")
             }
 
             else -> {
-                PhotoGrid(entries, selected, header)
+                PhotoGrid(view, selected, header)
             }
         }
     }
@@ -219,23 +279,22 @@ fun FolderContent(
     }
 }
 
-/** "3 picked · 30 of 32 backed up", or how many there are in a folder that is off. */
+/** "30 of 32 backed up · 2 waiting", or how many there are in a folder that is off and how many are picked. */
 private fun folderCount(
     folder: Folder,
     rule: FolderRule,
-    entries: List<GridEntry>?,
+    view: FolderView?,
 ): String {
-    val items = entries.orEmpty().mapNotNull { (it as? GridEntry.Item)?.item }
-    val waiting = items.count { it.state == BackupState.PENDING }
-    val failed = items.count { it.state == BackupState.FAILED }
-    val picked = items.count { it.pick != null }
+    val waiting = view?.waiting ?: 0
+    val failed = view?.failed ?: 0
+    val picked = view?.picked?.size ?: 0
     // A number keeps to its word when the line wraps.
     return listOfNotNull(
         countLine(folder, rule),
-        if (waiting > 0) "${Words.count(waiting)}\u00A0waiting" else null,
-        if (failed > 0) "${Words.count(failed)}\u00A0not backed up" else null,
+        if (waiting > 0) "${Words.count(waiting)} waiting" else null,
+        if (failed > 0) "${Words.count(failed)} not backed up" else null,
         // Elsewhere the marks on the photos show them; in a folder that is off they are all that goes.
-        if (picked > 0 && rule == FolderRule.Off) "${Words.count(picked)}\u00A0picked" else null,
+        if (picked > 0 && rule == FolderRule.Off) "${Words.count(picked)} picked" else null,
     ).joinToString(" · ")
 }
 
@@ -251,7 +310,7 @@ private fun RuleBox(
             .heightIn(min = 56.dp)
             .clip(shape)
             .border(1.dp, MaterialTheme.colorScheme.outline, shape)
-            .clickable(onClickLabel = "Change", role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -268,24 +327,26 @@ private fun RuleBox(
 
 @Composable
 private fun ColumnScope.PhotoGrid(
-    entries: List<GridEntry>,
+    view: FolderView,
     selected: MutableState<Set<Long>>,
     header: @Composable () -> Unit,
 ) {
     val grid = rememberLazyGridState()
-    val scrollSpeed = remember { mutableFloatStateOf(0f) }
-    // While a drag-select is held at the top or bottom edge, the grid scrolls on its own.
-    LaunchedEffect(scrollSpeed.floatValue) {
-        if (scrollSpeed.floatValue != 0f) {
-            while (isActive) {
-                grid.scrollBy(scrollSpeed.floatValue)
-                delay(10)
+    val drag = remember { DragSelect(grid, selected) }
+    drag.view = view
+    // While a drag-select is held at the top or bottom edge, the grid scrolls on its own, a step a frame, and the
+    // selection follows what passes under the finger.
+    LaunchedEffect(drag) {
+        snapshotFlow { drag.speed != 0f }.collectLatest { moving ->
+            while (moving) {
+                withFrameNanos { }
+                grid.scrollBy(drag.speed)
+                drag.extend()
             }
         }
     }
-    val index = remember(entries) { entries.indices.filter { entries[it] is GridEntry.Item } }
     val selecting = selected.value.isNotEmpty()
-    val haptics = LocalHapticFeedback.current
+    val entries = view.entries
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 80.dp),
         state = grid,
@@ -293,7 +354,7 @@ private fun ColumnScope.PhotoGrid(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .dragToSelect(grid, entries, index, selected, scrollSpeed, haptics),
+                .pointerInput(drag) { drag.detect(this) },
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
@@ -315,9 +376,15 @@ private fun ColumnScope.PhotoGrid(
 
                 is GridEntry.Item -> {
                     val id = entry.item.id
-                    Cell(entry.item, selecting, id in selected.value) { on ->
-                        selected.value = if (on) selected.value + id else selected.value - id
-                    }
+                    val on = id in selected.value
+                    Cell(
+                        entry.item,
+                        selecting,
+                        on,
+                        onClick = { selected.value = if (on) selected.value - id else selected.value + id },
+                        // Dragging on from here is the grid's; this is the press alone, and TalkBack's action.
+                        onLongClick = { if (!on) selected.value += id },
+                    )
                 }
             }
         }
@@ -326,72 +393,94 @@ private fun ColumnScope.PhotoGrid(
 
 /**
  * A long press selects the item under it, and dragging on selects every item from there to the finger, as in a
- * gallery. Taps are the items' own. From Android's photo grid sample.
+ * gallery; taps are the items' own. After Android's photo grid sample. Items are told by id, so the grid may be
+ * read again during a drag.
  */
-private fun Modifier.dragToSelect(
-    grid: LazyGridState,
-    entries: List<GridEntry>,
-    /** The positions in [entries] of the items, in order. */
-    index: List<Int>,
-    selected: MutableState<Set<Long>>,
-    scrollSpeed: MutableState<Float>,
-    haptics: HapticFeedback,
-): Modifier =
-    pointerInput(entries) {
-        fun itemAt(point: Offset): Int? =
-            grid.layoutInfo.visibleItemsInfo
-                .find { it.size.toIntRect().contains(point.round() - it.offset) }
-                ?.index
-                ?.takeIf { entries[it] is GridEntry.Item }
+private class DragSelect(
+    private val grid: LazyGridState,
+    private val selected: MutableState<Set<Long>>,
+) {
+    /** The grid as it is now. */
+    var view: FolderView? = null
 
-        fun idsBetween(
-            a: Int,
-            b: Int,
-        ): Set<Long> {
-            val from = index.binarySearch(minOf(a, b))
-            val to = index.binarySearch(maxOf(a, b))
-            return (from..to).mapTo(HashSet()) { (entries[index[it]] as GridEntry.Item).item.id }
-        }
-        var start: Int? = null
-        var current: Int? = null
-        var before = emptySet<Long>()
-        val edge = 48.dp.toPx()
-        detectDragGesturesAfterLongPress(
-            onDragStart = { point ->
-                itemAt(point)?.let {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    start = it
-                    current = it
-                    before = selected.value
-                    selected.value = before + idsBetween(it, it)
+    /** How far the grid scrolls each frame: towards the edge the finger is held at, 0 away from them. */
+    var speed by mutableFloatStateOf(0f)
+    private var anchor: Long? = null
+    private var current: Long? = null
+    private var before = emptySet<Long>()
+    private var finger = Offset.Zero
+
+    /**
+     * Watches touches before the items and the scrolling do: once a finger has stayed on an item for a long press,
+     * its moves are the selection's, not a scroll's. The item handles the press itself (see [Cell]).
+     */
+    suspend fun detect(scope: PointerInputScope) =
+        scope.awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val edge = 48.dp.toPx()
+            // Null once the long press time is up with the finger down and still: anything else is not one.
+            val notLong =
+                withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    while (true) {
+                        val change =
+                            awaitPointerEvent(
+                                PointerEventPass.Initial,
+                            ).changes.firstOrNull { it.id == down.id }
+                        if (change == null || !change.pressed) break
+                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                    }
+                    true
                 }
-            },
-            onDragCancel = {
-                start = null
-                scrollSpeed.value = 0f
-            },
-            onDragEnd = {
-                start = null
-                scrollSpeed.value = 0f
-            },
-            onDrag = { change, _ ->
-                val from = start ?: return@detectDragGesturesAfterLongPress
-                val y = change.position.y
-                scrollSpeed.value =
+            if (notLong != null) return@awaitEachGesture
+            val id = idAt(down.position) ?: return@awaitEachGesture
+            anchor = id
+            current = id
+            before = selected.value
+            finger = down.position
+            selected.value = before + id
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
+                if (change == null || !change.pressed) break
+                change.consume()
+                finger = change.position
+                speed =
                     when {
-                        y > size.height - edge -> (y - (size.height - edge)) / 4
-                        y < edge -> -(edge - y) / 4
+                        finger.y > size.height - edge -> (finger.y - (size.height - edge)) / 3
+                        finger.y < edge -> -(edge - finger.y) / 3
                         else -> 0f
                     }
-                itemAt(change.position)?.let {
-                    if (it != current) {
-                        current = it
-                        selected.value = before + idsBetween(from, it)
-                    }
-                }
-            },
-        )
+                extend()
+            }
+            anchor = null
+            speed = 0f
+        }
+
+    /** Selects from where the drag started to the item under the finger. */
+    fun extend() {
+        val from = anchor ?: return
+        val to = idAt(finger) ?: return
+        if (to == current) return
+        current = to
+        selected.value = before + between(from, to)
     }
+
+    private fun idAt(point: Offset): Long? =
+        grid.layoutInfo.visibleItemsInfo
+            .find { it.size.toIntRect().contains(point.round() - it.offset) }
+            ?.key as? Long
+
+    private fun between(
+        a: Long,
+        b: Long,
+    ): Set<Long> {
+        val view = view ?: return emptySet()
+        val pa = view.positions[a] ?: return emptySet()
+        val pb = view.positions[b] ?: return emptySet()
+        val from = view.itemPositions.binarySearch(minOf(pa, pb))
+        val to = view.itemPositions.binarySearch(maxOf(pa, pb))
+        return (from..to).mapTo(HashSet()) { (view.entries[view.itemPositions[it]] as GridEntry.Item).item.id }
+    }
+}
 
 @Composable
 private fun MonthLabel(label: String) {
@@ -435,7 +524,8 @@ private fun Cell(
     item: FolderItem,
     selecting: Boolean,
     selected: Boolean,
-    onSelected: (Boolean) -> Unit,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val out = item.state == BackupState.EXCLUDED || item.state == BackupState.BLOCKED
@@ -461,8 +551,13 @@ private fun Cell(
             .aspectRatio(1f)
             .clip(RoundedCornerShape(4.dp))
             .background(colors.surfaceContainerHigh)
-            .toggleable(value = selected, role = Role.Checkbox, onValueChange = onSelected)
-            .semantics { contentDescription = description },
+            // A long press is not a tap: let go, it leaves the item it selected selected.
+            .combinedClickable(onLongClickLabel = "Select", onLongClick = onLongClick, onClick = onClick)
+            .semantics {
+                contentDescription = description
+                role = Role.Checkbox
+                toggleableState = ToggleableState(selected)
+            },
     ) {
         AsyncImage(
             model = item.thumbnail,

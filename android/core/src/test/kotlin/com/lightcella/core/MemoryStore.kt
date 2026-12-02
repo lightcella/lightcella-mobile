@@ -19,11 +19,12 @@ class MemoryStore : BackupStore {
         items: List<BackupRecord>,
         gone: Collection<Long>,
         position: ScanPosition,
+        readFrom: Map<Long, Long>,
     ) {
+        // Read before anything is written: a record may move to an id another one leaves.
+        val picks = items.map { item -> readFrom[item.mediaId]?.let { pickOf(it, item.pick) } ?: item.pick }
         gone.forEach(records::remove)
-        // In another index the ids have moved, and the scan carried the picks with them.
-        val sameIndex = this.position?.indexVersion == position.indexVersion
-        items.forEach { if (sameIndex) save(it) else records[it.mediaId] = ruledByNow(it) }
+        items.forEachIndexed { i, item -> records[item.mediaId] = ruledByNow(item.copy(pick = picks[i])) }
         this.position = position
     }
 
@@ -44,9 +45,14 @@ class MemoryStore : BackupStore {
     }
 
     override fun save(record: BackupRecord) {
-        val stored = records[record.mediaId]
-        records[record.mediaId] = ruledByNow(if (stored != null) record.copy(pick = stored.pick) else record)
+        records[record.mediaId] = ruledByNow(record.copy(pick = pickOf(record.mediaId, record.pick)))
     }
+
+    /** The pick stored under [id], or [otherwise] if nothing is. */
+    private fun pickOf(
+        id: Long,
+        otherwise: Pick?,
+    ) = records[id].let { if (it != null) it.pick else otherwise }
 
     override fun setPick(
         mediaIds: Collection<Long>,

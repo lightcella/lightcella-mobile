@@ -145,13 +145,15 @@ interface BackupStore {
 
     /**
      * Stores [items] under the rules as they are then, replacing the records they have, drops the records of [gone],
-     * and stores [position], together. In the same index as the last scan, each keeps the [BackupRecord.pick] stored
-     * for its id, as [save] does; in another index, ids have moved and the scan carried the picks to the new ones.
+     * and stores [position], together. [readFrom] gives, for each item made from a stored record, the id that record
+     * is under (another one when the index was rebuilt): the item takes the [BackupRecord.pick] stored there as it is
+     * when written, so a pick set during the scan is kept and follows its file. Items not in it keep their own.
      */
     fun saveScan(
         items: List<BackupRecord>,
         gone: Collection<Long>,
         position: ScanPosition,
+        readFrom: Map<Long, Long>,
     )
 
     /** Up to [limit] records in [state] after [after] (from the start when null), newest taken first. */
