@@ -34,7 +34,6 @@ class UploadClientTest {
             chunkSize = 4,
             checkMaxHashes = 2,
             extensions = setOf(".jpg"),
-            features = setOf("device_folder"),
         )
 
     private val sessionId = "0f8fad5b-d9cb-469f-a165-70867728950e"
@@ -80,11 +79,10 @@ class UploadClientTest {
     }
 
     private val capabilities =
-        """{"server_version":"0.4.0","api":{"upload":1},
+        """{"server_version":"0.4.0",
            "content_hash":{"algorithm":"sha256-leaves","leaf_size":4194304},
            "upload":{"max_file_size":10737418240,"max_single_request_size":10485760,"max_chunk_size":16777216,
                      "recommended_chunk_size":4194304,"check_max_hashes":1000,"session_ttl_seconds":604800},
-           "features":["device_folder","blocked_uploads"],
            "extensions":{"image":[".jpg",".HEIC"],"raw":[".dng"],"video":[".mp4"],"sidecar":[".xmp"]}}"""
 
     @Test
@@ -99,7 +97,6 @@ class UploadClientTest {
         assertEquals(setOf(".jpg", ".heic", ".dng", ".mp4"), info.extensions)
         assertTrue(info.accepts("IMG.HEIC"))
         assertFalse(info.accepts("IMG.xmp"))
-        assertEquals(setOf("device_folder", "blocked_uploads"), info.features)
 
         assertEquals("/lc/api/v1/auth/status", take().url.encodedPath)
         val request = take()
@@ -123,7 +120,6 @@ class UploadClientTest {
     fun connectRefusesAServerWithAnotherHashOrNoLimits() {
         for (changed in listOf(
             capabilities.replace("\"leaf_size\":4194304", "\"leaf_size\":1048576"),
-            capabilities.replace("\"upload\":1", "\"upload\":2"),
             capabilities.replace("\"check_max_hashes\":1000", "\"check_max_hashes\":0"),
         )) {
             respond(200, """{"api_contract":1}""")
@@ -186,19 +182,6 @@ class UploadClientTest {
         assertEquals("10", request.headers["Upload-Length"])
         assertEquals("?1", request.headers["Upload-Complete"])
         assertEquals("0123456789", request.body!!.utf8())
-    }
-
-    @Test
-    fun namesTheDeviceFolderOnlyToAServerThatKnowsIt() {
-        respond(201, """{"success":true,"duplicate":true}""")
-        val uploaded =
-            client.upload(
-                Source("abc".toByteArray()),
-                ServerInfo("0.3.0", 1000, 10, 4, 2, setOf(".jpg"), emptySet()),
-            )
-        assertTrue(uploaded.duplicate)
-        assertNull(uploaded.photoId)
-        assertNull(take().url.queryParameter("device_folder"))
     }
 
     @Test
@@ -275,7 +258,7 @@ class UploadClientTest {
         val grown = Source(ByteArray(16385), size = 16384)
         respond(201, """{"success":true,"duplicate":false}""")
         assertThrows<SourceChangedException> {
-            client.upload(grown, ServerInfo("0.4.0", 1 shl 20, 1 shl 20, 4, 2, setOf(".jpg"), emptySet()))
+            client.upload(grown, ServerInfo("0.4.0", 1 shl 20, 1 shl 20, 4, 2, setOf(".jpg")))
         }
         val arrived = server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS)
         assertTrue(arrived == null || arrived.bodySize < 16384)

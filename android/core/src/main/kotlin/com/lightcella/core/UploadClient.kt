@@ -288,7 +288,7 @@ class UploadClient(
             authorized("uploads") {
                 addQueryParameter("original_filename", source.filename)
                 addQueryParameter("content_hash", source.contentHash)
-                addCompletionFields(source, info)
+                addCompletionFields(source)
             }.header("Upload-Length", source.size.toString()).header("Upload-Complete", "?1").post(body)
         return try {
             execute(request.build()).use { response ->
@@ -361,7 +361,7 @@ class UploadClient(
                 if (filled != length || (last && input.read() != -1)) throw SourceChangedException(source)
 
                 val request =
-                    authorized("uploads/$id") { if (last) addCompletionFields(source, info) }
+                    authorized("uploads/$id") { if (last) addCompletionFields(source) }
                         .header("Upload-Offset", offset.toString())
                         .header("Upload-Complete", if (last) "?1" else "?0")
                         .patch(oneShot(buffer, length))
@@ -485,13 +485,9 @@ class UploadClient(
     }
 
     /** What the server reads only on the request that completes an upload. */
-    private fun HttpUrl.Builder.addCompletionFields(
-        source: UploadSource,
-        info: ServerInfo,
-    ) {
+    private fun HttpUrl.Builder.addCompletionFields(source: UploadSource) {
         if (source.mtimeSeconds > 0) addQueryParameter("client_mtime", source.mtimeSeconds.toString())
-        // Only to a server that names it: an older one would refuse an unknown field.
-        val folder = source.deviceFolder?.takeIf { it.isNotBlank() && "device_folder" in info.features }
+        val folder = source.deviceFolder?.takeIf { it.isNotBlank() }
         if (folder != null) addQueryParameter("device_folder", folder)
     }
 

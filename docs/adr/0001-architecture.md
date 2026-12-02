@@ -117,7 +117,7 @@ server whether it can pair; it tries.
   `complete` nor `blocked`. Newest first, by date taken. Empty files are skipped: the server refuses them.
 - A file up to `max_single_request_size` is sent whole; a larger one as a session in `recommended_chunk_size` parts,
   resumed from the server's offset. The session id and the returned `photo_id` are stored per item.
-- `device_folder` is sent when `capabilities.features` lists it.
+- `device_folder` is sent with every upload.
 - A blocked file is a state, not an error. It is not retried, and is asked about again during later runs and when
   the user taps *Try again*.
 - An edited photo has new bytes and is sent as a new photo. When the server supports it (lightcella/lightcella#1189),
@@ -203,7 +203,7 @@ server whether it can pair; it tries.
 ## Server changes this depends on
 
 - lightcella/lightcella#1182 (the *Add a phone* card and the `/pair` page), and release v0.4.0.
-- A duplicate check at completion that also covers uploads still being filed, listed in `capabilities.features`.
+- A duplicate check at completion that also covers uploads still being filed.
   Without it, a whole file is not resent in the same run.
 - Not required: lightcella/lightcella#1187 (scope of a paired password, self-delete, default expiry),
   lightcella/lightcella#1189 (edits as a display source), `Upload-Offset` on the 409 a PATCH gets while another

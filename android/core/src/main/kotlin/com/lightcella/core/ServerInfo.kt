@@ -14,8 +14,6 @@ class ServerInfo(
     val checkMaxHashes: Int,
     /** Lowercase, with the dot: ".jpg". */
     val extensions: Set<String>,
-    /** What the server has added to the upload API since version 1, by name. Unknown names are ignored. */
-    val features: Set<String>,
 ) {
     fun accepts(filename: String): Boolean {
         val dot = filename.lastIndexOf('.')
@@ -23,7 +21,6 @@ class ServerInfo(
     }
 
     companion object {
-        const val API_VERSION = 1
         const val CONTENT_HASH_ALGORITHM = "sha256-leaves"
 
         // Upper bounds on what the server may ask for. A part or a whole file is a request that starts again from
@@ -35,9 +32,11 @@ class ServerInfo(
         // The kinds of `extensions` to back up. Sidecars (.xmp) are not photos or videos, and a phone has none.
         private val MEDIA_KINDS = listOf("image", "raw", "video")
 
-        /** Null when [json] lacks a limit, has one that is not positive, or names an API or hash this app lacks. */
+        /**
+         * Null when [json] lacks a limit, has one that is not positive, or names a hash this app lacks. The API version
+         * is `api_contract` in `auth/status`, checked before ([UploadClient.connect]).
+         */
         fun parse(json: JsonObject): ServerInfo? {
-            if (json.obj("api")?.int("upload") != API_VERSION) return null
             val hash = json.obj("content_hash") ?: return null
             if (hash.string("algorithm") != CONTENT_HASH_ALGORITHM ||
                 hash.long("leaf_size") != ContentHash.LEAF_SIZE.toLong()
@@ -58,7 +57,6 @@ class ServerInfo(
                 chunkSize = minOf(recommendedChunk, maxChunk, MAX_CHUNK).toInt(),
                 checkMaxHashes = minOf(checkMaxHashes, MAX_CHECK_HASHES.toLong()).toInt(),
                 extensions = MEDIA_KINDS.flatMap { strings(extensions[it]) }.map { it.lowercase() }.toSet(),
-                features = strings(json["features"]).toSet(),
             )
         }
 

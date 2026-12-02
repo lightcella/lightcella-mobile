@@ -21,7 +21,7 @@ class BackupRunnerTest {
     private var now = 1_000_000L
     private lateinit var runner: BackupRunner
 
-    private val info = ServerInfo("0.4.0", 1000, 1000, 4, 100, setOf(".jpg"), setOf("device_folder"))
+    private val info = ServerInfo("0.4.0", 1000, 1000, 4, 100, setOf(".jpg"))
 
     @Before
     fun setUp() {
@@ -329,10 +329,10 @@ class BackupRunnerTest {
 
     private companion object {
         const val CAPABILITIES =
-            """{"server_version":"0.4.0","api":{"upload":1},
+            """{"server_version":"0.4.0",
                "content_hash":{"algorithm":"sha256-leaves","leaf_size":4194304},
                "upload":{"max_file_size":1000,"max_single_request_size":1000,"max_chunk_size":4,
                          "recommended_chunk_size":4,"check_max_hashes":100},
-               "features":[],"extensions":{"image":[".jpg"]}}"""
+               "extensions":{"image":[".jpg"]}}"""
     }
 }
