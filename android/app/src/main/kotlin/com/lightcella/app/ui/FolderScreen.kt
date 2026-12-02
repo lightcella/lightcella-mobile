@@ -50,6 +50,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -58,6 +59,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toIntRect
 import coil3.compose.AsyncImage
 import com.lightcella.app.Folder
@@ -158,7 +160,8 @@ fun FolderContent(
         }
     Page(
         folder?.name?.ifEmpty { "Other" } ?: "",
-        onBack = onBack,
+        // As system Back: a selection is cleared before the screen is left.
+        onBack = { if (selected.value.isEmpty()) onBack() else selected.value = emptySet() },
         subtitle = folder?.path?.ifEmpty { null },
         scroll = false,
         bottom =
@@ -177,12 +180,27 @@ fun FolderContent(
                 }
             },
     ) {
-        RuleBox(rule) { choosing = true }
-        if (folder != null) Muted(folderCount(folder, rule, entries))
+        // In the grid, so that at large font sizes it scrolls away and leaves the photos the room.
+        val header =
+            @Composable {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    RuleBox(rule) { choosing = true }
+                    if (folder != null) Muted(folderCount(folder, rule, entries))
+                }
+            }
         when {
-            entries == null -> Unit
-            entries.isEmpty() -> EmptyLine("No photos here any more.")
-            else -> PhotoGrid(entries, selected)
+            entries == null -> {
+                header()
+            }
+
+            entries.isEmpty() -> {
+                header()
+                EmptyLine("No photos here any more.")
+            }
+
+            else -> {
+                PhotoGrid(entries, selected, header)
+            }
         }
     }
     if (choosing && folder != null) {
@@ -205,10 +223,16 @@ private fun folderCount(
     rule: FolderRule,
     entries: List<GridEntry>?,
 ): String {
-    val picked = entries.orEmpty().count { it is GridEntry.Item && it.item.pick != null }
+    val items = entries.orEmpty().mapNotNull { (it as? GridEntry.Item)?.item }
+    val waiting = items.count { it.state == BackupState.PENDING }
+    val failed = items.count { it.state == BackupState.FAILED }
+    val picked = items.count { it.pick != null }
     return listOfNotNull(
-        if (picked > 0) "${Words.count(picked)} picked" else null,
         countLine(folder, rule),
+        if (waiting > 0) "${Words.count(waiting)} waiting" else null,
+        if (failed > 0) "${Words.count(failed)} not backed up" else null,
+        // Elsewhere the marks on the photos show them; in a folder that is off they are all that goes.
+        if (picked > 0 && rule == FolderRule.Off) "${Words.count(picked)} picked" else null,
     ).joinToString(" · ")
 }
 
@@ -243,6 +267,7 @@ private fun RuleBox(
 private fun ColumnScope.PhotoGrid(
     entries: List<GridEntry>,
     selected: MutableState<Set<Long>>,
+    header: @Composable () -> Unit,
 ) {
     val grid = rememberLazyGridState()
     val scrollSpeed = remember { mutableFloatStateOf(0f) }
@@ -269,6 +294,7 @@ private fun ColumnScope.PhotoGrid(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
+        item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") { header() }
         items(
             count = entries.size,
             key = { entries[it].key },
@@ -421,7 +447,11 @@ private fun Cell(
             if (item.thumbnail.video) "Video" else "Photo",
             Words.day(item.takenMillis),
             stateWords(item),
-            pick?.let { it.lowercase() + " backed up" },
+            when (item.pick) {
+                Pick.ALWAYS -> "set to always back up"
+                Pick.NEVER -> "set to never back up"
+                null -> null
+            },
         ).joinToString(", ")
     Box(
         Modifier
@@ -443,14 +473,17 @@ private fun Cell(
                 Glyphs.Play,
                 contentDescription = null,
                 tint = Color.White,
-                modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(16.dp),
+                modifier = Modifier.align(Alignment.BottomStart).padding(5.dp).size(16.dp),
             )
         }
         if (pick != null) {
+            // On a photo a few lines of text across fit at most: the label grows with the font size only so far.
+            val scale = LocalDensity.current.fontScale
             Text(
                 pick,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp * (minOf(scale, 1.3f) / scale)),
                 color = Color.White,
+                maxLines = 1,
                 modifier =
                     Modifier
                         .padding(4.dp)
@@ -461,13 +494,26 @@ private fun Cell(
         Mark(item.state, Modifier.align(Alignment.BottomEnd).padding(5.dp))
         if (selected) {
             Box(Modifier.fillMaxSize().border(3.dp, colors.primary, RoundedCornerShape(4.dp)))
+            Icon(
+                Glyphs.Check,
+                contentDescription = null,
+                tint = colors.onPrimary,
+                modifier =
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .size(22.dp)
+                        .background(colors.primary, CircleShape)
+                        .padding(3.dp),
+            )
         } else if (selecting) {
-            // Picking: each item shows it can be picked.
+            // Picking: each item shows it can be picked, on light photos too.
             Box(
                 Modifier
-                    .align(Alignment.TopStart)
+                    .align(Alignment.TopEnd)
                     .padding(5.dp)
-                    .size(18.dp)
+                    .size(22.dp)
+                    .background(Scrim, CircleShape)
                     .border(2.dp, Color.White, CircleShape),
             )
         }
@@ -526,9 +572,15 @@ private fun SelectionBar(
                 "what is already backed up stays on the server. Follow folder: back to the folder's choice.",
         )
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.weight(1f)) { PrimaryButton("Back up these", { onPick(Pick.ALWAYS) }) }
-        Box(Modifier.weight(1f)) { SecondaryButton("Never back up") { onPick(Pick.NEVER) } }
+    // Side by side; one above the other at large font sizes, where their words would wrap.
+    if (LocalDensity.current.fontScale > 1.3f) {
+        PrimaryButton("Back up these", { onPick(Pick.ALWAYS) })
+        SecondaryButton("Never back up") { onPick(Pick.NEVER) }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.weight(1f)) { PrimaryButton("Back up these", { onPick(Pick.ALWAYS) }) }
+            Box(Modifier.weight(1f)) { SecondaryButton("Never back up") { onPick(Pick.NEVER) } }
+        }
     }
     if (canUndo) LinkButton("Follow folder") { onPick(null) }
 }

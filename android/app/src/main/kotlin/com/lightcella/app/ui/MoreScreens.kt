@@ -182,15 +182,16 @@ private fun folderLine(
             folder.removable -> "SD card"
             else -> "Phone"
         }
-    return listOfNotNull(place, countLine(folder, rule)).joinToString(" · ")
+    // Without "backed up": in the list the line would wrap for it.
+    return listOfNotNull(place, countLine(folder, rule).removeSuffix(" backed up")).joinToString(" · ")
 }
 
-/** "1,204 of 1,210 backed up", or "812 photos and videos" for a folder left out with nothing picked in it. */
+/** "1,204 of 1,210 backed up", or "812 photos and videos" for a folder that is off; its picks are told apart. */
 internal fun countLine(
     folder: Folder,
     rule: FolderRule,
 ): String =
-    if (rule == FolderRule.Off && folder.included == 0) {
+    if (rule == FolderRule.Off) {
         "${Words.count(folder.items)} photos and videos"
     } else {
         "${Words.count(folder.backedUp)} of ${Words.count(folder.included)} backed up"
