@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Network
 import android.os.Build
+import android.os.SystemClock
 import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
 import com.lightcella.core.MediaSync
@@ -52,6 +53,7 @@ object Backup {
 
     /** Hourly runs in a row that may fail to read the password before the phone is told to connect again. */
     private const val KEYSTORE_TRIES = 24
+    private const val DAY_MILLIS = 24 * 3600 * 1000L
 
     private val running = ReentrantLock()
     private val _active = MutableStateFlow(false)
@@ -193,7 +195,6 @@ object Backup {
             ).sync(scanner.mountedVolumes(), scanner::scan)
             val finished = runner.run(info, recheckBlocked = stop.manual)
             status.setProblem(null, now)
-            Notifications.update(context, null, now, now)
             when {
                 !finished -> {
                     RunOutcome.STOPPED
@@ -253,9 +254,60 @@ object Backup {
     ): RunOutcome {
         val now = System.currentTimeMillis()
         app.status.setProblem(problem, now)
-        Notifications.update(app, problem, app.status.problemSince, now)
         // Those the server's owner fixes on the web come back by themselves: keep trying, hourly.
         return if (problem.urgent) RunOutcome.BLOCKED else RunOutcome.PENDING
+    }
+
+    /**
+     * Problems the user fixes on the phone, looked at whenever the app comes to the front: access to the photos, given
+     * back, ends its problem at once; and the weekly job's silence is noticed here, where it can be. The home screen
+     * calls it whenever the app comes to the front.
+     */
+    fun checkProblems(
+        app: LightcellaApp,
+        now: Long,
+    ) {
+        val status = app.status
+        // Before connecting there is nothing to back up, and no problem to tell about.
+        if (!app.credentials.exists() || !status.setupDone) return
+        val canRead = Backup.canReadMedia(app)
+        val location = Backup.canReadLocation(app)
+        // Allowed again: should it be taken back later, the user is asked again.
+        if (location && status.withoutLocation) status.withoutLocation = false
+        when {
+            !canRead && status.problem == null -> {
+                status.setProblem(Problem.NO_PERMISSION, now)
+            }
+
+            canRead && status.problem == Problem.NO_PERMISSION -> {
+                status.setProblem(null, now)
+                Scheduler.backupSoon(app)
+            }
+
+            canRead && !location && !status.withoutLocation && status.problem == null -> {
+                status.setProblem(Problem.NO_LOCATION, now)
+            }
+
+            (location || status.withoutLocation) && status.problem == Problem.NO_LOCATION -> {
+                status.setProblem(null, now)
+                Scheduler.backupSoon(app)
+            }
+
+            else -> {}
+        }
+        // 15 days without the weekly job, on a phone that has been on for more than a day (not just back from a trip).
+        val alive = status.aliveAt
+        // A run since (runs record it too) shows Android lets the app run again.
+        if (status.problem == Problem.STOPPED_BY_SYSTEM && now - alive <= 15 * DAY_MILLIS) {
+            status.setProblem(null, now)
+        }
+        if (alive == 0L) {
+            status.aliveAt = now
+        } else if (now - alive > 15 * DAY_MILLIS && SystemClock.elapsedRealtime() > DAY_MILLIS &&
+            status.problem == null
+        ) {
+            status.setProblem(Problem.STOPPED_BY_SYSTEM, now, since = now - DAY_MILLIS)
+        }
     }
 
     /** Whether the original bytes can be read, location included; always below Android 10, which has no such permission. */

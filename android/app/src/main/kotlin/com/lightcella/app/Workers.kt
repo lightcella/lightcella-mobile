@@ -71,7 +71,6 @@ class KeepAliveWorker(
         app.status.aliveAt = System.currentTimeMillis()
         if (app.status.problem == Problem.STOPPED_BY_SYSTEM) {
             app.status.setProblem(null, System.currentTimeMillis())
-            Notifications.update(app, null, 0, 0)
         }
         Scheduler.armTrigger(app, ExistingWorkPolicy.KEEP)
         return Result.success()

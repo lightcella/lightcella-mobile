@@ -45,6 +45,7 @@ enum class Problem(
 class Status(
     context: Context,
 ) {
+    private val context = context.applicationContext
     private val prefs = context.getSharedPreferences("status", Context.MODE_PRIVATE)
 
     /** Milliseconds since the epoch of the last run that finished with nothing left to send it could send. */
@@ -69,16 +70,22 @@ class Status(
     val problemSince: Long
         get() = prefs.getLong("problem_since", 0)
 
-    /** Records [problem], keeping the time it started when it is the same one. */
+    /**
+     * Records [problem], keeping the time it started when it is the same one, else [since], and shows or removes the
+     * notification for it as of [now].
+     */
     fun setProblem(
         problem: Problem?,
         now: Long,
+        since: Long = now,
     ) {
-        if (problem == this.problem) return
-        prefs.edit {
-            putString("problem", problem?.name)
-            putLong("problem_since", now)
+        if (problem != this.problem) {
+            prefs.edit {
+                putString("problem", problem?.name)
+                putLong("problem_since", since)
+            }
         }
+        Notifications.update(context, problem, problemSince, now)
     }
 
     /** A photo changed while a run was going, after its scan: run once more when it ends. */

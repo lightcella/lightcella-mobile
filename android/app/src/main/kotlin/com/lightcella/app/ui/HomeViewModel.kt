@@ -7,7 +7,6 @@ import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
-import android.os.SystemClock
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -114,7 +113,7 @@ class HomeViewModel(
             val loaded =
                 withContext(Dispatchers.IO) {
                     if (scan) Backup.scanIfIdle(app)
-                    checkProblems(now)
+                    Backup.checkProblems(app, now)
                     Loaded(
                         app.credentials.load(),
                         app.store.counts(),
@@ -216,60 +215,6 @@ class HomeViewModel(
         val waitingFor: WaitingFor,
     )
 
-    /**
-     * Problems the user fixes on the phone, looked at whenever the app comes to the front: access to the photos, given
-     * back, ends its problem at once; and the weekly job's silence is noticed here, where it can be.
-     */
-    private fun checkProblems(now: Long) {
-        val status = app.status
-        // Before connecting there is nothing to back up, and no problem to tell about.
-        if (!app.credentials.exists() || !status.setupDone) return
-        val canRead = Backup.canReadMedia(app)
-        val location = Backup.canReadLocation(app)
-        // Allowed again: should it be taken back later, the user is asked again.
-        if (location && status.withoutLocation) status.withoutLocation = false
-        when {
-            !canRead && status.problem == null -> {
-                status.setProblem(Problem.NO_PERMISSION, now)
-                Notifications.update(app, Problem.NO_PERMISSION, now, now)
-            }
-
-            canRead && status.problem == Problem.NO_PERMISSION -> {
-                status.setProblem(null, now)
-                Notifications.update(app, null, now, now)
-                Scheduler.backupSoon(app)
-            }
-
-            canRead && !location && !status.withoutLocation && status.problem == null -> {
-                status.setProblem(Problem.NO_LOCATION, now)
-                Notifications.update(app, Problem.NO_LOCATION, now, now)
-            }
-
-            (location || status.withoutLocation) && status.problem == Problem.NO_LOCATION -> {
-                status.setProblem(null, now)
-                Notifications.update(app, null, now, now)
-                Scheduler.backupSoon(app)
-            }
-
-            else -> {}
-        }
-        // 15 days without the weekly job, on a phone that has been on for more than a day (not just back from a trip).
-        val alive = status.aliveAt
-        // A run since (runs record it too) shows Android lets the app run again.
-        if (status.problem == Problem.STOPPED_BY_SYSTEM && now - alive <= 15 * DAY_MILLIS) {
-            status.setProblem(null, now)
-            Notifications.update(app, null, now, now)
-        }
-        if (alive == 0L) {
-            status.aliveAt = now
-        } else if (now - alive > 15 * DAY_MILLIS && SystemClock.elapsedRealtime() > DAY_MILLIS &&
-            status.problem == null
-        ) {
-            status.setProblem(Problem.STOPPED_BY_SYSTEM, now - DAY_MILLIS)
-            Notifications.update(app, Problem.STOPPED_BY_SYSTEM, now - DAY_MILLIS, now)
-        }
-    }
-
     fun backUpNow() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
@@ -323,7 +268,6 @@ class HomeViewModel(
                 app.status.withoutLocation = true
                 if (app.status.problem == Problem.NO_LOCATION) {
                     app.status.setProblem(null, now)
-                    Notifications.update(app, null, now, now)
                 }
             }
             Scheduler.backupSoon(app)
@@ -443,7 +387,6 @@ class HomeViewModel(
     }
 
     private companion object {
-        const val DAY_MILLIS = 24 * 3600 * 1000L
         val AUTOSTART_MAKERS = setOf("xiaomi", "redmi", "poco", "huawei", "honor", "oppo", "realme", "oneplus", "vivo")
     }
 }
