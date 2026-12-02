@@ -4,6 +4,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -32,7 +33,46 @@ object PairingCode {
 class PairingLink(
     val server: HttpUrl,
     val code: String,
-)
+) {
+    companion object {
+        /**
+         * The QR of the web's *Add a phone*: `<server>/pair#<code>`, where the server is the web app's own origin,
+         * https or http. An http one gets the warning on the confirm screen.
+         */
+        fun parse(text: String): PairingLink? {
+            val url = text.trim().toHttpUrlOrNull() ?: return null
+            if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null) return null
+            if (url.pathSegments.lastOrNull() != "pair") return null
+            val fragment = url.fragment ?: return null
+            // The fragment is the bare code, as the web writes it; a cleaned-up variant would mean someone else made it.
+            val code = PairingCode.clean(fragment)?.takeIf { it == fragment } ?: return null
+            val base =
+                url
+                    .newBuilder()
+                    .fragment(null)
+                    .removePathSegment(url.pathSize - 1)
+                    .build()
+            return PairingLink(base.newBuilder().encodedPath(base.encodedPath.trimEnd('/') + "/").build(), code)
+        }
+    }
+}
+
+/** The phone's name in the web app's list of devices. */
+object DeviceName {
+    /** The name the server will take: trimmed, without control or direction characters, at most 64 bytes of UTF-8. */
+    fun clean(input: String): String {
+        val plain = input.filterNot { it.isISOControl() || it in INVISIBLE || it in '‪'..'‮' || it in '⁠'..'⁯' }.trim()
+        var end = plain.length
+        while (plain.substring(0, end).toByteArray(Charsets.UTF_8).size > 64) {
+            end--
+            // Not between the two halves of a surrogate pair.
+            if (end > 0 && Character.isHighSurrogate(plain[end - 1])) end--
+        }
+        return plain.substring(0, end).trim()
+    }
+
+    private const val INVISIBLE = "؜​‎‏­  ᠎ㅤﾠ￹￺￻﻿"
+}
 
 /** The answers of the pairing API (server/libs/app/src/controllers/PairingController.cpp). */
 sealed class PairingException(
@@ -88,9 +128,7 @@ class PairingClient(
      * claim, so a wrong address is told apart from a wrong code. Throws IOException when nothing answers.
      */
     fun isLightcella(): Boolean =
-        http.newCall(Request.Builder().url(url("auth/status")).build()).execute().use { response ->
-            response.isSuccessful && (response.jsonObject()?.int("api_contract") ?: 0) >= 1
-        }
+        http.newCall(Request.Builder().url(url(AUTH_STATUS)).build()).execute().use { it.isLightcellaStatus() }
 
     /** Claims [code] for a phone called [name]. Throws [PairingException], or IOException when unreachable. */
     fun claim(

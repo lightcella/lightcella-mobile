@@ -30,6 +30,16 @@ fun lightcellaHttpClient(): OkHttpClient.Builder =
 /** Larger answers are not the server's: none of its JSON answers to this app comes near it. */
 internal const val MAX_JSON_BYTES = 64 * 1024L
 
+/** The public path where a Lightcella server says which API contract it keeps. */
+internal const val AUTH_STATUS = "auth/status"
+
+/** Whether this answer to [AUTH_STATUS] is one of a Lightcella server this app speaks to. */
+internal fun Response.isLightcellaStatus(): Boolean =
+    isSuccessful && (jsonObject()?.int("api_contract") ?: 0) >= API_CONTRACT
+
+/** The API contract this app was written for: the server's own number, raised when it breaks the API. */
+private const val API_CONTRACT = 1
+
 /** The body as a JSON object; null when it is not one or is over [MAX_JSON_BYTES]. Consumes the body. */
 internal fun Response.jsonObject(): JsonObject? {
     val source = body.source()

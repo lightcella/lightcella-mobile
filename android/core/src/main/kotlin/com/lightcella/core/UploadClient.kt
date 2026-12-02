@@ -142,18 +142,16 @@ class UploadClient(
      */
     fun connect(): ServerInfo {
         // Public, so a wrong address is told apart from a wrong password.
-        val contract =
-            execute(Request.Builder().url(url("auth/status")).build()).use { response ->
-                // A server that is down behind a proxy is not another kind of server.
-                if (response.code >= 500) fail(response)
-                if (!response.isSuccessful) {
-                    throw UploadException.UnsupportedServer(
-                        "Not a Lightcella server (${response.code})",
-                    )
-                }
-                response.jsonObject()?.int("api_contract")
+        execute(Request.Builder().url(url(AUTH_STATUS)).build()).use { response ->
+            // A server that is down behind a proxy is not another kind of server.
+            if (response.code >= 500) fail(response)
+            if (!response.isSuccessful) {
+                throw UploadException.UnsupportedServer(
+                    "Not a Lightcella server (${response.code})",
+                )
             }
-        if (contract == null || contract < 1) throw UploadException.UnsupportedServer("Not a Lightcella server")
+            if (!response.isLightcellaStatus()) throw UploadException.UnsupportedServer("Not a Lightcella server")
+        }
 
         val json =
             retries.retrying {

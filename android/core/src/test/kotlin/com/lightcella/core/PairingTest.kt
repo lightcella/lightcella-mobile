@@ -48,12 +48,12 @@ class PairingTest {
 
     @Test
     fun readsOnlyTheWebsQr() {
-        val link = ServerAddress.parsePairingLink("https://photos.example:8443/pair#K7QF39XM2R")!!
+        val link = PairingLink.parse("https://photos.example:8443/pair#K7QF39XM2R")!!
         assertEquals("https://photos.example:8443/", link.server.toString())
         assertEquals("K7QF39XM2R", link.code)
         assertEquals(
             "https://nas.example/lc/",
-            ServerAddress.parsePairingLink("https://nas.example/lc/pair#K7QF39XM2R")!!.server.toString(),
+            PairingLink.parse("https://nas.example/lc/pair#K7QF39XM2R")!!.server.toString(),
         )
         for (bad in listOf(
             "https://user@photos.example/pair#K7QF39XM2R",
@@ -63,7 +63,7 @@ class PairingTest {
             "https://photos.example/pair",
             "lightcella://pair#K7QF39XM2R",
         )) {
-            assertNull(bad, ServerAddress.parsePairingLink(bad))
+            assertNull(bad, PairingLink.parse(bad))
         }
     }
 
@@ -81,10 +81,10 @@ class PairingTest {
 
     @Test
     fun makesANameTheServerTakes() {
-        assertEquals("Pixel 9", ServerAddress.deviceName(" Pixel​ 9‮ "))
+        assertEquals("Pixel 9", DeviceName.clean(" Pixel​ 9‮ "))
         // The server refuses a byte order mark too.
-        assertEquals("Pixel 9", ServerAddress.deviceName("\uFEFFPixel 9"))
-        val long = ServerAddress.deviceName("é".repeat(40))
+        assertEquals("Pixel 9", DeviceName.clean("\uFEFFPixel 9"))
+        val long = DeviceName.clean("é".repeat(40))
         assertTrue(long.toByteArray().size <= 64)
         assertEquals(32, long.length)
     }

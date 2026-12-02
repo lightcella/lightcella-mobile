@@ -9,10 +9,12 @@ import androidx.lifecycle.viewModelScope
 import com.lightcella.app.Connection
 import com.lightcella.app.Connections
 import com.lightcella.app.LightcellaApp
+import com.lightcella.core.DeviceName
 import com.lightcella.core.DevicePassword
 import com.lightcella.core.PairingClient
 import com.lightcella.core.PairingCode
 import com.lightcella.core.PairingException
+import com.lightcella.core.PairingLink
 import com.lightcella.core.PollResult
 import com.lightcella.core.RunRetries
 import com.lightcella.core.ServerAddress
@@ -94,7 +96,7 @@ class ConnectViewModel(
                     saved.get<String>(STEP)?.let(Step::valueOf)
                         ?: if ((application as LightcellaApp).credentials.exists()) Step.PERMISSIONS else Step.START,
                 server = saved[SERVER],
-                name = saved[NAME] ?: ServerAddress.deviceName(Build.MODEL ?: "Android phone"),
+                name = saved[NAME] ?: DeviceName.clean(Build.MODEL ?: "Android phone"),
                 check = saved[CHECK],
             ),
         )
@@ -136,7 +138,7 @@ class ConnectViewModel(
 
     /** False when [text] is not a Lightcella pairing link. */
     fun scanned(text: String): Boolean {
-        val link = ServerAddress.parsePairingLink(text)
+        val link = PairingLink.parse(text)
         if (link == null) {
             fail("This QR code is not from Lightcella.")
             return false
@@ -175,7 +177,7 @@ class ConnectViewModel(
     fun claim() {
         val server = saved.get<String>(SERVER)?.toHttpUrl() ?: return go(Step.START)
         val code = saved.get<String>(CODE) ?: return go(Step.START)
-        val name = ServerAddress.deviceName(_state.value.name).ifEmpty { "Android phone" }
+        val name = DeviceName.clean(_state.value.name).ifEmpty { "Android phone" }
         busy()
         pending?.cancel()
         pending =
