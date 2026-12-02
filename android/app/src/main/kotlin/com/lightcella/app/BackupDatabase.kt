@@ -87,21 +87,22 @@ class BackupDatabase(
         if (oldVersion < 4) db.execSQL("UPDATE settings SET value = '0' WHERE key = 'scan_full_at'")
     }
 
-    /** Every record that waits, failed or is left out, as the rules have it now. */
-    private fun applyRules(db: SQLiteDatabase) {
+    /** Every record that waits, failed or is left out, in [folderId] or in every folder, as the rules have it now. */
+    private fun applyRules(
+        db: SQLiteDatabase,
+        folderId: Long? = null,
+    ) {
         val rules = rules(db)
         val default = defaultRule(db)
+        val states =
+            listOf(BackupState.PENDING, BackupState.EXCLUDED, BackupState.FAILED).map { it.code.toString() }
         val records =
             db
                 .query(
                     "records",
                     null,
-                    "state IN (?, ?, ?)",
-                    arrayOf(
-                        BackupState.PENDING.code.toString(),
-                        BackupState.EXCLUDED.code.toString(),
-                        BackupState.FAILED.code.toString(),
-                    ),
+                    if (folderId == null) "state IN (?, ?, ?)" else "folder_id = ? AND state IN (?, ?, ?)",
+                    (listOfNotNull(folderId?.toString()) + states).toTypedArray(),
                     null,
                     null,
                     null,
@@ -322,7 +323,8 @@ class BackupDatabase(
                 )
             }
             saveRule(folderId, rule)
-            applyRules(db)
+            // The rule of folders made later changes no record: every folder there has a rule of its own now.
+            if (folderId != null) applyRules(db, folderId)
         }
     }
 
