@@ -110,6 +110,30 @@ class MediaSyncTest {
         assertEquals(BackupState.UPLOADED, store.find(7)!!.state)
         assertEquals(BackupState.PENDING, store.find(2)!!.state)
         assertEquals("other.jpg", store.find(2)!!.media.name)
+        // A new file, for a From now on rule, whenever the file that had its id was first seen.
+        assertEquals(100_100L, store.find(2)!!.firstSeenAt)
+    }
+
+    @Test
+    fun followsFilesToNewIdsWhereTheIndexHasNoVersion() {
+        // Below Android 10 a rebuilt index cannot be told from the old one: only a full listing shows it.
+        sync(item(1), item(2), incremental = false)
+        store.setPick(listOf(1), Pick.NEVER)
+        sync(
+            item(2, generation = 1, name = "IMG_1.jpg"),
+            item(3, generation = 2, name = "IMG_2.jpg"),
+            item(1, generation = 3, name = "new.jpg", size = 300),
+            incremental = false,
+            now = 100_100,
+        )
+        assertEquals("IMG_1.jpg", store.find(2)!!.media.name)
+        assertEquals(Pick.NEVER, store.find(2)!!.pick)
+        assertEquals(BackupState.EXCLUDED, store.find(2)!!.state)
+        assertEquals("IMG_2.jpg", store.find(3)!!.media.name)
+        assertEquals(100_000L, store.find(3)!!.firstSeenAt)
+        assertNull(store.find(1)!!.pick)
+        assertEquals(100_100L, store.find(1)!!.firstSeenAt)
+        assertEquals(BackupState.PENDING, store.find(1)!!.state)
     }
 
     @Test

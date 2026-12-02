@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.os.storage.StorageManager
 import android.provider.MediaStore
 import com.lightcella.core.MediaReader
 import com.lightcella.core.ScannedMedia
@@ -33,17 +35,28 @@ class MediaScanner(
             ""
         }
 
+    /** Below Android 10, the phone's own storage and the SD cards in, named as [legacyVolume] names them. */
     fun mountedVolumes(): Set<String> =
         if (Build.VERSION.SDK_INT >=
             Build.VERSION_CODES.Q
         ) {
             MediaStore.getExternalVolumeNames(context)
         } else {
-            setOf(LEGACY_VOLUME)
+            context
+                .getSystemService(StorageManager::class.java)
+                .storageVolumes
+                .filter { it.state == Environment.MEDIA_MOUNTED || it.state == Environment.MEDIA_MOUNTED_READ_ONLY }
+                .mapNotNullTo(HashSet()) { if (it.isPrimary) LEGACY_VOLUME else it.uuid?.lowercase() }
         }
 
     /** The items whose generation is above [changedSince]: all of them for 0. */
-    fun scan(changedSince: Long): List<ScannedMedia> = mountedVolumes().flatMap { scanVolume(it, changedSince) }
+    fun scan(changedSince: Long): List<ScannedMedia> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            mountedVolumes().flatMap { scanVolume(it, changedSince) }
+        } else {
+            // One index for every volume.
+            scanVolume(LEGACY_VOLUME, changedSince)
+        }
 
     private fun scanVolume(
         volume: String,
@@ -80,12 +93,13 @@ class MediaScanner(
         context.contentResolver.query(uri, columns, selection, args, null)?.use { c ->
             while (c.moveToNext()) {
                 val name = c.getString(1) ?: continue
+                val path = c.getString(10)
                 val modified = c.getLong(3)
                 val takenMillis = if (c.isNull(5) || c.getLong(5) <= 0) c.getLong(4) * 1000 else c.getLong(5)
                 items +=
                     ScannedMedia(
                         mediaId = c.getLong(0),
-                        volume = volume,
+                        volume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) volume else legacyVolume(path),
                         folderId = c.getLong(6),
                         folderName = c.getString(7),
                         video = c.getInt(8) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO,
@@ -94,7 +108,7 @@ class MediaScanner(
                         takenMillis = takenMillis,
                         generation = c.getLong(9),
                         scannedSize = c.getLong(2),
-                        folderPath = c.getString(10)?.let(::folderPath),
+                        folderPath = path?.let(::folderPath),
                     )
             }
         }
@@ -128,6 +142,17 @@ class MediaScanner(
                 if (video) MediaStore.Video.Media.getContentUri(name) else MediaStore.Images.Media.getContentUri(name)
             return ContentUris.withAppendedId(base, mediaId)
         }
+
+        /**
+         * The volume of a file below Android 10, from its full path: [LEGACY_VOLUME] for the phone's own storage, as
+         * before, and an SD card's id in lower case, as Android 10+ names it ("/storage/1A2B-3C4D/..." is "1a2b-3c4d").
+         */
+        fun legacyVolume(path: String?): String =
+            path
+                ?.let { Regex("^/storage/([^/]+)/").find(it)?.groupValues?.get(1) }
+                ?.takeIf { it != "emulated" && it != "self" }
+                ?.lowercase()
+                ?: LEGACY_VOLUME
 
         /**
          * "DCIM/Camera" from a relative path ("DCIM/Camera/") or, before Android 10, from a file's full path

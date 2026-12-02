@@ -96,9 +96,11 @@ server whether it can pair; it tries.
 - A change with the same size and modification time is metadata only (a favourite, tags, an OS update filling
   columns): the stored hash and state are kept.
 - Each item keeps its volume. Items count as gone only on a volume that is mounted, so an SD card taken out does not
-  lose its records.
-- Below Android 10 the MediaStore version does not change when the index is rebuilt, so an item matches a stored
-  record only if its name, size and modification time all match.
+  lose its records. Below Android 10 the volume is read from the file's path (an SD card's id, as Android 10+ names
+  it).
+- Below Android 10 the MediaStore version does not change when the index is rebuilt, so in a full listing an item
+  whose id now holds another file takes the record of the same name, size and modification time, under whatever id it
+  had. An id that holds a file of another name is a new file, first seen now.
 - The original bytes are read: `setRequireOriginal` with `ACCESS_MEDIA_LOCATION`, and a media capabilities
   declaration (HEVC, HDR10, HDR10+, HLG, Dolby Vision) so Android 12+ does not transcode videos. Nothing is
   converted; motion photos and Ultra HDR images keep their extra parts.

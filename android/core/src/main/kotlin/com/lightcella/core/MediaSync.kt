@@ -33,16 +33,20 @@ class MediaSync(
         val items = scan(if (full) 0 else previous.generation)
 
         val known = if (full) store.all() else items.mapNotNull { store.find(it.mediaId) }.associateBy { it.mediaId }
-        // In another index (below Android 10 after a rebuild, or a new MediaStore) ids may have moved to other files:
-        // a record is the item's only if its name, size and modification time match, under whatever id it had.
-        val sameFile = if (previous == null) known.values.groupBy { it.media.fileKey() } else emptyMap()
+        // In another index (a new MediaStore, or below Android 10 a rebuilt one, which only a full listing can show)
+        // ids may have moved to other files: an item whose id holds another file takes the record of the same name,
+        // size and modification time, under whatever id it had.
+        val sameFile = if (full) known.values.groupBy { it.media.fileKey() } else emptyMap()
         val rules = store.rules()
         val default = store.defaultRule()
         val readFrom = HashMap<Long, Long>()
         val changed =
             items.mapNotNull { item ->
                 val byId = known[item.mediaId]
-                val record = if (previous != null) byId else sameFile[item.fileKey()]?.firstOrNull() ?: byId
+                val record =
+                    byId?.takeIf { it.media.fileKey() == item.fileKey() }
+                        ?: sameFile[item.fileKey()]?.firstOrNull()
+                        ?: byId
                 when {
                     record == null -> {
                         BackupRecord(item, firstSeenAt = now).ruledBy(rules[item.folderId] ?: default)
@@ -53,24 +57,21 @@ class MediaSync(
                     }
 
                     // A changed favourite or tag, or a column filled in by an update, leaves the bytes as they were.
-                    record.media.fileKey() == item.fileKey() ||
-                        (
-                            previous != null &&
-                                record.media.scannedSize == item.scannedSize &&
-                                record.media.mtimeSeconds == item.mtimeSeconds
-                        ) -> {
+                    record.media.fileKey() == item.fileKey() || (previous != null && record.media.sameBytes(item)) -> {
                         readFrom[item.mediaId] = record.mediaId
                         record.copy(media = item)
                     }
 
+                    // Edited in place: the same photo with new bytes, sent again.
+                    previous != null && record.media.name == item.name -> {
+                        readFrom[item.mediaId] = record.mediaId
+                        BackupRecord(item, firstSeenAt = record.firstSeenAt, pick = record.pick)
+                            .ruledBy(rules[item.folderId] ?: default)
+                    }
+
+                    // Another file that took the id: a new one.
                     else -> {
-                        // In another index this is another file that took the id, and not its pick.
-                        if (previous != null) readFrom[item.mediaId] = record.mediaId
-                        BackupRecord(
-                            item,
-                            firstSeenAt = record.firstSeenAt,
-                            pick = record.pick.takeIf { previous != null },
-                        ).ruledBy(rules[item.folderId] ?: default)
+                        BackupRecord(item, firstSeenAt = now).ruledBy(rules[item.folderId] ?: default)
                     }
                 }
             }
@@ -92,6 +93,9 @@ class MediaSync(
     }
 
     private fun ScannedMedia.fileKey() = Triple(name, scannedSize, mtimeSeconds)
+
+    private fun ScannedMedia.sameBytes(other: ScannedMedia) =
+        scannedSize == other.scannedSize && mtimeSeconds == other.mtimeSeconds
 
     private companion object {
         const val FULL_SCAN_SECONDS = 24 * 3600L
