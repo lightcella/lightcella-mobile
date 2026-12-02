@@ -34,7 +34,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.lightcella.app.Folder
 import com.lightcella.app.FolderItem
@@ -172,8 +172,8 @@ fun FolderScreen(
     folderId: Long,
     onBack: () -> Unit,
 ) {
-    val state by model.state.collectAsState()
-    val view by model.folder.collectAsState()
+    val state by model.state.collectAsStateWithLifecycle()
+    val view by model.folder.collectAsStateWithLifecycle()
     // Read again with the rest while on screen, and no longer once left.
     DisposableEffect(folderId) {
         model.openFolder(folderId)

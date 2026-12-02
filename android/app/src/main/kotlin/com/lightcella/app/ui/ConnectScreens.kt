@@ -31,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lightcella.app.Backup
 import com.lightcella.app.R
 import com.lightcella.core.DevicePassword
@@ -65,7 +65,7 @@ fun ConnectFlow(
     model: ConnectViewModel,
     onDone: () -> Unit,
 ) {
-    val state by model.state.collectAsState()
+    val state by model.state.collectAsStateWithLifecycle()
     BackHandler(enabled = state.step != Step.START && state.step != Step.PERMISSIONS) { model.back() }
     when (state.step) {
         Step.START -> {

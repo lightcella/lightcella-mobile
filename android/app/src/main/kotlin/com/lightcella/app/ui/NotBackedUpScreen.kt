@@ -3,11 +3,11 @@ package com.lightcella.app.ui
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lightcella.app.WaitingFor
 import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupRunner
@@ -22,7 +22,7 @@ fun NotBackedUpScreen(
     model: HomeViewModel,
     onBack: () -> Unit,
 ) {
-    val state by model.state.collectAsState()
+    val state by model.state.collectAsStateWithLifecycle()
     NotBackedUpContent(state, onBack, onTryAgain = model::backUpNow)
 }
 
