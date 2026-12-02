@@ -177,10 +177,19 @@ object Scheduler {
         policy: ExistingWorkPolicy,
     ) {
         val status = (context.applicationContext as LightcellaApp).status
+        // A Back up now still waiting in the queue stays one, whatever replaces it: at once, whatever the battery.
+        val manual = status.startRequested && !status.startByJob
         val request =
             OneTimeWorkRequestBuilder<BackupWorker>()
-                .setConstraints(constraints(status, manual = false))
-                .setInitialDelay(delayMinutes, TimeUnit.MINUTES)
+                .setConstraints(constraints(status, manual))
+                .apply {
+                    if (manual) {
+                        setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                        setInputData(workDataOf(BackupWorker.MANUAL to true))
+                    } else {
+                        setInitialDelay(delayMinutes, TimeUnit.MINUTES)
+                    }
+                }
                 // A run Android stops after its time limit goes on soon after, not after a growing wait.
                 .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
                 .build()
@@ -197,14 +206,7 @@ object Scheduler {
         if (Backup.active.value || status.paused) return
         status.startRequested = true
         status.startByJob = scheduleUserJob(context, status)
-        if (status.startByJob) return
-        val request =
-            OneTimeWorkRequestBuilder<BackupWorker>()
-                .setConstraints(constraints(status, manual = true))
-                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .setInputData(workDataOf(BackupWorker.MANUAL to true))
-                .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(BACKUP, ExistingWorkPolicy.REPLACE, request)
+        if (!status.startByJob) enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.REPLACE)
     }
 
     /** False below Android 14, or when the system refused the job, as it does for an app no longer in front. */
