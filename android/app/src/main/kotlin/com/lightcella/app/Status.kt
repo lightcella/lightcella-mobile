@@ -5,46 +5,6 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import androidx.work.WorkInfo
 
-/** Something that stops backups until the user or the server's owner acts. Network and busy errors are not. */
-enum class Problem(
-    /**
-     * Only the user can fix it, on this phone: notified at once, and no run is tried until then. The others are the
-     * server owner's or Android's to fix: notified once they have lasted a day, and tried hourly meanwhile.
-     */
-    val fixedOnPhone: Boolean,
-) {
-    /** The server refused the password: deleted, or the account disabled. */
-    DISCONNECTED(true),
-
-    /** The password's expiry date has passed. */
-    EXPIRED(true),
-
-    /** The account may not upload (a viewer). */
-    NOT_PERMITTED(true),
-
-    /** The media permission was taken back. */
-    NO_PERMISSION(true),
-
-    /**
-     * Where photos were taken may not be read (Android 10+), and the user has not agreed to back up without it:
-     * Android would hand over copies with the location taken out, under another hash than the originals.
-     */
-    NO_LOCATION(true),
-
-    /** No upload folder is set for the account, or it is gone. */
-    NO_FOLDER(false),
-
-    PAUSED(false),
-
-    FULL(false),
-
-    /** Not a Lightcella server any more, or one this app no longer speaks to. */
-    UNSUPPORTED(false),
-
-    /** The weekly job has not run for 15 days: the system or a battery saver stops the app. */
-    STOPPED_BY_SYSTEM(false),
-}
-
 /** Why a run stopped before its end, for the home screen. */
 enum class StopReason {
     NETWORK,

@@ -83,20 +83,3 @@ object Notifications {
             PendingIntent.FLAG_IMMUTABLE,
         )
 }
-
-/** The app's own words for what happened. Server text is never shown. */
-object Messages {
-    fun problem(problem: Problem): String =
-        when (problem) {
-            Problem.DISCONNECTED -> "This phone is no longer connected."
-            Problem.EXPIRED -> "The connection expired."
-            Problem.NOT_PERMITTED -> "This account cannot upload."
-            Problem.NO_PERMISSION -> "Lightcella can no longer see your photos."
-            Problem.NO_LOCATION -> "Lightcella may not read where photos were taken."
-            Problem.NO_FOLDER -> "Choose an upload folder in the web app."
-            Problem.PAUSED -> "Uploads are paused in the web app."
-            Problem.FULL -> "The server is full."
-            Problem.UNSUPPORTED -> "This server is not supported."
-            Problem.STOPPED_BY_SYSTEM -> "Android has not let Lightcella run for 15 days."
-        }
-}
