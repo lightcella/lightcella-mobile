@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,6 +58,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.sp
@@ -227,12 +229,13 @@ private fun folderCount(
     val waiting = items.count { it.state == BackupState.PENDING }
     val failed = items.count { it.state == BackupState.FAILED }
     val picked = items.count { it.pick != null }
+    // A number keeps to its word when the line wraps.
     return listOfNotNull(
         countLine(folder, rule),
-        if (waiting > 0) "${Words.count(waiting)} waiting" else null,
-        if (failed > 0) "${Words.count(failed)} not backed up" else null,
+        if (waiting > 0) "${Words.count(waiting)}\u00A0waiting" else null,
+        if (failed > 0) "${Words.count(failed)}\u00A0not backed up" else null,
         // Elsewhere the marks on the photos show them; in a folder that is off they are all that goes.
-        if (picked > 0 && rule == FolderRule.Off) "${Words.count(picked)} picked" else null,
+        if (picked > 0 && rule == FolderRule.Off) "${Words.count(picked)}\u00A0picked" else null,
     ).joinToString(" · ")
 }
 
@@ -476,46 +479,54 @@ private fun Cell(
                 modifier = Modifier.align(Alignment.BottomStart).padding(5.dp).size(16.dp),
             )
         }
-        if (pick != null) {
-            // On a photo a few lines of text across fit at most: the label grows with the font size only so far.
-            val scale = LocalDensity.current.fontScale
-            Text(
-                pick,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp * (minOf(scale, 1.3f) / scale)),
-                color = Color.White,
-                maxLines = 1,
-                modifier =
-                    Modifier
-                        .padding(4.dp)
-                        .background(Scrim, RoundedCornerShape(4.dp))
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
-            )
-        }
         Mark(item.state, Modifier.align(Alignment.BottomEnd).padding(5.dp))
-        if (selected) {
-            Box(Modifier.fillMaxSize().border(3.dp, colors.primary, RoundedCornerShape(4.dp)))
-            Icon(
-                Glyphs.Check,
-                contentDescription = null,
-                tint = colors.onPrimary,
-                modifier =
+        if (selected) Box(Modifier.fillMaxSize().border(3.dp, colors.primary, RoundedCornerShape(4.dp)))
+        // The label and the selection mark share the top: the label gives way rather than run under the mark.
+        Row(
+            Modifier.fillMaxWidth().padding(4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top,
+        ) {
+            if (pick != null) {
+                // On a photo a few lines of text across fit at most: the label grows with the font size only so far.
+                val scale = LocalDensity.current.fontScale
+                Text(
+                    pick,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp * (minOf(scale, 1.3f) / scale)),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier
+                            .weight(1f, fill = false)
+                            .background(Scrim, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (selected) {
+                Icon(
+                    Glyphs.Check,
+                    contentDescription = null,
+                    tint = colors.onPrimary,
+                    modifier =
+                        Modifier
+                            .padding(start = 4.dp)
+                            .size(22.dp)
+                            .background(colors.primary, CircleShape)
+                            .padding(3.dp),
+                )
+            } else if (selecting) {
+                // Picking: each item shows it can be picked, on light photos too.
+                Box(
                     Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(5.dp)
+                        .padding(start = 4.dp)
                         .size(22.dp)
-                        .background(colors.primary, CircleShape)
-                        .padding(3.dp),
-            )
-        } else if (selecting) {
-            // Picking: each item shows it can be picked, on light photos too.
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(5.dp)
-                    .size(22.dp)
-                    .background(Scrim, CircleShape)
-                    .border(2.dp, Color.White, CircleShape),
-            )
+                        .background(Scrim, CircleShape)
+                        .border(2.dp, Color.White, CircleShape),
+                )
+            }
         }
     }
 }
