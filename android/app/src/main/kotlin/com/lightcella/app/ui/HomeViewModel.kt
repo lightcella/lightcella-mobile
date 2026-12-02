@@ -103,8 +103,13 @@ class HomeViewModel(
         viewModelScope.launch { Backup.progress.collect { p -> _state.update { it.copy(progress = p) } } }
     }
 
+    /** [refresh] calls started, and the one whose read the state shows. On the main thread only. */
+    private var readsStarted = 0
+    private var readShown = 0
+
     /** Reads the state again; with [scan], lists the phone's photos first so new ones are counted. */
     fun refresh(scan: Boolean = false) {
+        val read = ++readsStarted
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             if (scan) _state.update { it.copy(refreshing = true) }
@@ -125,6 +130,12 @@ class HomeViewModel(
                     )
                 }
             loadFolder()
+            // Reads overlap (a scan takes a while): one that started before the last shown is older than it.
+            if (read < readShown) {
+                if (scan) _state.update { it.copy(refreshing = false) }
+                return@launch
+            }
+            readShown = read
             // Only what was read: [HomeState.running] is the collector's alone.
             _state.update {
                 it.copy(
@@ -144,7 +155,8 @@ class HomeViewModel(
                     paused = app.status.paused,
                     starting = app.status.startRequested,
                     waitingFor = loaded.waitingFor,
-                    refreshing = false,
+                    // The pull to refresh spins until its own scan is done, not another read's.
+                    refreshing = if (scan) false else it.refreshing,
                 )
             }
         }
