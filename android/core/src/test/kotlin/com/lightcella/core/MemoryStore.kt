@@ -76,11 +76,31 @@ class MemoryStore : BackupStore {
 
     override fun defaultRule() = default
 
-    override fun saveRule(
+    /** Sets a rule and leaves the records as they are, as one set before they were stored would have. */
+    fun saveRule(
         folderId: Long?,
         rule: FolderRule,
     ) {
         if (folderId == null) default = rule else rules[folderId] = rule
+    }
+
+    override fun setRule(
+        folderId: Long?,
+        rule: FolderRule,
+    ) {
+        if (folderId == null) {
+            val ruled = rules.keys
+            records.values
+                .map { it.media.folderId }
+                .distinct()
+                .filter { it !in ruled }
+                .forEach { rules[it] = default }
+        }
+        saveRule(folderId, rule)
+        for (record in records.values.toList()) {
+            if (folderId != null && record.media.folderId != folderId) continue
+            records[record.mediaId] = ruledByNow(record)
+        }
     }
 
     override var server: String? = null

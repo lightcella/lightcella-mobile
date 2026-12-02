@@ -74,34 +74,10 @@ interface BackupStore {
     fun defaultRule(): FolderRule
 
     /**
-     * Sets the rule of [folderId], and updates the records it covers. Null is the rule of folders made later: the
-     * folders already there keep the one they had, which is written down for them first.
+     * Sets the rule of [folderId], and puts the records it covers under it ([ruledBy]). Null is the rule of folders
+     * made later: the folders already there keep the one they had, which is written down for them first.
      */
     fun setRule(
-        folderId: Long?,
-        rule: FolderRule,
-    ) {
-        if (folderId == null) {
-            val before = defaultRule()
-            val ruled = rules().keys
-            all()
-                .values
-                .map { it.media.folderId }
-                .distinct()
-                .filter { it !in ruled }
-                .forEach { saveRule(it, before) }
-        }
-        saveRule(folderId, rule)
-        val rules = rules()
-        val default = defaultRule()
-        for (record in all().values) {
-            if (folderId != null && record.media.folderId != folderId) continue
-            val ruled = record.ruledBy(rules[record.media.folderId] ?: default)
-            if (ruled != record) save(ruled)
-        }
-    }
-
-    fun saveRule(
         folderId: Long?,
         rule: FolderRule,
     )

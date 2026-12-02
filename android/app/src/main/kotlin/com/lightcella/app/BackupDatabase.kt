@@ -263,7 +263,7 @@ class BackupDatabase(
             ?.split(' ')
             ?.let { rule(it[0].toInt(), it[1].toLong()) } ?: FolderRule.Off
 
-    override fun saveRule(
+    private fun saveRule(
         folderId: Long?,
         rule: FolderRule,
     ) {
