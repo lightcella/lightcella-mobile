@@ -10,6 +10,7 @@ import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupState
 import com.lightcella.core.BackupStore
 import com.lightcella.core.FolderRule
+import com.lightcella.core.Pick
 import com.lightcella.core.RecordCursor
 import com.lightcella.core.ScanPosition
 import com.lightcella.core.ScannedMedia
@@ -27,12 +28,24 @@ class Folder(
     val backedUp: Int,
     /** Of [items], those the folder's rule takes in. */
     val included: Int = items,
+    /** Its latest photo or video, to show beside its name. */
+    val cover: Thumbnail? = null,
+)
+
+/** A photo or video of a folder as its screen shows it. */
+class FolderItem(
+    val id: Long,
+    val thumbnail: Thumbnail,
+    val name: String,
+    val takenMillis: Long,
+    val state: BackupState,
+    val pick: Pick?,
 )
 
 /** The [BackupStore] in SQLite. One instance per process ([LightcellaApp.store]); SQLite serialises the writes. */
 class BackupDatabase(
     context: Context,
-) : SQLiteOpenHelper(context, "backup.db", null, 4),
+) : SQLiteOpenHelper(context, "backup.db", null, 5),
     BackupStore {
     init {
         // The worker writes while the screens read.
@@ -47,10 +60,11 @@ class BackupDatabase(
                 video INTEGER NOT NULL, name TEXT NOT NULL, mtime INTEGER NOT NULL, taken INTEGER NOT NULL,
                 generation INTEGER NOT NULL, scanned_size INTEGER NOT NULL, first_seen INTEGER NOT NULL,
                 state INTEGER NOT NULL, content_hash TEXT, size INTEGER, session_id TEXT, photo_id INTEGER,
-                error TEXT, attempts INTEGER NOT NULL, failed_at INTEGER)""",
+                error TEXT, attempts INTEGER NOT NULL, failed_at INTEGER, pick INTEGER)""",
         )
         db.execSQL("CREATE INDEX records_order ON records (state, taken DESC, media_id)")
-        db.execSQL("CREATE INDEX records_folder ON records (folder_id)")
+        // A folder's items newest first, for its screen and its cover.
+        db.execSQL("CREATE INDEX records_folder ON records (folder_id, taken DESC, media_id)")
         db.execSQL("CREATE TABLE rules (folder_id INTEGER PRIMARY KEY, kind INTEGER NOT NULL, value INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
     }
@@ -60,8 +74,14 @@ class BackupDatabase(
         oldVersion: Int,
         newVersion: Int,
     ) {
+        // The columns first: the steps after them read whole records.
         // Filled by the next full listing, once a day.
         if (oldVersion < 2) db.execSQL("ALTER TABLE records ADD COLUMN folder_path TEXT")
+        if (oldVersion < 5) {
+            db.execSQL("ALTER TABLE records ADD COLUMN pick INTEGER")
+            db.execSQL("DROP INDEX records_folder")
+            db.execSQL("CREATE INDEX records_folder ON records (folder_id, taken DESC, media_id)")
+        }
         // Versions before 3 could leave records waiting in folders turned off during a run: put them right once.
         if (oldVersion < 3) applyRules(db)
         // The folder paths of version 2 come with a full listing, which may be a day away: the next one is full.
@@ -133,8 +153,11 @@ class BackupDatabase(
             // The rules as they are now, in the same transaction: one changed since the scan read is kept.
             val rules = rules(db)
             val default = defaultRule(db)
+            // In another index the ids have moved, and the scan carried the picks with them.
+            val sameIndex = setting(db, "scan_index") == position.indexVersion
             for (id in gone) delete("records", "media_id = ?", arrayOf(id.toString()))
-            for (record in items) {
+            for (item in items) {
+                val record = if (sameIndex) withStoredPick(db, item) else item
                 insertWithOnConflict(
                     "records",
                     null,
@@ -168,8 +191,47 @@ class BackupDatabase(
         val db = writableDatabase
         // Reading the rule and writing in one transaction: a rule set in between cannot be undone.
         db.transaction {
-            val ruled = record.ruledBy(rules(db)[record.media.folderId] ?: defaultRule(db))
+            val ruled = withStoredPick(db, record).ruledBy(rules(db)[record.media.folderId] ?: defaultRule(db))
             insertWithOnConflict("records", null, values(ruled), SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    /** [record] with the pick stored for its id, if there is a record under it. */
+    private fun withStoredPick(
+        db: SQLiteDatabase,
+        record: BackupRecord,
+    ): BackupRecord =
+        db.rawQuery("SELECT pick FROM records WHERE media_id = ?", arrayOf(record.mediaId.toString())).use { c ->
+            if (!c.moveToFirst()) record else record.copy(pick = if (c.isNull(0)) null else Pick.of(c.getInt(0)))
+        }
+
+    override fun setPick(
+        mediaIds: Collection<Long>,
+        pick: Pick?,
+    ) {
+        val db = writableDatabase
+        db.transaction {
+            val rules = rules(db)
+            val default = defaultRule(db)
+            // In chunks: SQLite takes up to 999 parameters before 3.32 (Android 10 and below).
+            for (chunk in mediaIds.chunked(500)) {
+                val marks = chunk.joinToString(",") { "?" }
+                val records =
+                    db
+                        .query(
+                            "records",
+                            null,
+                            "media_id IN ($marks)",
+                            chunk.map(Long::toString).toTypedArray(),
+                            null,
+                            null,
+                            null,
+                        ).use { c -> buildList { while (c.moveToNext()) add(record(c)) } }
+                for (record in records) {
+                    val ruled = record.copy(pick = pick).ruledBy(rules[record.media.folderId] ?: default)
+                    insertWithOnConflict("records", null, values(ruled), SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            }
         }
     }
 
@@ -272,7 +334,9 @@ class BackupDatabase(
     fun folders(): List<Folder> =
         readableDatabase
             .rawQuery(
-                """SELECT folder_id, MAX(folder_name), MAX(folder_path), MAX(volume), COUNT(*), SUM(state = ?), SUM(state != ?)
+                """SELECT folder_id, MAX(folder_name), MAX(folder_path), MAX(volume), COUNT(*), SUM(state = ?), SUM(state != ?),
+                     (SELECT media_id || ' ' || video || ' ' || volume FROM records latest
+                      WHERE latest.folder_id = records.folder_id ORDER BY taken DESC, media_id LIMIT 1)
                    FROM records
                    GROUP BY folder_id ORDER BY COUNT(*) DESC""",
                 arrayOf(BackupState.UPLOADED.code.toString(), BackupState.EXCLUDED.code.toString()),
@@ -288,6 +352,35 @@ class BackupDatabase(
                                 items = c.getInt(4),
                                 backedUp = c.getInt(5),
                                 included = c.getInt(6),
+                                cover =
+                                    c.getString(7)?.split(' ', limit = 3)?.let { (id, video, volume) ->
+                                        Thumbnail(MediaScanner.uriOf(volume, video == "1", id.toLong()), video == "1")
+                                    },
+                            ),
+                        )
+                    }
+                }
+            }
+
+    /** The items of [folderId], newest first. */
+    fun folderItems(folderId: Long): List<FolderItem> =
+        readableDatabase
+            .rawQuery(
+                """SELECT media_id, volume, video, name, taken, state, pick FROM records
+                   WHERE folder_id = ? ORDER BY taken DESC, media_id""",
+                arrayOf(folderId.toString()),
+            ).use { c ->
+                buildList {
+                    while (c.moveToNext()) {
+                        val video = c.getInt(2) != 0
+                        add(
+                            FolderItem(
+                                id = c.getLong(0),
+                                thumbnail = Thumbnail(MediaScanner.uriOf(c.getString(1), video, c.getLong(0)), video),
+                                name = c.getString(3),
+                                takenMillis = c.getLong(4),
+                                state = BackupState.of(c.getInt(5)),
+                                pick = if (c.isNull(6)) null else Pick.of(c.getInt(6)),
                             ),
                         )
                     }
@@ -304,8 +397,13 @@ class BackupDatabase(
         }
     }
 
-    private fun setting(key: String): String? =
-        readableDatabase.rawQuery("SELECT value FROM settings WHERE key = ?", arrayOf(key)).use { c ->
+    private fun setting(key: String): String? = setting(readableDatabase, key)
+
+    private fun setting(
+        db: SQLiteDatabase,
+        key: String,
+    ): String? =
+        db.rawQuery("SELECT value FROM settings WHERE key = ?", arrayOf(key)).use { c ->
             if (c.moveToFirst()) c.getString(0) else null
         }
 
@@ -366,6 +464,7 @@ class BackupDatabase(
             error = text("error"),
             attempts = long("attempts").toInt(),
             failedAt = nullableLong("failed_at"),
+            pick = nullableLong("pick")?.let { Pick.of(it.toInt()) },
         )
     }
 
@@ -391,6 +490,7 @@ class BackupDatabase(
             put("error", r.error)
             put("attempts", r.attempts)
             put("failed_at", r.failedAt)
+            put("pick", r.pick?.code)
         }
 
     private fun rule(

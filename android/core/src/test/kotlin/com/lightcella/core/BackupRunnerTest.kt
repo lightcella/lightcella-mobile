@@ -149,6 +149,51 @@ class BackupRunnerTest {
     }
 
     @Test
+    fun aPhotoSetToNeverDuringARunIsNotSent() {
+        add(1)
+        val client =
+            UploadClient(server.url("/"), "lcdav_x", lightcellaHttpClient().build(), RunRetries(sleep = {}))
+        val reader =
+            MediaReader {
+                store.setPick(listOf(1), Pick.NEVER)
+                ByteArrayInputStream(files[it.mediaId])
+            }
+        runner = BackupRunner(store, reader, client, "server-1", clock = { now }, shouldStop = { false })
+        assertTrue(runner.run(info))
+
+        assertEquals(BackupState.EXCLUDED, state(1))
+        assertEquals(Pick.NEVER, store.find(1)!!.pick)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun aPickWinsOverTheFolderRule() {
+        add(1, folder = 2)
+        add(2, folder = 2)
+        store.setRule(2, FolderRule.Off)
+        store.setPick(listOf(1), Pick.ALWAYS)
+        assertEquals(BackupState.PENDING, state(1))
+        assertEquals(BackupState.EXCLUDED, state(2))
+
+        store.setRule(2, FolderRule.Everything)
+        store.setPick(listOf(2), Pick.NEVER)
+        assertEquals(BackupState.PENDING, state(1))
+        assertEquals(BackupState.EXCLUDED, state(2))
+
+        // Back to the folder's choice.
+        store.setPick(listOf(2), null)
+        assertEquals(BackupState.PENDING, state(2))
+    }
+
+    @Test
+    fun neverLeavesWhatTheServerHasAlone() {
+        add(1)
+        store.save(store.find(1)!!.copy(state = BackupState.UPLOADED))
+        store.setPick(listOf(1), Pick.NEVER)
+        assertEquals(BackupState.UPLOADED, state(1))
+    }
+
+    @Test
     fun theRuleOfNewFoldersLeavesTheFoldersThereAlone() {
         store.saveRule(null, FolderRule.Off)
         add(1, folder = 2)

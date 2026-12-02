@@ -13,6 +13,7 @@ work = "2.12.0"
 camerax = "1.7.0"
 zxing = "3.5.4"
 core-ktx = "1.19.1"
+coil = "3.6.3"
 
 [libraries]
 junit = { module = "junit:junit", version.ref = "junit" }
@@ -32,6 +33,7 @@ camerax-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "ca
 camerax-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
 camerax-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 core-ktx = { module = "androidx.core:core-ktx", version.ref = "core-ktx" }
+coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 ktlint-cli = { module = "com.pinterest.ktlint:ktlint-cli", version.ref = "ktlint" }
 

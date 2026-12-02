@@ -112,21 +112,22 @@ class MediaScanner(
         return context.contentResolver.openInputStream(uri) ?: throw java.io.FileNotFoundException(uri.toString())
     }
 
-    private fun uriOf(media: ScannedMedia): Uri {
-        val volume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) media.volume else LEGACY_VOLUME
-        val base =
-            if (media.video) {
-                MediaStore.Video.Media.getContentUri(
-                    volume,
-                )
-            } else {
-                MediaStore.Images.Media.getContentUri(volume)
-            }
-        return ContentUris.withAppendedId(base, media.mediaId)
-    }
+    private fun uriOf(media: ScannedMedia): Uri = uriOf(media.volume, media.video, media.mediaId)
 
     companion object {
         const val LEGACY_VOLUME = "external"
+
+        /** The content URI of an item of the media index. */
+        fun uriOf(
+            volume: String,
+            video: Boolean,
+            mediaId: Long,
+        ): Uri {
+            val name = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) volume else LEGACY_VOLUME
+            val base =
+                if (video) MediaStore.Video.Media.getContentUri(name) else MediaStore.Images.Media.getContentUri(name)
+            return ContentUris.withAppendedId(base, mediaId)
+        }
 
         /**
          * "DCIM/Camera" from a relative path ("DCIM/Camera/") or, before Android 10, from a file's full path

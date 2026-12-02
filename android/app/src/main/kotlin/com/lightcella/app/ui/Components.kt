@@ -70,6 +70,10 @@ fun Page(
     /** With this, the title is a link: [onTitle] opens it, and [titleLabel] tells TalkBack where to. */
     onTitle: (() -> Unit)? = null,
     titleLabel: String? = null,
+    /** A line under the title, such as where a folder is. */
+    subtitle: String? = null,
+    /** False for a body that scrolls itself, such as a grid: it gets the height left and no scrolling around it. */
+    scroll: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -77,14 +81,14 @@ fun Page(
             Modifier.safeDrawingPadding().imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            TopBar(title, onBack, actions, onTitle, titleLabel)
+            TopBar(title, subtitle, onBack, actions, onTitle, titleLabel)
             val body =
                 @Composable {
                     Column(
                         Modifier
                             .fillMaxSize()
                             .widthIn(max = 600.dp)
-                            .verticalScroll(rememberScrollState())
+                            .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                             .padding(horizontal = 20.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         content = content,
@@ -111,6 +115,7 @@ fun Page(
 @Composable
 private fun TopBar(
     title: String,
+    subtitle: String?,
     onBack: (() -> Unit)?,
     actions: @Composable RowScope.() -> Unit,
     onTitle: (() -> Unit)?,
@@ -139,7 +144,20 @@ private fun TopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            TitleText(title, Modifier.weight(1f, fill = false))
+            if (subtitle == null) {
+                TitleText(title, Modifier.weight(1f, fill = false))
+            } else {
+                Column(Modifier.weight(1f, fill = false)) {
+                    TitleText(title, Modifier)
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             // A link should look like one: the mark that it opens elsewhere.
             if (onTitle != null && title.isNotEmpty()) {
                 Icon(
@@ -336,6 +354,7 @@ fun ListRow(
     line: String? = null,
     onClick: (() -> Unit)? = null,
     clickLabel: String? = null,
+    start: (@Composable () -> Unit)? = null,
     end: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
@@ -352,6 +371,7 @@ fun ListRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        start?.invoke()
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             if (line != null) {
@@ -452,7 +472,7 @@ fun TipCard(
     }
 }
 
-private val Success = Color(0xFF8DB363)
+internal val Success = Color(0xFF8DB363)
 
 @Composable
 fun Centered(content: @Composable () -> Unit) =

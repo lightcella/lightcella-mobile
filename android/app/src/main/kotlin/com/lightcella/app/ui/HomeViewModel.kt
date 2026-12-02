@@ -23,6 +23,7 @@ import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
 import com.lightcella.core.MediaSync
+import com.lightcella.core.Pick
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,6 +66,12 @@ data class HomeState(
         get() = defaultRule == FolderRule.Off && folders.none { (rules[it.id] ?: defaultRule) != FolderRule.Off }
 }
 
+/** The folder open on screen, and its grid. */
+class FolderView(
+    val folderId: Long,
+    val entries: List<GridEntry>,
+)
+
 class HomeViewModel(
     application: Application,
 ) : AndroidViewModel(application) {
@@ -76,6 +83,11 @@ class HomeViewModel(
 
     /** The first setup is done: the home screen can show. */
     val ready: StateFlow<Boolean> = _ready
+
+    private val _folder = MutableStateFlow<FolderView?>(null)
+
+    /** The grid of the folder last opened, read again with the rest by [refresh]. */
+    val folder: StateFlow<FolderView?> = _folder
 
     // Pause from the Quick Settings tile, while the app is on screen, shows at once.
     private val statusListener = app.status.listen { if (app.status.paused != _state.value.paused) refresh() }
@@ -113,6 +125,7 @@ class HomeViewModel(
                         waitingFor(),
                     )
                 }
+            _folder.value?.let { loadFolder(it.folderId) }
             // Only what was read: [HomeState.running] is the collector's alone.
             _state.update {
                 it.copy(
@@ -313,6 +326,31 @@ class HomeViewModel(
     ) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { app.store.setRule(folderId, rule) }
+            Scheduler.backupSoon(app)
+            refresh()
+        }
+    }
+
+    fun openFolder(folderId: Long) {
+        viewModelScope.launch { loadFolder(folderId) }
+    }
+
+    private suspend fun loadFolder(folderId: Long) {
+        val entries =
+            withContext(Dispatchers.IO) {
+                val rule = app.store.rules()[folderId] ?: app.store.defaultRule()
+                gridEntries(app.store.folderItems(folderId), rule)
+            }
+        _folder.value = FolderView(folderId, entries)
+    }
+
+    /** Picks the items of [mediaIds] by hand, or lets them follow their folder again with null. */
+    fun setPick(
+        mediaIds: Set<Long>,
+        pick: Pick?,
+    ) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { app.store.setPick(mediaIds, pick) }
             Scheduler.backupSoon(app)
             refresh()
         }

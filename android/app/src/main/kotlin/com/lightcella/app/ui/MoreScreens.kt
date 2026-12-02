@@ -1,5 +1,6 @@
 package com.lightcella.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,9 +32,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import com.lightcella.app.Connection
 import com.lightcella.app.Folder
 import com.lightcella.core.BackupRecord
@@ -52,20 +56,28 @@ private const val SEARCH_FROM = 12
 fun FoldersScreen(
     model: HomeViewModel,
     onBack: () -> Unit,
+    onOpen: (Long) -> Unit,
 ) {
     val state by model.state.collectAsState()
-    FoldersContent(state, onBack, onRefresh = { model.refresh(scan = true) }, onRule = model::setRule)
+    FoldersContent(
+        state,
+        onBack,
+        onRefresh = { model.refresh(scan = true) },
+        onOpen = onOpen,
+        onDefaultRule = { model.setRule(null, it) },
+    )
 }
 
-/** Each folder of the phone with its rule; a tap opens the four choices. */
+/** Each folder of the phone with its latest photo and its rule; a tap opens the folder. */
 @Composable
 fun FoldersContent(
     state: HomeState,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
-    onRule: (Long?, FolderRule) -> Unit,
-    /** The folder whose choices are open, for screenshots; null for none, -1 for New folders. */
-    initiallyOpen: Long? = null,
+    onOpen: (Long) -> Unit,
+    onDefaultRule: (FolderRule) -> Unit,
+    /** For screenshots: the choices for folders made later are open. */
+    initiallyOpen: Boolean = false,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var open by rememberSaveable { mutableStateOf(initiallyOpen) }
@@ -110,8 +122,9 @@ fun FoldersContent(
                             folder.name.ifEmpty { "Other" },
                             // The choice first, on the line: beside the name it squeezes it at large font sizes.
                             ruleName(rule) + " · " + folderLine(folder, rule, state.folders),
-                            onClick = { open = folder.id },
-                            clickLabel = "Change",
+                            onClick = { onOpen(folder.id) },
+                            clickLabel = "Open",
+                            start = { Cover(folder) },
                         ) { Chevron() }
                     }
                 }.toTypedArray(),
@@ -119,29 +132,38 @@ fun FoldersContent(
                 ListRow(
                     "New folders",
                     ruleName(state.defaultRule) + " · For folders made later",
-                    onClick = { open = NEW_FOLDERS },
+                    onClick = { open = true },
                     clickLabel = "Change",
+                    start = { Cover(null) },
                 ) { Chevron() }
             },
         )
     }
-    val chosen = open
-    if (chosen != null) {
-        val folder = state.folders.firstOrNull { it.id == chosen }
+    if (open) {
         RuleSheet(
-            title = folder?.name?.ifEmpty { "Other" } ?: "New folders",
-            folder = folder,
-            current = folder?.let(ruleOf) ?: state.defaultRule,
-            onDismiss = { open = null },
+            title = "New folders",
+            folder = null,
+            current = state.defaultRule,
+            onDismiss = { open = false },
             onRule = { rule ->
-                open = null
-                onRule(folder?.id, rule)
+                open = false
+                onDefaultRule(rule)
             },
         )
     }
 }
 
-private const val NEW_FOLDERS = -1L
+/** A folder's latest photo, so two folders of one name look different; a blank square for New folders. */
+@Composable
+private fun Cover(folder: Folder?) {
+    val shape = RoundedCornerShape(8.dp)
+    AsyncImage(
+        model = folder?.cover,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.size(48.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh, shape),
+    )
+}
 
 /**
  * "1,204 of 1,210 backed up", or "812 photos and videos" for a folder left out. Where the folder is shows only when
@@ -160,14 +182,19 @@ private fun folderLine(
             folder.removable -> "SD card"
             else -> "Phone"
         }
-    val count =
-        if (rule == FolderRule.Off) {
-            "${Words.count(folder.items)} photos and videos"
-        } else {
-            "${Words.count(folder.backedUp)} of ${Words.count(folder.included)} backed up"
-        }
-    return listOfNotNull(place, count).joinToString(" · ")
+    return listOfNotNull(place, countLine(folder, rule)).joinToString(" · ")
 }
+
+/** "1,204 of 1,210 backed up", or "812 photos and videos" for a folder left out with nothing picked in it. */
+internal fun countLine(
+    folder: Folder,
+    rule: FolderRule,
+): String =
+    if (rule == FolderRule.Off && folder.included == 0) {
+        "${Words.count(folder.items)} photos and videos"
+    } else {
+        "${Words.count(folder.backedUp)} of ${Words.count(folder.included)} backed up"
+    }
 
 fun ruleName(rule: FolderRule) =
     when (rule) {
@@ -179,7 +206,7 @@ fun ruleName(rule: FolderRule) =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RuleSheet(
+internal fun RuleSheet(
     title: String,
     folder: Folder?,
     current: FolderRule,

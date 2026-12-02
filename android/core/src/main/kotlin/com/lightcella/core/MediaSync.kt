@@ -65,6 +65,8 @@ class MediaSync(
                         BackupRecord(
                             item,
                             firstSeenAt = record.firstSeenAt,
+                            // In another index this is another file that took the id.
+                            pick = record.pick.takeIf { previous != null },
                         ).ruledBy(rules[item.folderId] ?: default)
                     }
                 }

@@ -71,6 +71,7 @@ dependencies {
     implementation(libs.camerax.lifecycle)
     implementation(libs.camerax.view)
     implementation(libs.zxing.core)
+    implementation(libs.coil.compose)
     implementation(libs.core.ktx)
     testImplementation(libs.junit)
 }

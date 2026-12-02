@@ -21,7 +21,9 @@ class MemoryStore : BackupStore {
         position: ScanPosition,
     ) {
         gone.forEach(records::remove)
-        items.forEach(::save)
+        // In another index the ids have moved, and the scan carried the picks with them.
+        val sameIndex = this.position?.indexVersion == position.indexVersion
+        items.forEach { if (sameIndex) save(it) else records[it.mediaId] = ruledByNow(it) }
         this.position = position
     }
 
@@ -42,7 +44,15 @@ class MemoryStore : BackupStore {
     }
 
     override fun save(record: BackupRecord) {
-        records[record.mediaId] = ruledByNow(record)
+        val stored = records[record.mediaId]
+        records[record.mediaId] = ruledByNow(if (stored != null) record.copy(pick = stored.pick) else record)
+    }
+
+    override fun setPick(
+        mediaIds: Collection<Long>,
+        pick: Pick?,
+    ) {
+        for (id in mediaIds) records[id]?.let { records[id] = ruledByNow(it.copy(pick = pick)) }
     }
 
     override fun rules(): Map<Long, FolderRule> = HashMap(rules)

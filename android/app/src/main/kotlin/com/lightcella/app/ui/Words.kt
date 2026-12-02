@@ -23,6 +23,12 @@ object Words {
         zone: TimeZone = TimeZone.getDefault(),
     ): String = SimpleDateFormat("d MMM yyyy", locale).apply { timeZone = zone }.format(Date(millis))
 
+    /** December 2026 */
+    fun month(
+        millis: Long,
+        zone: TimeZone = TimeZone.getDefault(),
+    ): String = SimpleDateFormat("MMMM yyyy", locale).apply { timeZone = zone }.format(Date(millis))
+
     /** How long ago [then] was: "just now", "5 minutes ago", "yesterday", "on 3 Nov 2026". */
     fun ago(
         then: Long,

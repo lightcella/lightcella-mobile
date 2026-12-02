@@ -71,8 +71,26 @@ data class BackupRecord(
     val attempts: Int = 0,
     /** When it became FAILED, in seconds since the epoch. */
     val failedAt: Long? = null,
+    /** Chosen for this item by hand; wins over its folder's rule. Kept by the store: see [BackupStore.save]. */
+    val pick: Pick? = null,
 ) {
     val mediaId get() = media.mediaId
+}
+
+/** A choice made for one item by hand. [code] is how a store keeps it. */
+enum class Pick(
+    val code: Int,
+) {
+    /** Backed up whatever its folder's rule. */
+    ALWAYS(1),
+
+    /** Never sent from now on, whatever its folder's rule. What the server has already stays there. */
+    NEVER(2),
+    ;
+
+    companion object {
+        fun of(code: Int): Pick = entries.first { it.code == code }
+    }
 }
 
 /** Which items of a folder to back up. */
@@ -127,7 +145,8 @@ interface BackupStore {
 
     /**
      * Stores [items] under the rules as they are then, replacing the records they have, drops the records of [gone],
-     * and stores [position], together.
+     * and stores [position], together. In the same index as the last scan, each keeps the [BackupRecord.pick] stored
+     * for its id, as [save] does; in another index, ids have moved and the scan carried the picks to the new ones.
      */
     fun saveScan(
         items: List<BackupRecord>,
@@ -143,10 +162,17 @@ interface BackupStore {
     ): List<BackupRecord>
 
     /**
-     * Stores [record], with the folder rules as they are when it is written ([ruledByNow]): a run or a scan writes
-     * back records it read earlier, and a rule changed meanwhile must not be undone by them.
+     * Stores [record], with the folder rules as they are when it is written ([ruledByNow]) and the pick stored for
+     * its id: a run or a scan writes back records it read earlier, and a rule or a pick changed meanwhile must not be
+     * undone by them.
      */
     fun save(record: BackupRecord)
+
+    /** Sets the pick of the items of [mediaIds] (null to follow the folder again), and their state with it. */
+    fun setPick(
+        mediaIds: Collection<Long>,
+        pick: Pick?,
+    )
 
     /** How many records are in [state]. */
     fun count(state: BackupState): Int
@@ -204,11 +230,17 @@ fun BackupStore.ruledByNow(record: BackupRecord): BackupRecord =
     record.ruledBy(rules()[record.media.folderId] ?: defaultRule())
 
 /**
- * [this] as [rule] has it: PENDING if it takes the item in, EXCLUDED if not. A FAILED item the rule leaves out is
- * EXCLUDED too; the other states are not the rules' to change.
+ * [this] as its [BackupRecord.pick], or else [rule], has it: PENDING if taken in, EXCLUDED if not. A FAILED item left
+ * out is EXCLUDED too; the other states are not the rules' to change.
  */
 fun BackupRecord.ruledBy(rule: FolderRule): BackupRecord {
-    val wanted = if (rule.includes(this)) BackupState.PENDING else BackupState.EXCLUDED
+    val taken =
+        when (pick) {
+            Pick.ALWAYS -> true
+            Pick.NEVER -> false
+            null -> rule.includes(this)
+        }
+    val wanted = if (taken) BackupState.PENDING else BackupState.EXCLUDED
     return when (state) {
         BackupState.PENDING, BackupState.EXCLUDED -> copy(state = wanted)
 

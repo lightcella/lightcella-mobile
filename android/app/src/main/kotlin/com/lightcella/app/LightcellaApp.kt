@@ -4,10 +4,14 @@ import android.app.Application
 import android.app.job.JobScheduler
 import android.os.Build
 import androidx.work.Configuration
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
 
 class LightcellaApp :
     Application(),
-    Configuration.Provider {
+    Configuration.Provider,
+    SingletonImageLoader.Factory {
     // WorkManager's jobs keep to their own ids, away from the one of Back up now (Scheduler).
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setJobSchedulerJobIdRange(1000, 100_000).build()
@@ -15,6 +19,8 @@ class LightcellaApp :
     val store by lazy { BackupDatabase(this) }
     val credentials by lazy { Credentials(this) }
     val status by lazy { Status(this) }
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader = thumbnailLoader(context)
 
     override fun onCreate() {
         super.onCreate()

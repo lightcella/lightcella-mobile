@@ -113,6 +113,36 @@ class MediaSyncTest {
     }
 
     @Test
+    fun aPickStaysWithItsFile() {
+        sync(item(1), item(2))
+        store.setPick(listOf(1, 2), Pick.NEVER)
+        // Edited in place: still that photo.
+        sync(item(1, generation = 5, size = 200), item(2), now = 100_100)
+        assertEquals(Pick.NEVER, store.find(1)!!.pick)
+        // The index was rebuilt: the first file is under id 7 now, and id 2 is another file.
+        sync(
+            item(7, generation = 1, name = "IMG_1.jpg", size = 200),
+            item(2, generation = 2, name = "other.jpg"),
+            index = "v2",
+            now = 100_200,
+        )
+        assertEquals(Pick.NEVER, store.find(7)!!.pick)
+        assertEquals(BackupState.EXCLUDED, store.find(7)!!.state)
+        assertNull(store.find(2)!!.pick)
+        assertEquals(BackupState.PENDING, store.find(2)!!.state)
+    }
+
+    @Test
+    fun aScanDoesNotUndoAPickMadeMeanwhile() {
+        sync(item(1))
+        val read = store.find(1)!!
+        store.setPick(listOf(1), Pick.NEVER)
+        store.saveScan(listOf(read.copy(media = read.media.copy(generation = 9))), emptyList(), store.scanPosition()!!)
+        assertEquals(Pick.NEVER, store.find(1)!!.pick)
+        assertEquals(BackupState.EXCLUDED, store.find(1)!!.state)
+    }
+
+    @Test
     fun withoutGenerationsListsEverythingEachTime() {
         sync(item(1), incremental = false)
         assertEquals(0L, sync(item(1), item(2), incremental = false, now = 100_100))

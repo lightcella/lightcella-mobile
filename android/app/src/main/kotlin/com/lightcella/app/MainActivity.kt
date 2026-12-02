@@ -16,6 +16,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.lightcella.app.ui.ConnectFlow
 import com.lightcella.app.ui.ConnectViewModel
+import com.lightcella.app.ui.FolderScreen
 import com.lightcella.app.ui.FoldersScreen
 import com.lightcella.app.ui.HomeScreen
 import com.lightcella.app.ui.HomeViewModel
@@ -73,7 +74,13 @@ class MainActivity : ComponentActivity() {
                             },
                         )
                     }
-                    composable("folders") { FoldersScreen(home) { nav.popBackStack() } }
+                    composable("folders") {
+                        FoldersScreen(home, onBack = { nav.popBackStack() }) { nav.navigate("folder/$it") }
+                    }
+                    composable("folder/{id}") { entry ->
+                        val id = entry.arguments?.getString("id")?.toLongOrNull() ?: return@composable
+                        FolderScreen(home, id) { nav.popBackStack() }
+                    }
                     composable("not-backed-up") { NotBackedUpScreen(home) { nav.popBackStack() } }
                     composable("settings") {
                         SettingsScreen(home, onBack = { nav.popBackStack() }) {
