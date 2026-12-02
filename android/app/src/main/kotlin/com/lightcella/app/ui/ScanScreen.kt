@@ -8,6 +8,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraInfoUnavailableException
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -37,6 +38,7 @@ import com.google.zxing.MultiFormatReader
 import com.google.zxing.NotFoundException
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -51,6 +53,10 @@ fun ScanScreen(
     error: String?,
 ) {
     val context = LocalContext.current
+    // No camera at all (some tablets), or one CameraX could not start.
+    var cameraFailed by remember {
+        mutableStateOf(!context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
+    }
     var allowed by remember {
         mutableStateOf(context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
@@ -60,7 +66,7 @@ fun ScanScreen(
             allowed = it
             asked = true
         }
-    LaunchedEffect(Unit) { if (!allowed) launcher.launch(Manifest.permission.CAMERA) }
+    LaunchedEffect(Unit) { if (!allowed && !cameraFailed) launcher.launch(Manifest.permission.CAMERA) }
     // Allowed in the phone's settings meanwhile.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         allowed = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -68,8 +74,11 @@ fun ScanScreen(
     Page("Scan QR code", onBack = onBack) {
         Muted("Point the camera at the code in the web app.")
         ErrorLine(error)
-        if (allowed) {
-            CameraPreview(onCode)
+        if (cameraFailed) {
+            ErrorLine("The camera cannot be opened.")
+            SecondaryButton("Enter a code", onEnterCode)
+        } else if (allowed) {
+            CameraPreview(onCode, onFailed = { cameraFailed = true })
         } else if (asked) {
             ErrorLine("Lightcella needs the camera to scan.")
             SecondaryButton("Open settings") { openAppSettings(context) }
@@ -79,7 +88,10 @@ fun ScanScreen(
 }
 
 @Composable
-private fun CameraPreview(onCode: (String) -> Boolean) {
+private fun CameraPreview(
+    onCode: (String) -> Boolean,
+    onFailed: () -> Unit,
+) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
@@ -113,7 +125,12 @@ private fun CameraPreview(onCode: (String) -> Boolean) {
             future.addListener({
                 // The screen may be gone by the time the camera is ready.
                 if (released.get()) return@addListener
-                val provider = future.get()
+                val provider =
+                    try {
+                        future.get()
+                    } catch (_: ExecutionException) {
+                        return@addListener onFailed()
+                    }
                 val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
                 val analysis =
                     ImageAnalysis
@@ -133,8 +150,22 @@ private fun CameraPreview(onCode: (String) -> Boolean) {
                         }
                     }
                 }
+                // A tablet may have a front camera only.
+                val camera =
+                    try {
+                        listOf(CameraSelector.DEFAULT_BACK_CAMERA, CameraSelector.DEFAULT_FRONT_CAMERA)
+                            .firstOrNull(provider::hasCamera)
+                    } catch (_: CameraInfoUnavailableException) {
+                        null
+                    } ?: return@addListener onFailed()
                 provider.unbindAll()
-                provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                try {
+                    provider.bindToLifecycle(owner, camera, preview, analysis)
+                } catch (_: IllegalArgumentException) {
+                    onFailed()
+                } catch (_: IllegalStateException) {
+                    onFailed()
+                }
             }, ContextCompat.getMainExecutor(viewContext))
             view
         },
