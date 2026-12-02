@@ -190,11 +190,32 @@ class BackupDatabase(
         val db = writableDatabase
         // Reading the rule and writing in one transaction: a rule set in between cannot be undone.
         db.transaction {
-            val stored = record.copy(pick = pickOf(db, record.mediaId, record.pick))
-            val ruled = stored.ruledBy(rules(db)[record.media.folderId] ?: defaultRule(db))
+            val stored = readFrom(db, record) ?: return@transaction
+            val ruled = record.copy(pick = stored.pick).ruledBy(rules(db)[record.media.folderId] ?: defaultRule(db))
             insertWithOnConflict("records", null, values(ruled), SQLiteDatabase.CONFLICT_REPLACE)
         }
     }
+
+    private class Stored(
+        val pick: Pick?,
+    )
+
+    /** The stored record [record] was read from, if it is still there and of the same file. */
+    private fun readFrom(
+        db: SQLiteDatabase,
+        record: BackupRecord,
+    ): Stored? =
+        db
+            .rawQuery(
+                "SELECT pick FROM records WHERE media_id = ? AND generation = ?",
+                arrayOf(record.mediaId.toString(), record.media.generation.toString()),
+            ).use { c ->
+                when {
+                    !c.moveToFirst() -> null
+                    c.isNull(0) -> Stored(null)
+                    else -> Stored(Pick.of(c.getInt(0)))
+                }
+            }
 
     /** The pick stored under [mediaId], or [otherwise] if there is no record under it. */
     private fun pickOf(
@@ -213,8 +234,8 @@ class BackupDatabase(
     override fun saveAnswered(record: BackupRecord) {
         val db = writableDatabase
         db.transaction {
-            val stored = pickOf(db, record.mediaId, record.pick)
-            val pick = if (record.pick == Pick.ANYWAY && stored == Pick.ANYWAY) Pick.ALWAYS else stored
+            val stored = readFrom(db, record) ?: return@transaction
+            val pick = if (record.pick == Pick.ANYWAY && stored.pick == Pick.ANYWAY) Pick.ALWAYS else stored.pick
             val ruled = record.copy(pick = pick).ruledBy(rules(db)[record.media.folderId] ?: defaultRule(db))
             insertWithOnConflict("records", null, values(ruled), SQLiteDatabase.CONFLICT_REPLACE)
         }

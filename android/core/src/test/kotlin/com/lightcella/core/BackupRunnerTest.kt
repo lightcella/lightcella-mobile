@@ -56,7 +56,7 @@ class BackupRunnerTest {
                 id,
                 bytes.length.toLong(),
             )
-        store.save(BackupRecord(media, firstSeenAt = 0))
+        store.records[id] = BackupRecord(media, firstSeenAt = 0)
     }
 
     private fun hashOf(id: Long) = ContentHash.of(ByteArrayInputStream(files[id]))
@@ -362,6 +362,37 @@ class BackupRunnerTest {
         assertTrue(runner.run(info))
         for (id in 2L..4L) assertEquals(1, store.find(id)!!.attempts)
         assertEquals(BackupState.UPLOADED, state(1))
+    }
+
+    /** A runner whose reader runs [meanwhile] the second time a file is opened: once hashed, as it is sent. */
+    private fun runnerWithScanMeanwhile(meanwhile: () -> Unit): BackupRunner {
+        var opened = 0
+        val reader =
+            MediaReader {
+                if (++opened == 2) meanwhile()
+                ByteArrayInputStream(files[it.mediaId])
+            }
+        val client = UploadClient(server.url("/"), "lcdav_x", lightcellaHttpClient().build(), RunRetries(sleep = {}))
+        return BackupRunner(store, reader, client, "server-1", clock = { now }, shouldStop = { false })
+    }
+
+    @Test
+    fun aFileEditedWhileItIsSentIsSentAgain() {
+        add(1)
+        val scanned = store.find(1)!!.let { it.copy(media = it.media.copy(generation = 99, scannedSize = 20)) }
+        checkSays()
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertTrue(runnerWithScanMeanwhile { store.records[1] = scanned }.run(info))
+        assertEquals(scanned, store.find(1))
+    }
+
+    @Test
+    fun aFileGoneWhileItIsSentStaysGone() {
+        add(1)
+        checkSays()
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertTrue(runnerWithScanMeanwhile { store.records.remove(1L) }.run(info))
+        assertNull(store.find(1))
     }
 
     @Test

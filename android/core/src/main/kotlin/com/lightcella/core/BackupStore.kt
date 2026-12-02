@@ -170,9 +170,10 @@ interface BackupStore {
     ): List<BackupRecord>
 
     /**
-     * Stores [record], with the folder rules as they are when it is written ([ruledByNow]) and the pick stored for
-     * its id: a run or a scan writes back records it read earlier, and a rule or a pick changed meanwhile must not be
-     * undone by them.
+     * Stores [record] over the one it was read from, with the folder rules as they are when it is written
+     * ([ruledByNow]) and the pick stored for its id: a run writes back records it read earlier, and a rule or a pick
+     * changed meanwhile must not be undone by it. Nor a scan: when the stored record has another
+     * [ScannedMedia.generation] (the file changed) or there is none (it is gone), nothing is written.
      */
     fun save(record: BackupRecord)
 

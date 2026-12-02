@@ -45,14 +45,19 @@ class MemoryStore : BackupStore {
     }
 
     override fun save(record: BackupRecord) {
-        records[record.mediaId] = ruledByNow(record.copy(pick = pickOf(record.mediaId, record.pick)))
+        val stored = readFrom(record) ?: return
+        records[record.mediaId] = ruledByNow(record.copy(pick = stored.pick))
     }
 
     override fun saveAnswered(record: BackupRecord) {
-        val stored = pickOf(record.mediaId, record.pick)
-        val pick = if (record.pick == Pick.ANYWAY && stored == Pick.ANYWAY) Pick.ALWAYS else stored
+        val stored = readFrom(record) ?: return
+        val pick = if (record.pick == Pick.ANYWAY && stored.pick == Pick.ANYWAY) Pick.ALWAYS else stored.pick
         records[record.mediaId] = ruledByNow(record.copy(pick = pick))
     }
+
+    /** The stored record [record] was read from, if it is still there and of the same file. */
+    private fun readFrom(record: BackupRecord) =
+        records[record.mediaId]?.takeIf { it.media.generation == record.media.generation }
 
     /** The pick stored under [id], or [otherwise] if nothing is. */
     private fun pickOf(
