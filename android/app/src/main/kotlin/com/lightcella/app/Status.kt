@@ -7,8 +7,11 @@ import androidx.work.WorkInfo
 
 /** Something that stops backups until the user or the server's owner acts. Network and busy errors are not. */
 enum class Problem(
-    /** Notified at once, or only once it has lasted a day. */
-    val urgent: Boolean,
+    /**
+     * Only the user can fix it, on this phone: notified at once, and no run is tried until then. The others are the
+     * server owner's or Android's to fix: notified once they have lasted a day, and tried hourly meanwhile.
+     */
+    val fixedOnPhone: Boolean,
 ) {
     /** The server refused the password: deleted, or the account disabled. */
     DISCONNECTED(true),

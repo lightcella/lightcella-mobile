@@ -30,7 +30,7 @@ enum class RunOutcome {
     DONE,
 
     /** Files are waiting: try again in an hour. */
-    PENDING,
+    RETRY_LATER,
 
     /** Stopped by the system: WorkManager's own retry applies. */
     STOPPED,
@@ -38,8 +38,8 @@ enum class RunOutcome {
     /** Another run held the files for over a minute. */
     BUSY,
 
-    /** Waiting for the user or the server's owner; a run would only meet the same answer. */
-    BLOCKED,
+    /** Waiting for the user (paused, disconnected, a problem only they can fix); a run would only meet the same answer. */
+    NEEDS_USER,
 }
 
 /**
@@ -69,7 +69,7 @@ object Backup {
         stop: StopSignal,
     ): RunOutcome {
         val status = (context.applicationContext as LightcellaApp).status
-        if (status.paused) return RunOutcome.BLOCKED
+        if (status.paused) return RunOutcome.NEEDS_USER
         if (!running.tryLock(1, TimeUnit.MINUTES)) return RunOutcome.BUSY
         status.startRequested = false
         // Whatever stopped the last run is over: this one goes.
@@ -103,7 +103,7 @@ object Backup {
             // now is on its way, nor when the server already said no; and never in place of a run already queued.
             val status = app.status
             if (app.store.count(BackupState.PENDING) > before && !status.startRequested &&
-                status.problem?.urgent != true
+                status.problem?.fixedOnPhone != true
             ) {
                 Scheduler.ensureScheduled(app)
             }
@@ -133,14 +133,14 @@ object Backup {
         // lost the key, and the phone must connect again.
         val connection = app.credentials.load()
         if (connection == null) {
-            if (!app.credentials.exists()) return RunOutcome.BLOCKED
+            if (!app.credentials.exists()) return RunOutcome.NEEDS_USER
             status.keystoreFailures += 1
             return if (status.keystoreFailures >=
                 KEYSTORE_TRIES
             ) {
                 problem(app, Problem.DISCONNECTED)
             } else {
-                RunOutcome.PENDING
+                RunOutcome.RETRY_LATER
             }
         }
         status.keystoreFailures = 0
@@ -198,7 +198,7 @@ object Backup {
                 }
 
                 (store.counts()[BackupState.PENDING] ?: 0) > 0 -> {
-                    RunOutcome.PENDING
+                    RunOutcome.RETRY_LATER
                 }
 
                 else -> {
@@ -211,7 +211,7 @@ object Backup {
         } catch (_: IOException) {
             // Unreachable or a lost network: never a notification, the next trigger or the hourly retry tries again.
             status.lastStopReason = StopReason.UNREACHABLE
-            RunOutcome.PENDING
+            RunOutcome.RETRY_LATER
         } catch (e: UploadException) {
             when (e) {
                 is UploadException.AuthRefused -> {
@@ -237,7 +237,7 @@ object Backup {
 
                 // Busy, or refusals that ended the run: the server may answer otherwise in an hour.
                 else -> {
-                    RunOutcome.PENDING
+                    RunOutcome.RETRY_LATER
                 }
             }
         } finally {
@@ -252,7 +252,7 @@ object Backup {
         val now = System.currentTimeMillis()
         app.status.setProblem(problem, now)
         // Those the server's owner fixes on the web come back by themselves: keep trying, hourly.
-        return if (problem.urgent) RunOutcome.BLOCKED else RunOutcome.PENDING
+        return if (problem.fixedOnPhone) RunOutcome.NEEDS_USER else RunOutcome.RETRY_LATER
     }
 
     /**

@@ -40,7 +40,7 @@ object Notifications {
         now: Long,
     ) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        if (problem == null || (!problem.urgent && now - since < DAY_MILLIS)) {
+        if (problem == null || (!problem.fixedOnPhone && now - since < DAY_MILLIS)) {
             manager.cancel(NEEDS_YOU_ID)
             return
         }

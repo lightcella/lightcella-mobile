@@ -154,11 +154,11 @@ object Scheduler {
                 enqueueBackup(context, 15, ExistingWorkPolicy.APPEND_OR_REPLACE)
             }
 
-            again && outcome != RunOutcome.BLOCKED -> {
+            again && outcome != RunOutcome.NEEDS_USER -> {
                 enqueueBackup(context, 0, ExistingWorkPolicy.APPEND_OR_REPLACE)
             }
 
-            outcome == RunOutcome.PENDING -> {
+            outcome == RunOutcome.RETRY_LATER -> {
                 enqueueBackup(context, 60, ExistingWorkPolicy.APPEND_OR_REPLACE)
             }
 
