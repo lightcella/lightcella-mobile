@@ -214,7 +214,7 @@ internal fun RuleSheet(
     onDismiss: () -> Unit,
     onRule: (FolderRule) -> Unit,
 ) {
-    var picking by remember { mutableStateOf(false) }
+    var picking by rememberSaveable { mutableStateOf(false) }
     val items = folder?.items
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
         Column(
@@ -373,8 +373,8 @@ fun SettingsContent(
     version: String,
     onWebApp: () -> Unit = {},
 ) {
-    var confirm by remember { mutableStateOf(false) }
-    var licences by remember { mutableStateOf(false) }
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    var licences by rememberSaveable { mutableStateOf(false) }
     Page("Settings", onBack = onBack) {
         Rows(
             { SwitchRow("Pause backups", "Stops all uploads", state.paused, onPaused) },

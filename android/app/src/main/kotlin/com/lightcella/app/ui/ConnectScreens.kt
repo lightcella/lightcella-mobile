@@ -280,7 +280,7 @@ fun WaitingContent(
     state: ConnectState,
     onCancel: () -> Unit,
 ) {
-    var confirm by remember { mutableStateOf(false) }
+    var confirm by rememberSaveable { mutableStateOf(false) }
     BackHandler { confirm = true }
     Page("Allow this phone", bottom = { SecondaryButton("Cancel") { confirm = true } }) {
         Muted("Allow it in the web app. It shows")

@@ -31,6 +31,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -158,8 +159,8 @@ fun HomeContent(
     now: Long,
     actions: HomeActions,
 ) {
-    var confirmReconnect by remember { mutableStateOf(false) }
-    var confirmWithoutLocation by remember { mutableStateOf(false) }
+    var confirmReconnect by rememberSaveable { mutableStateOf(false) }
+    var confirmWithoutLocation by rememberSaveable { mutableStateOf(false) }
     val status = homeStatus(state, now)
     // At the largest font sizes the name would be cut off beside the switch: the switch matters more.
     Page(

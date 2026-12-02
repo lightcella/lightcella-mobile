@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -245,7 +246,7 @@ fun ErrorLine(
 /** An (i) that shows [text] in a dialog: where details go, so screens keep one short line per message. */
 @Composable
 fun InfoTip(text: String) {
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     IconButton(onClick = { open = true }) {
         Icon(
             Glyphs.Info,
