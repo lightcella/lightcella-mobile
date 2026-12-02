@@ -438,7 +438,8 @@ private fun homeStatus(
                 if (state.waitingFor == WaitingFor.NOTHING) "In a moment" else line,
                 details = details,
                 progress = if (state.waitingFor == WaitingFor.NOTHING) -1f else null,
-                action = Action.NONE,
+                // On mobile data, the one thing that helps is allowing it, as for files waiting.
+                action = if (state.waitingFor == WaitingFor.WIFI) Action.USE_MOBILE_DATA else Action.NONE,
             )
         }
 
