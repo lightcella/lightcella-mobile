@@ -102,6 +102,20 @@ class BackupRunnerTest {
     }
 
     @Test
+    fun aCopyOfAFileSentInTheSameRunIsNotSentAgain() {
+        add(1, bytes = "same")
+        add(2, bytes = "same", folder = 2)
+        checkSays()
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertTrue(runner.run(info))
+        assertEquals(BackupState.UPLOADED, state(1))
+        assertEquals(BackupState.UPLOADED, state(2))
+        assertEquals(9L, store.find(1)!!.photoId)
+        // The check, and one upload.
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
     fun countsTheFilesItIsDoneWith() {
         val seen = mutableListOf<BackupRunner.Progress>()
         val client =

@@ -155,11 +155,17 @@ class BackupRunner(
             }
         // A file with a session is part way to the server, which does not know its hash yet.
         val check = client.check(waiting.filter { it.sessionId == null }.mapNotNull { it.contentHash }, info)
+        // The photo of each hash sent here: a copy of a file (in a second folder) is on the server once it is.
+        val sent = HashMap<String, Long?>()
         for (record in waiting) {
             if (shouldStop()) throw CancellationException()
             when {
                 record.contentHash in check.present -> {
                     saveAnswered(uploaded(record, photoId = null))
+                }
+
+                record.contentHash in sent -> {
+                    saveAnswered(uploaded(record, sent[record.contentHash]))
                 }
 
                 record.contentHash in check.blocked && record.pick != Pick.ANYWAY -> {
@@ -168,6 +174,9 @@ class BackupRunner(
 
                 else -> {
                     upload(record, info)
+                    store.find(record.mediaId)?.takeIf { it.state == BackupState.UPLOADED }?.let {
+                        sent[record.contentHash!!] = it.photoId
+                    }
                 }
             }
         }
