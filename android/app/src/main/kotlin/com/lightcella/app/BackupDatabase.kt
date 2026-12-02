@@ -32,7 +32,7 @@ class Folder(
 /** The [BackupStore] in SQLite. One instance per process ([LightcellaApp.store]); SQLite serialises the writes. */
 class BackupDatabase(
     context: Context,
-) : SQLiteOpenHelper(context, "backup.db", null, 3),
+) : SQLiteOpenHelper(context, "backup.db", null, 4),
     BackupStore {
     init {
         // The worker writes while the screens read.
@@ -64,6 +64,8 @@ class BackupDatabase(
         if (oldVersion < 2) db.execSQL("ALTER TABLE records ADD COLUMN folder_path TEXT")
         // Versions before 3 could leave records waiting in folders turned off during a run: put them right once.
         if (oldVersion < 3) applyRules(db)
+        // The folder paths of version 2 come with a full listing, which may be a day away: the next one is full.
+        if (oldVersion < 4) db.execSQL("UPDATE settings SET value = '0' WHERE key = 'scan_full_at'")
     }
 
     /** Every record that waits, failed or is left out, as the rules have it now. */
