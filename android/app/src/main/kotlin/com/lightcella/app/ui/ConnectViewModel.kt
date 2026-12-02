@@ -300,8 +300,8 @@ class ConnectViewModel(
     }
 
     /**
-     * Stores the connection at once: a password from a pairing is handed out once. Then checks it against the server;
-     * backups are scheduled only once the permissions are given.
+     * Stores the connection at once: a password from a pairing is handed out once. Backups are scheduled once the
+     * permissions are given, and the first run checks the server.
      */
     private suspend fun connected(connection: Connection) =
         // Not stopped by leaving the step: a password from a pairing is handed out once.

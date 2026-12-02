@@ -67,8 +67,8 @@ server whether it can pair; it tries.
   `elapsedRealtime`. The pairing id and poll secret are kept in `SavedStateHandle`, so the poll survives the
   process being killed while the user is in the browser.
 - **The password from a pairing is stored as soon as it arrives**, with its name and expiry, using `commit()`. The
-  server hands it out once, so it must not be lost. Only then does the app check the server with `capabilities`,
-  and only after that check is backup scheduled.
+  server hands it out once, so it must not be lost. Backup is scheduled once the permissions are given; the first
+  run checks the server with `capabilities`, as every run does, and the home screen shows what it finds.
 - **Use a device password.** Server address and password. The shape (`lcdav_`, length, checksum) is checked
   offline, then `capabilities` is called with it; a 401 is "This password is wrong, expired or deleted."
 - **Address.** An address without a scheme is tried with `https://`. If the connection is refused, or something
