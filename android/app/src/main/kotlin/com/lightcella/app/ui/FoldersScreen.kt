@@ -179,7 +179,7 @@ private fun folderLine(
     return listOfNotNull(place, countLine(folder, rule).removeSuffix(" backed up")).joinToString(" · ")
 }
 
-/** "1,204 of 1,210 backed up", or "812 photos and videos" for a folder that is off; its picks are told apart. */
+/** "1,204 of 1,210 backed up", or "812 photos and videos" for a folder that is off. */
 internal fun countLine(
     folder: Folder,
     rule: FolderRule,

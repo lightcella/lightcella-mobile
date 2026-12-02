@@ -66,7 +66,7 @@ class Status(
         get() = prefs.getLong("last_backup_at", 0)
         set(value) = prefs.edit { putLong("last_backup_at", value) }
 
-    /** When the weekly job last ran, in milliseconds since the epoch. */
+    /** When Android last let the app run (the weekly job, or a backup), in milliseconds since the epoch. */
     var aliveAt: Long
         get() = prefs.getLong("alive_at", 0)
         set(value) = prefs.edit { putLong("alive_at", value) }

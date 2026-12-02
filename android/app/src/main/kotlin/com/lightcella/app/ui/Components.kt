@@ -473,15 +473,6 @@ fun TipCard(
 }
 
 @Composable
-fun Centered(content: @Composable () -> Unit) =
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { content() }
-
-@Composable
 internal fun EmptyLine(text: String) {
     Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) { Muted(text) }
-}
-
-@Composable
-internal fun Spaced(content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { content() }
 }

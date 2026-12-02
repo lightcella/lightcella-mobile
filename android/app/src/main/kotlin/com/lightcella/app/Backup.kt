@@ -248,9 +248,8 @@ object Backup {
     }
 
     /**
-     * Problems the user fixes on the phone, looked at whenever the app comes to the front: access to the photos, given
-     * back, ends its problem at once; and the weekly job's silence is noticed here, where it can be. The home screen
-     * calls it whenever the app comes to the front.
+     * Problems the user fixes on the phone, looked at each time the home screen reads the state again: access to the
+     * photos, given back, ends its problem at once; and the weekly job's silence is noticed here, where it can be.
      */
     fun checkProblems(
         app: LightcellaApp,

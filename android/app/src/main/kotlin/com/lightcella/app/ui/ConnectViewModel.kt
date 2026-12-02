@@ -132,7 +132,6 @@ class ConnectViewModel(
     fun back() =
         when (_state.value.step) {
             Step.START, Step.PERMISSIONS -> false
-            Step.CONFIRM, Step.WAITING -> true.also { go(Step.START) }
             else -> true.also { go(Step.START) }
         }
 
