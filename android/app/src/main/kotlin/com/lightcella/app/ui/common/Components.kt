@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -53,6 +54,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lightcella.app.R
 
 /**
  * A screen: a top bar, a scrolling body, and [bottom] (the screen's action) kept in reach under it. The body is capped
@@ -127,7 +129,11 @@ private fun TopBar(
     ) {
         if (onBack != null) {
             IconButton(onClick = onBack) {
-                Icon(Glyphs.Back, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(
+                    Glyphs.Back,
+                    contentDescription = stringResource(R.string.common_back),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         Row(
@@ -249,7 +255,7 @@ fun InfoTip(text: String) {
     IconButton(onClick = { open = true }) {
         Icon(
             Glyphs.Info,
-            contentDescription = "More information",
+            contentDescription = stringResource(R.string.common_more_information),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp),
         )
@@ -257,7 +263,7 @@ fun InfoTip(text: String) {
     if (open) {
         AlertDialog(
             onDismissRequest = { open = false },
-            confirmButton = { DialogButton("OK") { open = false } },
+            confirmButton = { DialogButton(stringResource(R.string.common_ok)) { open = false } },
             text = { Text(text) },
         )
     }

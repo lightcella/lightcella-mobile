@@ -16,9 +16,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lightcella.app.AppState
+import com.lightcella.app.R
 import com.lightcella.app.data.Connection
 import com.lightcella.app.ui.common.DialogButton
 import com.lightcella.app.ui.common.LinkButton
@@ -66,14 +68,28 @@ fun SettingsContent(
 ) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     var licences by rememberSaveable { mutableStateOf(false) }
-    Page("Settings", onBack = onBack) {
+    Page(stringResource(R.string.common_settings), onBack = onBack) {
         Rows(
-            { SwitchRow("Pause backups", "Stops all uploads", state.paused, onPaused) },
-            { SwitchRow("Use mobile data", "Otherwise only on Wi-Fi", state.useMobileData, onMobileData) },
             {
                 SwitchRow(
-                    "Only while charging",
-                    "Saves battery",
+                    stringResource(R.string.settings_pause),
+                    stringResource(R.string.settings_pause_line),
+                    state.paused,
+                    onPaused,
+                )
+            },
+            {
+                SwitchRow(
+                    stringResource(R.string.settings_mobile_data),
+                    stringResource(R.string.settings_mobile_data_line),
+                    state.useMobileData,
+                    onMobileData,
+                )
+            },
+            {
+                SwitchRow(
+                    stringResource(R.string.settings_charging),
+                    stringResource(R.string.settings_charging_line),
                     state.onlyWhileCharging,
                     onCharging,
                 )
@@ -81,47 +97,53 @@ fun SettingsContent(
         )
         state.connection?.let { ServerCard(it, onWebApp) }
         Column {
-            LinkButton("Disconnect this phone", color = MaterialTheme.colorScheme.error) { confirm = true }
+            LinkButton(stringResource(R.string.settings_disconnect), color = MaterialTheme.colorScheme.error) {
+                confirm =
+                    true
+            }
             Row(
                 Modifier.fillMaxWidth().padding(top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
-                Muted("Lightcella $version")
-                DialogButton("Licences", color = MaterialTheme.colorScheme.onSurfaceVariant) { licences = true }
+                Muted(stringResource(R.string.settings_version, version))
+                DialogButton(
+                    stringResource(R.string.settings_licences),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                ) {
+                    licences =
+                        true
+                }
             }
         }
     }
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text("Disconnect this phone?") },
+            title = { Text(stringResource(R.string.settings_disconnect_title)) },
             text = {
-                Text(
-                    "Backups stop and this phone forgets its folder choices. Nothing is deleted on the server. " +
-                        "Delete this phone's device password in the web app too.",
-                )
+                Text(stringResource(R.string.settings_disconnect_text))
             },
             confirmButton = {
-                DialogButton("Disconnect", color = MaterialTheme.colorScheme.error) {
+                DialogButton(
+                    stringResource(R.string.settings_disconnect_confirm),
+                    color = MaterialTheme.colorScheme.error,
+                ) {
                     confirm = false
                     onDisconnect()
                 }
             },
-            dismissButton = { DialogButton("Cancel") { confirm = false } },
+            dismissButton = { DialogButton(stringResource(R.string.common_cancel)) { confirm = false } },
         )
     }
     if (licences) {
         AlertDialog(
             onDismissRequest = { licences = false },
-            title = { Text("Licences") },
+            title = { Text(stringResource(R.string.settings_licences)) },
             text = {
-                Text(
-                    "Inter, by Rasmus Andersson: SIL Open Font License 1.1.\n\n" +
-                        "AndroidX, CameraX, Jetpack Compose, OkHttp, Kotlin and ZXing: Apache License 2.0.",
-                )
+                Text(stringResource(R.string.settings_licences_text))
             },
-            confirmButton = { DialogButton("OK") { licences = false } },
+            confirmButton = { DialogButton(stringResource(R.string.common_ok)) { licences = false } },
         )
     }
 }
@@ -134,9 +156,11 @@ private fun ServerCard(
 ) {
     val url = connection.server.toHttpUrlOrNull()
     val address = url?.let(ServerAddress::shown) ?: connection.server
-    val expiry = connection.expiresAt?.let { "connected until " + Words.day(it * 1000) } ?: "connected, no end date"
+    val expiry =
+        connection.expiresAt?.let { stringResource(R.string.settings_connected_until, Words.day(it * 1000)) }
+            ?: stringResource(R.string.settings_connected_no_end)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("Server")
+        SectionLabel(stringResource(R.string.settings_server))
         Column(
             Modifier
                 .fillMaxWidth()
@@ -147,12 +171,12 @@ private fun ServerCard(
             Muted(listOf(connection.name, expiry).filter { it.isNotEmpty() }.joinToString(" · "))
             if (url != null && !url.isHttps) {
                 Text(
-                    "Not encrypted",
+                    stringResource(R.string.common_not_encrypted),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
             }
         }
-        SecondaryButton("Open web app", onWebApp)
+        SecondaryButton(stringResource(R.string.settings_open_web_app), onWebApp)
     }
 }

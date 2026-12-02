@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -127,7 +129,7 @@ private fun StartScreen(
 /** The first screen: what the app does, where to start in the web app, and the three ways to connect. */
 @Composable
 fun StartContent(
-    error: String?,
+    @StringRes error: Int?,
     onScan: () -> Unit,
     onCode: () -> Unit,
     onPassword: () -> Unit,
@@ -135,9 +137,9 @@ fun StartContent(
     Page(
         "",
         bottom = {
-            PrimaryButton("Scan QR code", onScan)
-            SecondaryButton("Enter a code", onCode)
-            LinkButton("Use a device password", onClick = onPassword)
+            PrimaryButton(stringResource(R.string.connect_scan), onScan)
+            SecondaryButton(stringResource(R.string.connect_enter_code), onCode)
+            LinkButton(stringResource(R.string.connect_use_password), onClick = onPassword)
         },
     ) {
         Image(
@@ -150,13 +152,13 @@ fun StartContent(
                     .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(22.dp)),
         )
         Text(
-            "Back up to Lightcella",
+            stringResource(R.string.connect_start_title),
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.semantics { heading() },
         )
-        Text("Copies your photos and videos to your own server. Nothing is deleted.")
-        Muted("In the web app, open Settings, Device passwords, then Add a phone.")
-        ErrorLine(error)
+        Text(stringResource(R.string.connect_start_text))
+        Muted(stringResource(R.string.connect_start_where))
+        ErrorLine(error?.let { stringResource(it) })
     }
 }
 
@@ -169,12 +171,12 @@ private fun CodeScreen(
     var code by rememberSaveable { mutableStateOf(state.typedCode) }
     val canContinue = address.isNotBlank() && code.isNotBlank()
     SecureWindow()
-    Page("Enter a code", onBack = { model.go(Step.START) }) {
+    Page(stringResource(R.string.connect_enter_code), onBack = { model.go(Step.START) }) {
         AddressField(address) { address = it }
         OutlinedTextField(
             value = code,
             onValueChange = { code = it.take(14) },
-            label = { Text("Code") },
+            label = { Text(stringResource(R.string.connect_code)) },
             singleLine = true,
             keyboardOptions =
                 KeyboardOptions(
@@ -186,8 +188,12 @@ private fun CodeScreen(
             keyboardActions = KeyboardActions(onDone = { if (canContinue) model.enterCode(address, code) }),
             modifier = Modifier.fillMaxWidth(),
         )
-        ErrorLine(state.error, state.errorDetails)
-        PrimaryButton("Continue", { model.enterCode(address, code) }, enabled = canContinue)
+        StateError(state)
+        PrimaryButton(
+            stringResource(R.string.connect_continue),
+            { model.enterCode(address, code) },
+            enabled = canContinue,
+        )
     }
 }
 
@@ -205,15 +211,22 @@ private fun PasswordScreen(
     val canConnect = address.isNotBlank() && password.text.isNotBlank() && !state.busy
     val connect = { model.usePassword(address, password.text.toString(), httpAccepted = typedHttp) }
     Page(
-        "Use a device password",
+        stringResource(R.string.connect_use_password),
         onBack = { model.go(Step.START) },
-        bottom = { PrimaryButton("Connect", connect, enabled = canConnect, busy = state.busy) },
+        bottom = {
+            PrimaryButton(
+                stringResource(R.string.connect_connect),
+                connect,
+                enabled = canConnect,
+                busy = state.busy,
+            )
+        },
     ) {
         AddressField(address) { address = it }
         OutlinedSecureTextField(
             state = password,
-            label = { Text("Device password") },
-            supportingText = { Text("Make one in the web app: Settings, Device passwords.") },
+            label = { Text(stringResource(R.string.connect_password)) },
+            supportingText = { Text(stringResource(R.string.connect_password_where)) },
             keyboardOptions =
                 KeyboardOptions(
                     keyboardType = KeyboardType.Password,
@@ -224,8 +237,8 @@ private fun PasswordScreen(
             modifier = Modifier.fillMaxWidth(),
         )
         ClearClipboardOffer(password.text.toString())
-        if (typedHttp) ErrorLine("Not encrypted. Use only on your home network")
-        ErrorLine(state.error, state.errorDetails)
+        if (typedHttp) ErrorLine(stringResource(R.string.common_not_encrypted_home))
+        StateError(state)
         if (state.offerHttp) HttpChoice { model.useHttp(address, null, password.text.toString()) }
     }
 }
@@ -253,31 +266,38 @@ fun ConfirmContent(
 ) {
     val server = state.server?.toHttpUrl()
     Page(
-        "Connect this phone",
+        stringResource(R.string.connect_confirm_title),
         onBack = onBack,
-        bottom = { PrimaryButton("Connect", onConnect, enabled = state.name.isNotBlank(), busy = state.busy) },
+        bottom = {
+            PrimaryButton(
+                stringResource(R.string.connect_connect),
+                onConnect,
+                enabled = state.name.isNotBlank(),
+                busy = state.busy,
+            )
+        },
     ) {
         if (server != null) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SectionLabel("Server")
+                SectionLabel(stringResource(R.string.settings_server))
                 // The host as the app will reach it: an international look-alike shows as xn--.
                 Text(
                     server.host + if (server.port != if (server.isHttps) 443 else 80) ":${server.port}" else "",
                     style = MaterialTheme.typography.titleMedium,
                 )
-                Muted("Continue only if this is your server.")
+                Muted(stringResource(R.string.connect_confirm_check))
             }
-            if (!server.isHttps) ErrorLine("Not encrypted. Use only on your home network")
+            if (!server.isHttps) ErrorLine(stringResource(R.string.common_not_encrypted_home))
         }
         OutlinedTextField(
             value = state.name,
             onValueChange = onName,
-            label = { Text("Name of this phone") },
-            supportingText = { Text("The web app shows this name.") },
+            label = { Text(stringResource(R.string.connect_name)) },
+            supportingText = { Text(stringResource(R.string.connect_name_where)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        ErrorLine(state.error, state.errorDetails)
+        StateError(state)
         if (state.offerHttp) HttpChoice(onHttp)
     }
 }
@@ -296,8 +316,13 @@ fun WaitingContent(
 ) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     BackHandler { confirm = true }
-    Page("Allow this phone", bottom = { SecondaryButton("Cancel") { confirm = true } }) {
-        Muted("Allow it in the web app. It shows")
+    Page(stringResource(R.string.connect_waiting_title), bottom = {
+        SecondaryButton(stringResource(R.string.common_cancel)) {
+            confirm =
+                true
+        }
+    }) {
+        Muted(stringResource(R.string.connect_waiting_allow))
         Text(
             state.check ?: "",
             style =
@@ -312,39 +337,39 @@ fun WaitingContent(
                     contentDescription = (state.check ?: "").toList().joinToString(" ")
                 },
         )
-        Muted("Allow only if the numbers match.")
+        Muted(stringResource(R.string.connect_waiting_match))
         if (state.tooMany) {
             ErrorLine(
-                "20 device passwords already. Delete one in the web app",
-                details = "This screen goes on by itself once one is deleted.",
+                stringResource(R.string.connect_too_many),
+                details = stringResource(R.string.connect_too_many_details),
             )
         }
-        ErrorLine(state.error, state.errorDetails)
+        StateError(state)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            Muted("Waiting…")
+            Muted(stringResource(R.string.connect_waiting))
         }
     }
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text("Stop waiting?") },
-            text = { Text("This request ends. You can start again with a new code.") },
+            title = { Text(stringResource(R.string.connect_stop_title)) },
+            text = { Text(stringResource(R.string.connect_stop_text)) },
             confirmButton = {
-                DialogButton("Stop") {
+                DialogButton(stringResource(R.string.connect_stop)) {
                     confirm = false
                     onCancel()
                 }
             },
-            dismissButton = { DialogButton("Keep waiting") { confirm = false } },
+            dismissButton = { DialogButton(stringResource(R.string.connect_keep_waiting)) { confirm = false } },
         )
     }
 }
 
 @Composable
 private fun HttpChoice(onUse: () -> Unit) {
-    ErrorLine("Not encrypted. Use only on your home network")
-    SecondaryButton("Use http instead", onUse)
+    ErrorLine(stringResource(R.string.common_not_encrypted_home))
+    SecondaryButton(stringResource(R.string.connect_use_http), onUse)
 }
 
 @Composable
@@ -355,8 +380,8 @@ private fun AddressField(
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
-        label = { Text("Server address") },
-        placeholder = { Text("photos.example.com") },
+        label = { Text(stringResource(R.string.connect_address)) },
+        placeholder = { Text(stringResource(R.string.connect_address_example)) },
         singleLine = true,
         keyboardOptions =
             KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next),
@@ -430,32 +455,30 @@ fun PermissionsContent(
     onSettings: () -> Unit,
 ) {
     Page(
-        "Connected",
+        stringResource(R.string.connect_connected),
         bottom = {
             when {
-                blocked -> PrimaryButton("Phone settings", onSettings)
-                denied -> PrimaryButton("Try again", onAllow)
-                else -> PrimaryButton("Continue", onAllow)
+                blocked -> PrimaryButton(stringResource(R.string.hint_phone_settings), onSettings)
+                denied -> PrimaryButton(stringResource(R.string.common_try_again), onAllow)
+                else -> PrimaryButton(stringResource(R.string.connect_continue), onAllow)
             }
         },
     ) {
         StatusCard(
             Glyphs.Check,
             Tone.GOOD,
-            state.server?.toHttpUrl()?.host ?: "Your server",
-            state.expiresAt?.let { "Until " + Words.day(it * 1000) },
+            state.server?.toHttpUrl()?.host ?: stringResource(R.string.connect_your_server),
+            state.expiresAt?.let { stringResource(R.string.connect_until, Words.day(it * 1000)) },
         )
         if (denied) {
             ErrorLine(
-                "Lightcella needs access to all photos and videos.",
-                details =
-                    "Choosing selected photos only, or denying, stops the backup. " +
-                        "Allow all photos in Android's settings for Lightcella, under Permissions.",
+                stringResource(R.string.connect_needs_photos),
+                details = stringResource(R.string.connect_needs_photos_details),
             )
         } else {
-            Text("Next, allow access to all photos and videos.")
+            Text(stringResource(R.string.connect_next_photos))
         }
-        Muted("Lightcella sends them as they are, with their location.")
+        Muted(stringResource(R.string.connect_sent_as_they_are))
     }
 }
 
@@ -479,7 +502,7 @@ private fun ClearClipboardOffer(text: String) {
         }
     }
     if (offered && !cleared) {
-        SecondaryButton("Clear the copied password") {
+        SecondaryButton(stringResource(R.string.connect_clear_clipboard)) {
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 clipboard.clearPrimaryClip()
@@ -490,3 +513,8 @@ private fun ClearClipboardOffer(text: String) {
         }
     }
 }
+
+/** The error of the last step, with its (i). */
+@Composable
+private fun StateError(state: ConnectState) =
+    ErrorLine(state.error?.let { stringResource(it) }, state.errorDetails?.let { stringResource(it) })

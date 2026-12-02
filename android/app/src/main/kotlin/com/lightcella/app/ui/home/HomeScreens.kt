@@ -33,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -46,6 +48,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.lightcella.app.AppState
 import com.lightcella.app.Hint
 import com.lightcella.app.NOT_BACKED_UP_SHOWN
+import com.lightcella.app.R
 import com.lightcella.app.WaitingFor
 import com.lightcella.app.data.Problem
 import com.lightcella.app.data.StopReason
@@ -62,6 +65,7 @@ import com.lightcella.app.ui.common.StatusCard
 import com.lightcella.app.ui.common.TipCard
 import com.lightcella.app.ui.common.Tone
 import com.lightcella.app.ui.common.Words
+import com.lightcella.app.ui.common.ago
 import com.lightcella.app.ui.common.appSettings
 import com.lightcella.app.ui.common.openAppSettings
 import com.lightcella.app.ui.common.openWebApp
@@ -177,7 +181,7 @@ fun HomeContent(
     val status = homeStatus(state, now)
     // At the largest font sizes the name would be cut off beside the switch: the switch matters more.
     Page(
-        if (LocalDensity.current.fontScale > 1.5f) "" else "Lightcella",
+        if (LocalDensity.current.fontScale > 1.5f) "" else stringResource(R.string.app_name),
         actions = {
             // On and off in one tap, from the screen people open: the same as Pause backups in Settings.
             Row(
@@ -191,58 +195,62 @@ fun HomeContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Backup", style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.home_backup), style = MaterialTheme.typography.labelLarge)
                 Switch(checked = !state.paused, onCheckedChange = null)
             }
             IconButton(onClick = actions.settings) {
-                Icon(Glyphs.Gear, contentDescription = "Settings", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(
+                    Glyphs.Gear,
+                    contentDescription = stringResource(R.string.common_settings),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         },
         refreshing = state.refreshing,
         onRefresh = actions.refresh,
         onTitle = actions.openWebApp,
-        titleLabel = "Open the web app",
+        titleLabel = stringResource(R.string.home_open_web_app),
         bottom = {
             when (status.action) {
                 Action.BACK_UP_GOLD -> {
-                    PrimaryButton("Back up now", actions.backUpNow)
+                    PrimaryButton(stringResource(R.string.home_back_up_now), actions.backUpNow)
                 }
 
                 Action.BACK_UP -> {
-                    SecondaryButton("Back up now", actions.backUpNow)
+                    SecondaryButton(stringResource(R.string.home_back_up_now), actions.backUpNow)
                 }
 
                 Action.USE_MOBILE_DATA -> {
-                    SecondaryButton("Use mobile data", actions.useMobileData)
+                    SecondaryButton(stringResource(R.string.home_use_mobile_data), actions.useMobileData)
                 }
 
                 Action.RESUME -> {
-                    PrimaryButton("Resume", actions.resume)
+                    PrimaryButton(stringResource(R.string.home_resume), actions.resume)
                 }
 
                 Action.TRY_AGAIN -> {
-                    PrimaryButton("Try again", actions.backUpNow)
+                    PrimaryButton(stringResource(R.string.common_try_again), actions.backUpNow)
                 }
 
                 Action.RECONNECT -> {
-                    PrimaryButton("Connect again", { confirmReconnect = true })
+                    PrimaryButton(stringResource(R.string.home_connect_again), { confirmReconnect = true })
                 }
 
                 Action.ALLOW_PHOTOS -> {
-                    PrimaryButton("Allow access", actions.allowPhotos)
+                    PrimaryButton(stringResource(R.string.home_allow_access), actions.allowPhotos)
                 }
 
                 Action.ALLOW_LOCATION -> {
-                    PrimaryButton("Allow location", actions.allowLocation)
-                    LinkButton("Back up without location") { confirmWithoutLocation = true }
+                    PrimaryButton(stringResource(R.string.home_allow_location), actions.allowLocation)
+                    LinkButton(stringResource(R.string.home_back_up_without_location)) { confirmWithoutLocation = true }
                 }
 
                 Action.ALLOW_BACKGROUND -> {
-                    PrimaryButton("Allow in background", { actions.openHint(Hint.BATTERY) })
+                    PrimaryButton(stringResource(R.string.home_allow_in_background), { actions.openHint(Hint.BATTERY) })
                 }
 
                 Action.CHOOSE_FOLDERS -> {
-                    PrimaryButton("Choose folders", actions.folders)
+                    PrimaryButton(stringResource(R.string.home_choose_folders), actions.folders)
                 }
 
                 Action.NONE -> {}
@@ -261,7 +269,11 @@ fun HomeContent(
                 { NotBackedUpRow(state, actions.notBackedUp) }
             },
             {
-                ListRow("Folders", foldersSummary(state), onClick = actions.folders) { Chevron() }
+                ListRow(
+                    stringResource(R.string.common_folders),
+                    foldersSummary(state),
+                    onClick = actions.folders,
+                ) { Chevron() }
             },
         )
         val footer =
@@ -275,14 +287,14 @@ fun HomeContent(
                     if (status.action ==
                         Action.BACK_UP
                     ) {
-                        "Pull down to look for new photos."
+                        stringResource(R.string.home_pull_to_refresh)
                     } else {
                         null
                     }
                 }
 
                 else -> {
-                    "Last backup " + Words.ago(state.lastBackupAt, now)
+                    stringResource(R.string.home_last_backup, ago(state.lastBackupAt, now))
                 }
             }
         if (footer != null) {
@@ -298,33 +310,33 @@ fun HomeContent(
     if (confirmWithoutLocation) {
         AlertDialog(
             onDismissRequest = { confirmWithoutLocation = false },
-            title = { Text("Back up without location?") },
+            title = { Text(stringResource(R.string.home_without_location_title)) },
             text = {
-                Text("Photos are sent without where they were taken.")
+                Text(stringResource(R.string.home_without_location_text))
             },
             confirmButton = {
-                DialogButton("Back up without") {
+                DialogButton(stringResource(R.string.home_without_location_confirm)) {
                     confirmWithoutLocation = false
                     actions.withoutLocation()
                 }
             },
-            dismissButton = { DialogButton("Cancel") { confirmWithoutLocation = false } },
+            dismissButton = { DialogButton(stringResource(R.string.common_cancel)) { confirmWithoutLocation = false } },
         )
     }
     if (confirmReconnect) {
         AlertDialog(
             onDismissRequest = { confirmReconnect = false },
-            title = { Text("Connect again?") },
+            title = { Text(stringResource(R.string.home_reconnect_title)) },
             text = {
-                Text("This phone forgets the server and its folder choices. Nothing is deleted on the server.")
+                Text(stringResource(R.string.home_reconnect_text))
             },
             confirmButton = {
-                DialogButton("Connect again") {
+                DialogButton(stringResource(R.string.home_connect_again)) {
                     confirmReconnect = false
                     actions.reconnect()
                 }
             },
-            dismissButton = { DialogButton("Cancel") { confirmReconnect = false } },
+            dismissButton = { DialogButton(stringResource(R.string.common_cancel)) { confirmReconnect = false } },
         )
     }
 }
@@ -336,7 +348,7 @@ private fun NotBackedUpRow(
 ) {
     val failed = state.counts[BackupState.FAILED] ?: 0
     val shown = state.notBackedUp.size
-    ListRow("Not backed up", onClick = onClick) {
+    ListRow(stringResource(R.string.common_not_backed_up), onClick = onClick) {
         Text(
             if (shown >= NOT_BACKED_UP_SHOWN) "${Words.count(shown)}+" else Words.count(shown),
             style = MaterialTheme.typography.labelLarge,
@@ -348,12 +360,13 @@ private fun NotBackedUpRow(
 }
 
 /** The folders backed up, in a few words: "Camera, Screenshots", "Camera and 3 more", "None". */
+@Composable
 private fun foldersSummary(state: AppState): String {
     val on = state.folders.filter { (state.rules[it.id] ?: state.defaultRule) != FolderRule.Off }.map { it.name }
     return when {
-        on.isEmpty() -> "None"
+        on.isEmpty() -> stringResource(R.string.home_folders_none)
         on.size <= 2 -> on.joinToString(", ")
-        else -> "${on[0]} and ${on.size - 1} more"
+        else -> pluralStringResource(R.plurals.home_folders_more, on.size - 1, on[0], on.size - 1)
     }
 }
 
@@ -384,6 +397,7 @@ private class HomeStatus(
 )
 
 /** The one state the card shows, most pressing first, and the one action that goes with it. */
+@Composable
 private fun homeStatus(
     state: AppState,
     now: Long,
@@ -396,9 +410,16 @@ private fun homeStatus(
             HomeStatus(
                 Glyphs.Warn,
                 Tone.BAD,
-                "Backup stopped",
+                stringResource(R.string.common_backup_stopped),
                 // A no-break space: the count never ends a line without the word after it.
-                shortProblem(problem) + if (waiting > 0) " · ${Words.count(waiting)}\u00A0waiting" else "",
+                shortProblem(problem) +
+                    if (waiting >
+                        0
+                    ) {
+                        " · " + stringResource(R.string.home_waiting_after_problem, Words.count(waiting))
+                    } else {
+                        ""
+                    },
                 details = problemDetails(problem),
                 action =
                     when (problem) {
@@ -415,8 +436,12 @@ private fun homeStatus(
             HomeStatus(
                 Glyphs.Pause,
                 Tone.WAITING,
-                "Paused",
-                if (waiting > 0) "${Words.count(waiting)} waiting" else "Nothing waiting",
+                stringResource(R.string.home_paused),
+                if (waiting > 0) {
+                    stringResource(R.string.home_waiting, Words.count(waiting))
+                } else {
+                    stringResource(R.string.home_nothing_waiting)
+                },
                 action = Action.RESUME,
             )
         }
@@ -427,8 +452,8 @@ private fun homeStatus(
                 HomeStatus(
                     Glyphs.Up,
                     Tone.BUSY,
-                    "Backing up",
-                    "Looking for new photos",
+                    stringResource(R.string.common_backing_up),
+                    stringResource(R.string.home_looking),
                     progress = -1f,
                     action = Action.NONE,
                 )
@@ -436,8 +461,8 @@ private fun homeStatus(
                 HomeStatus(
                     Glyphs.Up,
                     Tone.BUSY,
-                    "Backing up",
-                    "${Words.count(p.total - p.done)} left of ${Words.count(p.total)}",
+                    stringResource(R.string.common_backing_up),
+                    stringResource(R.string.home_left_of, Words.count(p.total - p.done), Words.count(p.total)),
                     progress = p.done.toFloat() / p.total,
                     action = Action.NONE,
                 )
@@ -449,8 +474,8 @@ private fun homeStatus(
             HomeStatus(
                 Glyphs.Up,
                 Tone.BUSY,
-                "Starting",
-                if (state.waitingFor == WaitingFor.NOTHING) "In a moment" else line,
+                stringResource(R.string.home_starting),
+                if (state.waitingFor == WaitingFor.NOTHING) stringResource(R.string.home_in_a_moment) else line,
                 details = details,
                 progress = if (state.waitingFor == WaitingFor.NOTHING) -1f else null,
                 // On mobile data, the one thing that helps is allowing it, as for files waiting.
@@ -462,8 +487,8 @@ private fun homeStatus(
             HomeStatus(
                 Glyphs.Folder,
                 Tone.WAITING,
-                "Nothing is backed up",
-                "No folder chosen",
+                stringResource(R.string.home_nothing_backed_up),
+                stringResource(R.string.home_no_folder_chosen),
                 action = Action.CHOOSE_FOLDERS,
             )
         }
@@ -473,7 +498,7 @@ private fun homeStatus(
             HomeStatus(
                 if (state.waitingFor == WaitingFor.WIFI) Glyphs.Wifi else Glyphs.Clock,
                 Tone.WAITING,
-                "${Words.count(waiting)} waiting",
+                stringResource(R.string.home_waiting, Words.count(waiting)),
                 line,
                 details = details,
                 // Back up now waits for Wi-Fi too: on mobile data, the one thing that helps is allowing it.
@@ -485,9 +510,9 @@ private fun homeStatus(
             HomeStatus(
                 Glyphs.Check,
                 Tone.GOOD,
-                "Backed up",
-                Words.ago(state.lastBackupAt, now).replaceFirstChar { it.uppercase() } +
-                    " · ${Words.count(backedUp, "file", "files")}",
+                stringResource(R.string.home_backed_up),
+                ago(state.lastBackupAt, now).replaceFirstChar { it.uppercase() } +
+                    " · " + pluralStringResource(R.plurals.home_files, backedUp, Words.count(backedUp)),
                 action = Action.BACK_UP,
                 showsLastBackup = true,
             )
@@ -497,8 +522,8 @@ private fun homeStatus(
             HomeStatus(
                 Glyphs.Clock,
                 Tone.WAITING,
-                "No backup yet",
-                "Nothing waiting",
+                stringResource(R.string.home_no_backup_yet),
+                stringResource(R.string.home_nothing_waiting),
                 action = Action.BACK_UP,
             )
         }
@@ -506,107 +531,75 @@ private fun homeStatus(
 }
 
 /** A problem in a few words, for the card: the notification says it in a sentence. */
+@Composable
 private fun shortProblem(problem: Problem): String =
     when (problem) {
-        Problem.DISCONNECTED -> "Disconnected"
-        Problem.EXPIRED -> "Connection expired"
-        Problem.NOT_PERMITTED -> "This account cannot upload"
-        Problem.NO_PERMISSION -> "No access to photos"
-        Problem.NO_LOCATION -> "Location off"
-        Problem.NO_FOLDER -> "No upload folder set"
-        Problem.PAUSED -> "Paused in the web app"
-        Problem.FULL -> "Server full"
-        Problem.UNSUPPORTED -> "Server not supported"
-        Problem.STOPPED_BY_SYSTEM -> "Blocked by Android"
+        Problem.DISCONNECTED -> stringResource(R.string.problem_short_disconnected)
+        Problem.EXPIRED -> stringResource(R.string.problem_short_expired)
+        Problem.NOT_PERMITTED -> stringResource(R.string.problem_short_not_permitted)
+        Problem.NO_PERMISSION -> stringResource(R.string.problem_short_no_permission)
+        Problem.NO_LOCATION -> stringResource(R.string.problem_short_no_location)
+        Problem.NO_FOLDER -> stringResource(R.string.problem_short_no_folder)
+        Problem.PAUSED -> stringResource(R.string.problem_short_paused)
+        Problem.FULL -> stringResource(R.string.problem_short_full)
+        Problem.UNSUPPORTED -> stringResource(R.string.problem_short_unsupported)
+        Problem.STOPPED_BY_SYSTEM -> stringResource(R.string.problem_short_stopped_by_system)
     }
 
 /** What the (i) of a problem says: where to fix it. */
-private fun problemDetails(problem: Problem): String? =
-    when (problem) {
-        Problem.DISCONNECTED -> {
-            "Its device password was deleted, or the account was turned off."
-        }
-
-        Problem.EXPIRED -> {
-            "Connect again to get a new device password."
-        }
-
-        Problem.NOT_PERMITTED -> {
-            "Ask the server's owner to let this account upload."
-        }
-
-        Problem.NO_PERMISSION -> {
-            "Allow all photos and videos for Lightcella in the phone's settings."
-        }
-
-        Problem.NO_LOCATION -> {
-            "Without it, Android sends Lightcella copies with where each photo was taken removed."
-        }
-
-        Problem.NO_FOLDER -> {
-            "The account has no folder for uploads, or it was removed."
-        }
-
-        Problem.PAUSED -> {
-            "The server's owner paused uploads for this account."
-        }
-
-        Problem.FULL -> {
-            "Free some space on the server, then tap Try again."
-        }
-
-        Problem.UNSUPPORTED -> {
-            "Update the Lightcella app, or the server."
-        }
-
-        Problem.STOPPED_BY_SYSTEM -> {
-            "Let Lightcella run in the background in the phone's settings."
-        }
-    }
+@Composable
+private fun problemDetails(problem: Problem): String =
+    stringResource(
+        when (problem) {
+            Problem.DISCONNECTED -> R.string.problem_details_disconnected
+            Problem.EXPIRED -> R.string.problem_details_expired
+            Problem.NOT_PERMITTED -> R.string.problem_details_not_permitted
+            Problem.NO_PERMISSION -> R.string.problem_details_no_permission
+            Problem.NO_LOCATION -> R.string.problem_details_no_location
+            Problem.NO_FOLDER -> R.string.problem_details_no_folder
+            Problem.PAUSED -> R.string.problem_details_paused
+            Problem.FULL -> R.string.problem_details_full
+            Problem.UNSUPPORTED -> R.string.problem_details_unsupported
+            Problem.STOPPED_BY_SYSTEM -> R.string.problem_details_stopped_by_system
+        },
+    )
 
 /** When the waiting files go, and why not now; with details for an (i), if any. */
-private fun whenItGoes(state: AppState): Pair<String, String?> =
-    when (state.waitingFor) {
-        WaitingFor.WIFI -> {
-            "Backs up on Wi-Fi" to "To use mobile data too, turn on Use mobile data in Settings."
-        }
+@Composable
+private fun whenItGoes(state: AppState): Pair<String, String?> {
+    val (line, details) =
+        when (state.waitingFor) {
+            WaitingFor.WIFI -> {
+                R.string.home_goes_wifi to R.string.home_goes_wifi_details
+            }
 
-        WaitingFor.NETWORK -> {
-            "Backs up once connected" to null
-        }
+            WaitingFor.NETWORK -> {
+                R.string.home_goes_network to null
+            }
 
-        WaitingFor.CHARGING -> {
-            "Backs up when charging" to "Only while charging is on in Settings."
-        }
+            WaitingFor.CHARGING -> {
+                R.string.home_goes_charging to R.string.home_goes_charging_details
+            }
 
-        WaitingFor.BATTERY -> {
-            "Backs up once the battery is charged" to "Android holds back backups while the battery is low."
-        }
+            WaitingFor.BATTERY -> {
+                R.string.home_goes_battery to R.string.home_goes_battery_details
+            }
 
-        WaitingFor.NOTHING -> {
-            when (state.stopReason) {
-                // A condition that holds again now: the run goes on by itself.
-                null, StopReason.NETWORK, StopReason.BATTERY, StopReason.CHARGING -> {
-                    "Backs up in a few minutes" to null
-                }
+            WaitingFor.NOTHING -> {
+                when (state.stopReason) {
+                    // A condition that holds again now: the run goes on by itself.
+                    null, StopReason.NETWORK, StopReason.BATTERY, StopReason.CHARGING -> R.string.home_goes_soon to null
 
-                StopReason.UNREACHABLE -> {
-                    "Server out of reach" to
-                        "Retries every hour, and when you take a photo. " +
-                        "Check that the server is on and reachable from this network."
-                }
+                    StopReason.UNREACHABLE -> R.string.home_goes_unreachable to R.string.home_goes_unreachable_details
 
-                StopReason.RESTRICTED -> {
-                    "Restricted by Android" to "Allow it in the phone's battery settings."
-                }
+                    StopReason.RESTRICTED -> R.string.home_goes_restricted to R.string.home_goes_restricted_details
 
-                else -> {
-                    "Stopped by Android for now" to
-                        "Android limits how long apps run in the background. The backup goes on from where it stopped."
+                    else -> R.string.home_goes_stopped to R.string.home_goes_stopped_details
                 }
             }
         }
-    }
+    return stringResource(line) to details?.let { stringResource(it) }
+}
 
 @Composable
 private fun HintCard(
@@ -617,37 +610,36 @@ private fun HintCard(
     when (hint) {
         Hint.BATTERY -> {
             TipCard(
-                "Let it run in the background",
-                "Otherwise Android may wait hours before letting Lightcella back up.",
-                "Allow",
+                stringResource(R.string.hint_battery_title),
+                stringResource(R.string.hint_battery_text),
+                stringResource(R.string.hint_allow),
                 onAction,
             )
         }
 
         Hint.UNUSED_APPS -> {
             TipCard(
-                "Turn off Pause app activity if unused",
-                "Otherwise Android stops Lightcella, and its backups, when you do not open it for a few months.",
-                "Phone settings",
+                stringResource(R.string.hint_unused_title),
+                stringResource(R.string.hint_unused_text),
+                stringResource(R.string.hint_phone_settings),
                 onAction,
             )
         }
 
         Hint.LOCATION -> {
             TipCard(
-                "Photos sent without location",
-                "Allow location so the next photos keep where they were taken.",
-                "Allow",
+                stringResource(R.string.hint_location_title),
+                stringResource(R.string.hint_location_text),
+                stringResource(R.string.hint_allow),
                 onAction,
             )
         }
 
         Hint.AUTOSTART -> {
             TipCard(
-                "Turn on Autostart",
-                "On this phone, apps without it do not back up after a restart. The setting may be called " +
-                    "Auto-launch or Launch on startup.",
-                "Phone settings",
+                stringResource(R.string.hint_autostart_title),
+                stringResource(R.string.hint_autostart_text),
+                stringResource(R.string.hint_phone_settings),
                 onAction,
             )
         }

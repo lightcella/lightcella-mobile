@@ -1,5 +1,8 @@
 package com.lightcella.app.data
 
+import androidx.annotation.StringRes
+import com.lightcella.app.R
+
 /** Something that stops backups until the user or the server's owner acts. Network and busy errors are not. */
 enum class Problem(
     /**
@@ -42,17 +45,18 @@ enum class Problem(
 
 /** The app's own words for what happened. Server text is never shown. */
 object Messages {
-    fun problem(problem: Problem): String =
+    @StringRes
+    fun problem(problem: Problem): Int =
         when (problem) {
-            Problem.DISCONNECTED -> "This phone is no longer connected."
-            Problem.EXPIRED -> "The connection expired."
-            Problem.NOT_PERMITTED -> "This account cannot upload."
-            Problem.NO_PERMISSION -> "Lightcella can no longer see your photos."
-            Problem.NO_LOCATION -> "Lightcella may not read where photos were taken."
-            Problem.NO_FOLDER -> "Choose an upload folder in the web app."
-            Problem.PAUSED -> "Uploads are paused in the web app."
-            Problem.FULL -> "The server is full."
-            Problem.UNSUPPORTED -> "This server is not supported."
-            Problem.STOPPED_BY_SYSTEM -> "Android has not let Lightcella run for 15 days."
+            Problem.DISCONNECTED -> R.string.problem_disconnected
+            Problem.EXPIRED -> R.string.problem_expired
+            Problem.NOT_PERMITTED -> R.string.problem_not_permitted
+            Problem.NO_PERMISSION -> R.string.problem_no_permission
+            Problem.NO_LOCATION -> R.string.problem_no_location
+            Problem.NO_FOLDER -> R.string.problem_no_folder
+            Problem.PAUSED -> R.string.problem_paused
+            Problem.FULL -> R.string.problem_full
+            Problem.UNSUPPORTED -> R.string.problem_unsupported
+            Problem.STOPPED_BY_SYSTEM -> R.string.problem_stopped_by_system
         }
 }

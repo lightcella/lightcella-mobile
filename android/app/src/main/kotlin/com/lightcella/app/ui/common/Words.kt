@@ -1,5 +1,9 @@
 package com.lightcella.app.ui.common
 
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import com.lightcella.app.R
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -17,13 +21,6 @@ object Words {
     /** 1,543 */
     fun count(n: Int): String = NumberFormat.getIntegerInstance(locale).format(n)
 
-    /** 1 file, 1,543 files */
-    fun count(
-        n: Int,
-        one: String,
-        many: String,
-    ): String = "${count(n)} ${if (n == 1) one else many}"
-
     // Made once: a folder's screen formats a date for each of thousands of photos.
     private val dayFormat = DateTimeFormatter.ofPattern("d MMM yyyy", locale)
     private val monthFormat = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
@@ -40,26 +37,21 @@ object Words {
         zone: TimeZone = TimeZone.getDefault(),
     ): String = monthFormat.format(Instant.ofEpochMilli(millis).atZone(zone.toZoneId()))
 
-    /** How long ago [then] was: "just now", "5 minutes ago", "yesterday", "on 3 Nov 2026". */
-    fun ago(
+    /** How long ago [then] was, in [Elapsed]: "just now", "5 minutes ago", "yesterday", "on 3 Nov 2026". */
+    fun elapsed(
         then: Long,
         now: Long,
         zone: TimeZone = TimeZone.getDefault(),
-    ): String {
+    ): Elapsed {
         val minutes = (now - then) / 60_000
-        if (minutes < 1) return "just now"
-        if (minutes < 60) return plural(minutes, "minute") + " ago"
+        if (minutes < 1) return Elapsed.JustNow
+        if (minutes < 60) return Elapsed.Minutes(minutes.toInt())
         val days = daysBetween(then, now, zone)
-        if (days == 0L) return plural(minutes / 60, "hour") + " ago"
-        if (days == 1L) return "yesterday"
-        if (days < 7) return "$days days ago"
-        return "on " + day(then, zone)
+        if (days == 0L) return Elapsed.Hours((minutes / 60).toInt())
+        if (days == 1L) return Elapsed.Yesterday
+        if (days < 7) return Elapsed.Days(days.toInt())
+        return Elapsed.On(day(then, zone))
     }
-
-    private fun plural(
-        n: Long,
-        word: String,
-    ) = if (n == 1L) "1 $word" else "$n ${word}s"
 
     /** Calendar days from [then] to [now] where the user is. */
     private fun daysBetween(
@@ -74,3 +66,42 @@ object Words {
         return dayNumber(now) - dayNumber(then)
     }
 }
+
+/** How long ago something was, for [ago] to put in words. */
+sealed interface Elapsed {
+    data object JustNow : Elapsed
+
+    data class Minutes(
+        val n: Int,
+    ) : Elapsed
+
+    data class Hours(
+        val n: Int,
+    ) : Elapsed
+
+    data object Yesterday : Elapsed
+
+    data class Days(
+        val n: Int,
+    ) : Elapsed
+
+    /** A week or more: the day itself. */
+    data class On(
+        val day: String,
+    ) : Elapsed
+}
+
+/** How long ago [then] was: "just now", "5 minutes ago", "yesterday", "on 3 Nov 2026". */
+@Composable
+fun ago(
+    then: Long,
+    now: Long,
+): String =
+    when (val e = Words.elapsed(then, now)) {
+        Elapsed.JustNow -> stringResource(R.string.words_just_now)
+        is Elapsed.Minutes -> pluralStringResource(R.plurals.words_minutes_ago, e.n, e.n)
+        is Elapsed.Hours -> pluralStringResource(R.plurals.words_hours_ago, e.n, e.n)
+        Elapsed.Yesterday -> stringResource(R.string.words_yesterday)
+        is Elapsed.Days -> pluralStringResource(R.plurals.words_days_ago, e.n, e.n)
+        is Elapsed.On -> stringResource(R.string.words_on_day, e.day)
+    }

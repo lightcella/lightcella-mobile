@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.lightcella.app.AppState
+import com.lightcella.app.R
 import com.lightcella.app.data.Folder
 import com.lightcella.app.data.FolderItem
 import com.lightcella.app.ui.common.DialogButton
@@ -241,7 +243,7 @@ fun FolderContent(
             if (picked.size < chosen.size) picked.any { it in chosen } else chosen.any { it in picked }
         }
     Page(
-        folder?.name?.ifEmpty { "Other" } ?: "",
+        folder?.name?.ifEmpty { stringResource(R.string.common_other_folder) } ?: "",
         // As system Back: a selection is cleared before the screen is left.
         onBack = { if (selected.value.isEmpty()) onBack() else selected.value = emptySet() },
         subtitle = folder?.path?.ifEmpty { null },
@@ -281,7 +283,7 @@ fun FolderContent(
 
             view.entries.isEmpty() -> {
                 header()
-                EmptyLine("No photos here any more.")
+                EmptyLine(stringResource(R.string.folder_empty))
             }
 
             else -> {
@@ -292,18 +294,18 @@ fun FolderContent(
     asking?.let { deleted ->
         val count = selected.value.size
         // "This was" or "these were" only when all of the selection was deleted; else how many of it.
-        val which =
+        val question =
             when {
-                deleted.size == 1 && count == 1 -> "This was"
-                deleted.size == count -> "These were"
-                deleted.size == 1 -> "1 of these was"
-                else -> "${Words.count(deleted.size)} of these were"
+                deleted.size == 1 && count == 1 -> stringResource(R.string.folder_deleted_this)
+                deleted.size == count -> stringResource(R.string.folder_deleted_these)
+                deleted.size == 1 -> stringResource(R.string.folder_deleted_one_of)
+                else -> stringResource(R.string.folder_deleted_some_of, Words.count(deleted.size))
             }
         AlertDialog(
             onDismissRequest = { asking = null },
-            text = { Text("$which deleted in the web app. Back up anyway?") },
+            text = { Text(question) },
             confirmButton = {
-                DialogButton("Back up anyway") {
+                DialogButton(stringResource(R.string.folder_back_up_anyway)) {
                     asking = null
                     val others = selected.value - deleted.toSet()
                     onPick(deleted.toSet(), Pick.ANYWAY)
@@ -311,12 +313,12 @@ fun FolderContent(
                     selected.value = emptySet()
                 }
             },
-            dismissButton = { DialogButton("Cancel") { asking = null } },
+            dismissButton = { DialogButton(stringResource(R.string.common_cancel)) { asking = null } },
         )
     }
     if (choosing && folder != null) {
         RuleSheet(
-            title = folder.name.ifEmpty { "Other" },
+            title = folder.name.ifEmpty { stringResource(R.string.common_other_folder) },
             folder = folder,
             current = rule,
             onDismiss = { choosing = false },
@@ -329,6 +331,7 @@ fun FolderContent(
 }
 
 /** "30 of 32 backed up · 2 waiting", or how many there are in a folder that is off and how many are picked. */
+@Composable
 private fun folderCount(
     folder: Folder,
     rule: FolderRule,
@@ -340,10 +343,10 @@ private fun folderCount(
     // A number keeps to its word when the line wraps.
     return listOfNotNull(
         countLine(folder, rule),
-        if (waiting > 0) "${Words.count(waiting)} waiting" else null,
-        if (failed > 0) "${Words.count(failed)} not backed up" else null,
+        if (waiting > 0) stringResource(R.string.folder_waiting, Words.count(waiting)) else null,
+        if (failed > 0) stringResource(R.string.folder_not_backed_up, Words.count(failed)) else null,
         // Elsewhere the marks on the photos show them; in a folder that is off they are all that goes.
-        if (picked > 0 && rule == FolderRule.Off) "${Words.count(picked)} picked" else null,
+        if (picked > 0 && rule == FolderRule.Off) stringResource(R.string.folder_picked, Words.count(picked)) else null,
     ).joinToString(" · ")
 }
 
@@ -364,7 +367,11 @@ private fun RuleBox(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(ruleName(rule), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Text("Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            stringResource(R.string.common_change),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Icon(
             Glyphs.Down,
             contentDescription = null,
@@ -458,7 +465,7 @@ private fun LimitLine(sinceMillis: Long) {
     ) {
         HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
         Text(
-            "Before ${Words.day(sinceMillis)} · left out",
+            stringResource(R.string.folder_before, Words.day(sinceMillis)),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -468,14 +475,17 @@ private fun LimitLine(sinceMillis: Long) {
 }
 
 /** What TalkBack says of an item's state, and the mark it has. */
+@Composable
 private fun stateWords(item: FolderItem): String =
-    when (item.state) {
-        BackupState.UPLOADED -> "backed up"
-        BackupState.PENDING -> "waiting"
-        BackupState.FAILED -> "not backed up"
-        BackupState.BLOCKED -> "deleted in the web app"
-        BackupState.EXCLUDED -> "left out"
-    }
+    stringResource(
+        when (item.state) {
+            BackupState.UPLOADED -> R.string.folder_state_backed_up
+            BackupState.PENDING -> R.string.folder_state_waiting
+            BackupState.FAILED -> R.string.folder_state_not_backed_up
+            BackupState.BLOCKED -> R.string.folder_state_deleted
+            BackupState.EXCLUDED -> R.string.folder_state_left_out
+        },
+    )
 
 @Composable
 private fun Cell(
@@ -489,18 +499,18 @@ private fun Cell(
     val out = item.state == BackupState.EXCLUDED || item.state == BackupState.BLOCKED
     val pick =
         when (item.pick) {
-            Pick.ALWAYS, Pick.ANYWAY -> "Always"
-            Pick.NEVER -> "Never"
+            Pick.ALWAYS, Pick.ANYWAY -> stringResource(R.string.folder_pick_always)
+            Pick.NEVER -> stringResource(R.string.folder_pick_never)
             null -> null
         }
     val description =
         listOfNotNull(
-            if (item.thumbnail.video) "Video" else "Photo",
+            if (item.thumbnail.video) stringResource(R.string.folder_video) else stringResource(R.string.folder_photo),
             Words.day(item.takenMillis),
             stateWords(item),
             when (item.pick) {
-                Pick.ALWAYS, Pick.ANYWAY -> "set to always back up"
-                Pick.NEVER -> "set to never back up"
+                Pick.ALWAYS, Pick.ANYWAY -> stringResource(R.string.folder_pick_always_said)
+                Pick.NEVER -> stringResource(R.string.folder_pick_never_said)
                 null -> null
             },
         ).joinToString(", ")
@@ -510,8 +520,11 @@ private fun Cell(
             .clip(RoundedCornerShape(4.dp))
             .background(colors.surfaceContainerHigh)
             // A long press is not a tap: let go, it leaves the item it selected selected.
-            .combinedClickable(onLongClickLabel = "Select", onLongClick = onLongClick, onClick = onClick)
-            .semantics {
+            .combinedClickable(
+                onLongClickLabel = stringResource(R.string.folder_select),
+                onLongClick = onLongClick,
+                onClick = onClick,
+            ).semantics {
                 contentDescription = description
                 role = Role.Checkbox
                 toggleableState = ToggleableState(selected)
@@ -641,24 +654,25 @@ private fun SelectionBar(
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            "${Words.count(count)} selected",
+            stringResource(R.string.folder_selected, Words.count(count)),
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.weight(1f),
         )
-        InfoTip(
-            "Back up these: sent even when the folder leaves them out. Never back up: not sent from now on; " +
-                "what is already backed up stays on the server. Follow folder: back to the folder's choice.",
-        )
+        InfoTip(stringResource(R.string.folder_selection_details))
     }
     // Side by side; one above the other at large font sizes, where their words would wrap.
     if (LocalDensity.current.fontScale > 1.3f) {
-        PrimaryButton("Back up these", { onPick(Pick.ALWAYS) })
-        SecondaryButton("Never back up") { onPick(Pick.NEVER) }
+        PrimaryButton(stringResource(R.string.folder_back_up_these), { onPick(Pick.ALWAYS) })
+        SecondaryButton(stringResource(R.string.folder_never_back_up)) { onPick(Pick.NEVER) }
     } else {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.weight(1f)) { PrimaryButton("Back up these", { onPick(Pick.ALWAYS) }) }
-            Box(Modifier.weight(1f)) { SecondaryButton("Never back up") { onPick(Pick.NEVER) } }
+            Box(
+                Modifier.weight(1f),
+            ) { PrimaryButton(stringResource(R.string.folder_back_up_these), { onPick(Pick.ALWAYS) }) }
+            Box(
+                Modifier.weight(1f),
+            ) { SecondaryButton(stringResource(R.string.folder_never_back_up)) { onPick(Pick.NEVER) } }
         }
     }
-    if (canUndo) LinkButton("Follow folder") { onPick(null) }
+    if (canUndo) LinkButton(stringResource(R.string.folder_follow)) { onPick(null) }
 }

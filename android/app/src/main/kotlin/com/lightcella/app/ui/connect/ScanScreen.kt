@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.camera.core.CameraInfoUnavailableException
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -23,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -35,6 +37,7 @@ import com.google.zxing.MultiFormatReader
 import com.google.zxing.NotFoundException
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
+import com.lightcella.app.R
 import com.lightcella.app.ui.common.ErrorLine
 import com.lightcella.app.ui.common.Muted
 import com.lightcella.app.ui.common.Page
@@ -52,7 +55,7 @@ fun ScanScreen(
     onCode: (String) -> Boolean,
     onBack: () -> Unit,
     onEnterCode: () -> Unit,
-    error: String?,
+    @StringRes error: Int?,
 ) {
     val context = LocalContext.current
     // No camera at all (some tablets), or one CameraX could not start.
@@ -73,18 +76,18 @@ fun ScanScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         allowed = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     }
-    Page("Scan QR code", onBack = onBack) {
-        Muted("Point the camera at the code in the web app.")
-        ErrorLine(error)
+    Page(stringResource(R.string.connect_scan), onBack = onBack) {
+        Muted(stringResource(R.string.scan_where))
+        ErrorLine(error?.let { stringResource(it) })
         if (cameraFailed) {
-            ErrorLine("The camera cannot be opened.")
-            SecondaryButton("Enter a code", onEnterCode)
+            ErrorLine(stringResource(R.string.scan_camera_failed))
+            SecondaryButton(stringResource(R.string.connect_enter_code), onEnterCode)
         } else if (allowed) {
             CameraPreview(onCode, onFailed = { cameraFailed = true })
         } else if (asked) {
-            ErrorLine("Lightcella needs the camera to scan.")
-            SecondaryButton("Open settings") { openAppSettings(context) }
-            SecondaryButton("Enter a code", onEnterCode)
+            ErrorLine(stringResource(R.string.scan_needs_camera))
+            SecondaryButton(stringResource(R.string.scan_open_settings)) { openAppSettings(context) }
+            SecondaryButton(stringResource(R.string.connect_enter_code), onEnterCode)
         }
     }
 }

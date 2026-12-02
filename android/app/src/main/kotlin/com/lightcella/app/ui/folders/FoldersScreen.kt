@@ -31,11 +31,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.lightcella.app.AppState
+import com.lightcella.app.R
 import com.lightcella.app.data.Folder
 import com.lightcella.app.ui.common.Chevron
 import com.lightcella.app.ui.common.DialogButton
@@ -93,19 +96,21 @@ fun FoldersContent(
                 query.isBlank() || it.name.contains(query, ignoreCase = true) ||
                     it.path.contains(query, ignoreCase = true)
             }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, Folder::name).thenBy { it.removable })
-    Page("Folders", onBack = onBack, refreshing = state.refreshing, onRefresh = onRefresh) {
+    Page(
+        stringResource(R.string.common_folders),
+        onBack = onBack,
+        refreshing = state.refreshing,
+        onRefresh = onRefresh,
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Muted("Choose what to back up in each folder.", Modifier.weight(1f))
-            InfoTip(
-                "A folder shows here once it has a photo or a video. Pull down to look again. " +
-                    "Folders inside folders are listed one by one; each choice is for that folder only.",
-            )
+            Muted(stringResource(R.string.folders_intro), Modifier.weight(1f))
+            InfoTip(stringResource(R.string.folders_intro_details))
         }
         if (state.folders.size > SEARCH_FROM) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Find a folder") },
+                placeholder = { Text(stringResource(R.string.folders_find)) },
                 leadingIcon = { Icon(Glyphs.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
                 singleLine = true,
                 shape = RoundedCornerShape(28.dp),
@@ -113,9 +118,9 @@ fun FoldersContent(
             )
         }
         if (state.folders.isEmpty()) {
-            EmptyLine("No photos on this phone yet.")
+            EmptyLine(stringResource(R.string.folders_none))
         } else if (folders.isEmpty()) {
-            EmptyLine("No folder matches.")
+            EmptyLine(stringResource(R.string.folders_no_match))
         }
         Rows(
             *folders
@@ -123,21 +128,21 @@ fun FoldersContent(
                     {
                         val rule = ruleOf(folder)
                         ListRow(
-                            folder.name.ifEmpty { "Other" },
+                            folder.name.ifEmpty { stringResource(R.string.common_other_folder) },
                             // The choice first, on the line: beside the name it squeezes it at large font sizes.
                             ruleName(rule) + " · " + folderLine(folder, rule, state.folders),
                             onClick = { onOpen(folder.id) },
-                            clickLabel = "Open",
+                            clickLabel = stringResource(R.string.folders_open),
                             start = { Cover(folder) },
                         ) { Chevron() }
                     }
                 }.toTypedArray(),
             {
                 ListRow(
-                    "New folders",
-                    ruleName(state.defaultRule) + " · For folders made later",
+                    stringResource(R.string.folders_new),
+                    stringResource(R.string.folders_new_line, ruleName(state.defaultRule)),
                     onClick = { open = true },
-                    clickLabel = "Change",
+                    clickLabel = stringResource(R.string.common_change),
                     start = { Cover(null) },
                 ) { Chevron() }
             },
@@ -145,7 +150,7 @@ fun FoldersContent(
     }
     if (open) {
         RuleSheet(
-            title = "New folders",
+            title = stringResource(R.string.folders_new),
             folder = null,
             current = state.defaultRule,
             onDismiss = { open = false },
@@ -173,6 +178,7 @@ private fun Cover(folder: Folder?) {
  * "1,204 of 1,210 backed up", or "812 photos and videos" for a folder left out. Where the folder is shows only when
  * another one has its name: "SD card", "Phone", or its path when both are on the phone.
  */
+@Composable
 private fun folderLine(
     folder: Folder,
     rule: FolderRule,
@@ -183,30 +189,41 @@ private fun folderLine(
         when {
             twins.isEmpty() -> null
             twins.any { it.removable == folder.removable } -> folder.path.ifEmpty { null }
-            folder.removable -> "SD card"
-            else -> "Phone"
+            folder.removable -> stringResource(R.string.folders_sd_card)
+            else -> stringResource(R.string.folders_phone)
         }
     // Without "backed up": in the list the line would wrap for it.
-    return listOfNotNull(place, countLine(folder, rule).removeSuffix(" backed up")).joinToString(" · ")
+    return listOfNotNull(place, countLine(folder, rule, short = true)).joinToString(" · ")
 }
 
-/** "1,204 of 1,210 backed up", or "812 photos and videos" for a folder that is off. */
+/** "1,204 of 1,210 backed up" ([short]: without "backed up"), or "812 photos and videos" for a folder that is off. */
+@Composable
 internal fun countLine(
     folder: Folder,
     rule: FolderRule,
+    short: Boolean = false,
 ): String =
-    if (rule == FolderRule.Off) {
-        Words.count(folder.items, "photo or video", "photos and videos")
-    } else {
-        "${Words.count(folder.backedUp)} of ${Words.count(folder.included)} backed up"
+    when {
+        rule == FolderRule.Off -> {
+            pluralStringResource(R.plurals.folders_items, folder.items, Words.count(folder.items))
+        }
+
+        else -> {
+            stringResource(
+                if (short) R.string.folders_count_of else R.string.folders_count_of_backed_up,
+                Words.count(folder.backedUp),
+                Words.count(folder.included),
+            )
+        }
     }
 
+@Composable
 fun ruleName(rule: FolderRule) =
     when (rule) {
-        FolderRule.Off -> "Off"
-        is FolderRule.FromNow -> "From now on"
-        is FolderRule.Since -> "Since " + Words.day(rule.sinceMillis)
-        FolderRule.Everything -> "Everything"
+        FolderRule.Off -> stringResource(R.string.rule_off)
+        is FolderRule.FromNow -> stringResource(R.string.rule_from_now)
+        is FolderRule.Since -> stringResource(R.string.rule_since, Words.day(rule.sinceMillis))
+        FolderRule.Everything -> stringResource(R.string.rule_everything)
     }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -227,15 +244,15 @@ internal fun RuleSheet(
         ) {
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
             Choice(
-                "Off",
-                if (folder != null) "Nothing from this folder" else "Nothing from new folders",
+                stringResource(R.string.rule_off),
+                if (folder != null) stringResource(R.string.rule_off_folder) else stringResource(R.string.rule_off_new),
                 current == FolderRule.Off,
             ) { onRule(FolderRule.Off) }
             // For folders made later, every photo is new: From now on would be Everything.
             if (folder != null) {
                 Choice(
-                    "From now on",
-                    "New photos only, not the ${Words.count(items ?: 0)} already here",
+                    stringResource(R.string.rule_from_now),
+                    stringResource(R.string.rule_from_now_line, Words.count(items ?: 0)),
                     current is FolderRule.FromNow,
                 ) {
                     // Set again, it would start now and leave out the photos waiting since it was first set.
@@ -249,13 +266,21 @@ internal fun RuleSheet(
                 }
             }
             Choice(
-                if (current is FolderRule.Since) "Since " + Words.day(current.sinceMillis) else "Since a date",
-                "Taken on or after a day you pick",
+                if (current is FolderRule.Since) {
+                    stringResource(R.string.rule_since, Words.day(current.sinceMillis))
+                } else {
+                    stringResource(R.string.rule_since_pick)
+                },
+                stringResource(R.string.rule_since_line),
                 current is FolderRule.Since,
             ) { picking = true }
             Choice(
-                "Everything",
-                if (items != null) "All ${Words.count(items)}" else "All their photos and videos",
+                stringResource(R.string.rule_everything),
+                if (items != null) {
+                    stringResource(R.string.rule_everything_count, Words.count(items))
+                } else {
+                    stringResource(R.string.rule_everything_new)
+                },
                 current == FolderRule.Everything,
             ) { onRule(FolderRule.Everything) }
         }
@@ -335,13 +360,13 @@ private fun SinceDatePicker(
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
-            DialogButton("OK") {
+            DialogButton(stringResource(R.string.common_ok)) {
                 picker.selectedDateMillis?.let {
                     val day = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()
                     onPicked(day.atStartOfDay(zone).toInstant().toEpochMilli())
                 } ?: onDismiss()
             }
         },
-        dismissButton = { DialogButton("Cancel", onClick = onDismiss) },
+        dismissButton = { DialogButton(stringResource(R.string.common_cancel), onClick = onDismiss) },
     ) { DatePicker(picker) }
 }

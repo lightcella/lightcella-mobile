@@ -3,10 +3,12 @@ package com.lightcella.app.ui.connect
 import android.app.Application
 import android.os.Build
 import android.os.SystemClock
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.lightcella.app.LightcellaApp
+import com.lightcella.app.R
 import com.lightcella.app.data.Connection
 import com.lightcella.app.work.Connections
 import com.lightcella.core.DeviceName
@@ -49,9 +51,9 @@ enum class Step { START, SCAN, CODE, PASSWORD, CONFIRM, WAITING, PERMISSIONS }
 data class ConnectState(
     val step: Step = Step.START,
     val busy: Boolean = false,
-    val error: String? = null,
+    @StringRes val error: Int? = null,
     /** What the (i) beside [error] says, if anything. */
-    val errorDetails: String? = null,
+    @StringRes val errorDetails: Int? = null,
     val offerHttp: Boolean = false,
     /** The server as the app will reach it, for the confirm screen. */
     val server: String? = null,
@@ -99,7 +101,10 @@ class ConnectViewModel(
                     saved.get<String>(STEP)?.let(Step::valueOf)
                         ?: if ((application as LightcellaApp).credentials.exists()) Step.PERMISSIONS else Step.START,
                 server = saved[SERVER],
-                name = saved[NAME] ?: DeviceName.clean(Build.MODEL ?: "Android phone"),
+                name =
+                    saved[NAME] ?: DeviceName.clean(
+                        Build.MODEL ?: application.getString(R.string.connect_default_name),
+                    ),
                 check = saved[CHECK],
             ),
         )
@@ -147,7 +152,7 @@ class ConnectViewModel(
     fun scanned(text: String): Boolean {
         val link = PairingLink.parse(text)
         if (link == null) {
-            fail("This QR code is not from Lightcella.")
+            fail(R.string.connect_not_lightcella_qr)
             return false
         }
         httpsKnown = link.server.isHttps
@@ -160,8 +165,8 @@ class ConnectViewModel(
         code: String,
         scheme: String = "https",
     ) {
-        val server = ServerAddress.parse(address, scheme) ?: return fail("Enter the server address.")
-        val clean = PairingCode.clean(code) ?: return fail("The code has 10 letters and digits.")
+        val server = ServerAddress.parse(address, scheme) ?: return fail(R.string.connect_enter_address)
+        val clean = PairingCode.clean(code) ?: return fail(R.string.connect_code_shape)
         toConfirm(server, clean)
     }
 
@@ -184,7 +189,7 @@ class ConnectViewModel(
     fun claim() {
         val server = saved.get<String>(SERVER)?.toHttpUrl() ?: return go(Step.START)
         val code = saved.get<String>(CODE) ?: return go(Step.START)
-        val name = DeviceName.clean(_state.value.name).ifEmpty { "Android phone" }
+        val name = DeviceName.clean(_state.value.name).ifEmpty { app.getString(R.string.connect_default_name) }
         busy()
         pending?.cancel()
         pending =
@@ -209,16 +214,11 @@ class ConnectViewModel(
                 } catch (_: PairingException.UnknownCode) {
                     go(Step.CODE)
                     _state.value = _state.value.copy(typedAddress = ServerAddress.shown(server), typedCode = code)
-                    fail(
-                        "This code is wrong or has expired.",
-                        details =
-                            "If the web app shows a request from a phone, decline it: " +
-                                "someone else may have used the code.",
-                    )
+                    fail(R.string.connect_code_unknown, details = R.string.connect_code_unknown_details)
                 } catch (_: PairingException) {
                     go(Step.PASSWORD)
                     _state.value = _state.value.copy(typedAddress = ServerAddress.shown(server))
-                    fail("This server cannot pair. Use a device password.")
+                    fail(R.string.connect_cannot_pair)
                 } catch (e: IOException) {
                     networkFail(e, server)
                 }
@@ -242,7 +242,7 @@ class ConnectViewModel(
                     // Measured on a clock that the user cannot set and that keeps running while the phone sleeps.
                     if (SystemClock.elapsedRealtime() > (saved[DEADLINE] ?: 0L)) {
                         go(Step.START)
-                        fail("Declined or timed out. Start again.")
+                        fail(R.string.connect_declined)
                         return@launch
                     }
                     val result =
@@ -250,11 +250,11 @@ class ConnectViewModel(
                             withContext(io) { client.poll(claim) }
                         } catch (_: PairingException.Over) {
                             go(Step.START)
-                            fail("Declined or timed out. Start again.")
+                            fail(R.string.connect_declined)
                             return@launch
                         } catch (_: PairingException) {
                             go(Step.START)
-                            fail("This server cannot pair. Use a device password.")
+                            fail(R.string.connect_cannot_pair)
                             return@launch
                         } catch (_: IOException) {
                             // A lost connection while waiting: the pairing is still there, ask again.
@@ -285,11 +285,11 @@ class ConnectViewModel(
         scheme: String = "https",
         httpAccepted: Boolean = false,
     ) {
-        val server = ServerAddress.parse(address, scheme) ?: return fail("Enter the server address.")
+        val server = ServerAddress.parse(address, scheme) ?: return fail(R.string.connect_enter_address)
         val clean = password.trim()
-        if (!DevicePassword.isWellFormed(clean)) return fail("This is not a device password. Copy it again.")
+        if (!DevicePassword.isWellFormed(clean)) return fail(R.string.connect_not_password)
         // A typed http:// address gets the warning before the password goes out unencrypted.
-        if (!server.isHttps && !httpAccepted) return fail("Not encrypted. Use only on your home network")
+        if (!server.isHttps && !httpAccepted) return fail(R.string.common_not_encrypted_home)
         busy()
         pending?.cancel()
         pending =
@@ -299,11 +299,11 @@ class ConnectViewModel(
                     withContext(io) { client.connect() }
                     connected(Connection(server.toString(), clean, "", null))
                 } catch (_: UploadException.AuthRefused) {
-                    fail("This password is wrong, expired or deleted.")
+                    fail(R.string.connect_password_refused)
                 } catch (_: UploadException.NotPermitted) {
-                    fail("This account cannot upload.")
+                    fail(R.string.connect_cannot_upload)
                 } catch (_: UploadException) {
-                    fail("This is not a Lightcella server, or not a supported one.")
+                    fail(R.string.connect_not_supported)
                 } catch (e: IOException) {
                     networkFail(e, server)
                 }
@@ -318,7 +318,7 @@ class ConnectViewModel(
         // Not stopped by leaving the step: a password from a pairing is handed out once.
         withContext(NonCancellable) {
             val stored = withContext(io) { Connections.adopt(app, connection) }
-            if (!stored) return@withContext fail("The connection could not be saved. Try again.")
+            if (!stored) return@withContext fail(R.string.connect_not_saved)
             listOf(PAIRING_ID, POLL_SECRET, CHECK, CODE).forEach { saved.remove<Any>(it) }
             go(Step.PERMISSIONS)
             _state.value = _state.value.copy(server = connection.server, expiresAt = connection.expiresAt)
@@ -366,11 +366,11 @@ class ConnectViewModel(
         // attacker on the network can fake either, which is why the offer comes with a warning and needs a tap.
         val noTls = e is ConnectException || (e is SSLException && !certificate && !httpsKnown)
         when {
-            certificate -> fail("The server's certificate is not trusted.")
-            e is UnknownHostException -> fail("Server not found. Check the address.")
-            e is SocketTimeoutException -> fail("The server does not answer.")
-            noTls && server.isHttps && !httpsKnown -> fail("No secure connection to this server.", offerHttp = true)
-            else -> fail("Cannot reach the server.")
+            certificate -> fail(R.string.connect_certificate)
+            e is UnknownHostException -> fail(R.string.connect_not_found)
+            e is SocketTimeoutException -> fail(R.string.connect_no_answer)
+            noTls && server.isHttps && !httpsKnown -> fail(R.string.connect_no_tls, offerHttp = true)
+            else -> fail(R.string.connect_unreachable)
         }
     }
 
@@ -379,9 +379,9 @@ class ConnectViewModel(
     }
 
     private fun fail(
-        message: String,
+        @StringRes message: Int,
         offerHttp: Boolean = false,
-        details: String? = null,
+        @StringRes details: Int? = null,
     ) {
         _state.value = _state.value.copy(busy = false, error = message, errorDetails = details, offerHttp = offerHttp)
     }

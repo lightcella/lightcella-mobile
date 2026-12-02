@@ -28,11 +28,19 @@ object Notifications {
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel(NEEDS_YOU, "Backup needs you", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(
+                NEEDS_YOU,
+                context.getString(R.string.notification_channel_needs_you),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ),
         )
         // Android 14 shows a notification for as long as a backup the user started runs.
         manager.createNotificationChannel(
-            NotificationChannel(PROGRESS, "Backing up", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(
+                PROGRESS,
+                context.getString(R.string.common_backing_up),
+                NotificationManager.IMPORTANCE_LOW,
+            ),
         )
     }
 
@@ -58,8 +66,8 @@ object Notifications {
             Notification
                 .Builder(context, NEEDS_YOU)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("Backup stopped")
-                .setContentText(Messages.problem(problem))
+                .setContentTitle(context.getString(R.string.common_backup_stopped))
+                .setContentText(context.getString(Messages.problem(problem)))
                 .setContentIntent(openApp(context))
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
@@ -71,7 +79,7 @@ object Notifications {
         Notification
             .Builder(context, PROGRESS)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Backing up")
+            .setContentTitle(context.getString(R.string.common_backing_up))
             .setContentIntent(openApp(context))
             .setOngoing(true)
             .build()
