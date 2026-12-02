@@ -70,13 +70,13 @@ fun FoldersContent(
     var query by rememberSaveable { mutableStateOf("") }
     var open by rememberSaveable { mutableStateOf(initiallyOpen) }
     val ruleOf = { folder: Folder -> state.rules[folder.id] ?: state.defaultRule }
-    // Folders backed up first, then the largest.
+    // By name, so a folder keeps its place when its choice changes, and two of one name sit together.
     val folders =
         state.folders
             .filter {
                 query.isBlank() || it.name.contains(query, ignoreCase = true) ||
                     it.path.contains(query, ignoreCase = true)
-            }.sortedWith(compareBy<Folder> { ruleOf(it) == FolderRule.Off }.thenByDescending { it.items })
+            }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, Folder::name).thenBy { it.removable })
     Page("Folders", onBack = onBack, refreshing = state.refreshing, onRefresh = onRefresh) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Muted("Choose what to back up in each folder.", Modifier.weight(1f))

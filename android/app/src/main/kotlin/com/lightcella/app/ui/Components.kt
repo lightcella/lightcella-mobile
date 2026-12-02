@@ -125,24 +125,47 @@ private fun TopBar(
                 Icon(Glyphs.Back, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Text(
-            title,
-            style = MaterialTheme.typography.titleLarge,
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .then(
-                        if (onTitle != null) {
-                            Modifier.clickable(onClickLabel = titleLabel, role = Role.Button, onClick = onTitle)
-                        } else {
-                            Modifier
-                        },
-                    ).semantics { heading() },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .then(
+                    if (onTitle != null) {
+                        Modifier.clickable(onClickLabel = titleLabel, role = Role.Button, onClick = onTitle)
+                    } else {
+                        Modifier
+                    },
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            TitleText(title, Modifier.weight(1f, fill = false))
+            // A link should look like one: the mark that it opens elsewhere.
+            if (onTitle != null && title.isNotEmpty()) {
+                Icon(
+                    Glyphs.External,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
         actions()
     }
+}
+
+@Composable
+private fun TitleText(
+    title: String,
+    modifier: Modifier,
+) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleLarge,
+        modifier = modifier.semantics { heading() },
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /** The one gold button of a screen. */

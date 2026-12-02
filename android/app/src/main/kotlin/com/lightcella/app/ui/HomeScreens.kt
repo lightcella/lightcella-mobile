@@ -231,7 +231,10 @@ fun HomeContent(
         },
     ) {
         StatusCard(status.icon, status.tone, status.title, status.line, status.details, status.progress)
-        state.hints.firstOrNull()?.let { HintCard(it) { actions.openHint(it) } }
+        // A hint the card's own button already gives is not shown twice.
+        state.hints
+            .firstOrNull { !(it == Hint.BATTERY && status.action == Action.ALLOW_BACKGROUND) }
+            ?.let { HintCard(it) { actions.openHint(it) } }
         Rows(
             if (state.notBackedUp.isEmpty()) {
                 null
@@ -378,7 +381,8 @@ private fun homeStatus(
                 Glyphs.Warn,
                 Tone.BAD,
                 "Backup stopped",
-                shortProblem(problem) + if (waiting > 0) " · ${Words.count(waiting)} waiting" else "",
+                // A no-break space: the count never ends a line without the word after it.
+                shortProblem(problem) + if (waiting > 0) " · ${Words.count(waiting)}\u00A0waiting" else "",
                 details = problemDetails(problem),
                 action =
                     when (problem) {
@@ -496,7 +500,7 @@ private fun shortProblem(problem: Problem): String =
         Problem.PAUSED -> "Paused in the web app"
         Problem.FULL -> "Server full"
         Problem.UNSUPPORTED -> "Server not supported"
-        Problem.STOPPED_BY_SYSTEM -> "Android stopped Lightcella"
+        Problem.STOPPED_BY_SYSTEM -> "Blocked by Android"
     }
 
 /** What the (i) of a problem says: where to fix it. */
@@ -570,8 +574,8 @@ private fun whenItGoes(state: HomeState): Pair<String, String?> =
                 }
 
                 Backup.UNREACHABLE -> {
-                    "Server out of reach · retries hourly" to
-                        "Lightcella tries again every hour, and when you take a photo. " +
+                    "Server out of reach" to
+                        "Retries every hour, and when you take a photo. " +
                         "Check that the server is on and reachable from this network."
                 }
 

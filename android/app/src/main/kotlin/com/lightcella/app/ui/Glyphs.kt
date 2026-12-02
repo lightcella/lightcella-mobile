@@ -26,6 +26,12 @@ object Glyphs {
     val Warn = glyph("M12 4l9 16H3z", "M12 10v4.5", "M12 17.2v0.2")
     val Clock = glyph("M12 3.5a8.5 8.5 0 1 0 0.01 0z", "M12 7.5V12l3 2")
     val Folder = glyph("M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z")
+    val External =
+        glyph(
+            "M14 4h6v6",
+            "M20 4l-9 9",
+            "M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10",
+        )
     val Search = glyph("M10.5 4a6.5 6.5 0 1 0 0.01 0z", "M15.5 15.5L20 20")
 
     private fun glyph(
