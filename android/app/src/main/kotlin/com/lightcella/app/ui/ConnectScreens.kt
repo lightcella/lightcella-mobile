@@ -173,7 +173,7 @@ private fun CodeScreen(
             keyboardActions = KeyboardActions(onDone = { if (canContinue) model.enterCode(address, code) }),
             modifier = Modifier.fillMaxWidth(),
         )
-        ErrorLine(state.error)
+        ErrorLine(state.error, state.errorDetails)
         PrimaryButton("Continue", { model.enterCode(address, code) }, enabled = canContinue)
     }
 }
@@ -212,7 +212,7 @@ private fun PasswordScreen(
         )
         ClearClipboardOffer(password.text.toString())
         if (typedHttp) ErrorLine("Not encrypted. Use only on your home network")
-        ErrorLine(state.error)
+        ErrorLine(state.error, state.errorDetails)
         if (state.offerHttp) HttpChoice { model.useHttp(address, null, password.text.toString()) }
     }
 }
@@ -264,7 +264,7 @@ fun ConfirmContent(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        ErrorLine(state.error)
+        ErrorLine(state.error, state.errorDetails)
         if (state.offerHttp) HttpChoice(onHttp)
     }
 }
@@ -306,7 +306,7 @@ fun WaitingContent(
                 details = "This screen goes on by itself once one is deleted.",
             )
         }
-        ErrorLine(state.error)
+        ErrorLine(state.error, state.errorDetails)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             Muted("Waiting…")

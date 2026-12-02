@@ -50,6 +50,8 @@ data class ConnectState(
     val step: Step = Step.START,
     val busy: Boolean = false,
     val error: String? = null,
+    /** What the (i) beside [error] says, if anything. */
+    val errorDetails: String? = null,
     val offerHttp: Boolean = false,
     /** The server as the app will reach it, for the confirm screen. */
     val server: String? = null,
@@ -206,7 +208,12 @@ class ConnectViewModel(
                 } catch (_: PairingException.UnknownCode) {
                     go(Step.CODE)
                     _state.value = _state.value.copy(typedAddress = ServerAddress.shown(server), typedCode = code)
-                    fail("This code is wrong or has expired.")
+                    fail(
+                        "This code is wrong or has expired.",
+                        details =
+                            "If the web app shows a request from a phone, decline it: " +
+                                "someone else may have used the code.",
+                    )
                 } catch (_: PairingException) {
                     go(Step.PASSWORD)
                     _state.value = _state.value.copy(typedAddress = ServerAddress.shown(server))
@@ -373,8 +380,9 @@ class ConnectViewModel(
     private fun fail(
         message: String,
         offerHttp: Boolean = false,
+        details: String? = null,
     ) {
-        _state.value = _state.value.copy(busy = false, error = message, offerHttp = offerHttp)
+        _state.value = _state.value.copy(busy = false, error = message, errorDetails = details, offerHttp = offerHttp)
     }
 
     private companion object {
