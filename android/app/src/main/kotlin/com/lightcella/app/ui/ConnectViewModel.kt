@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.lightcella.app.Connection
+import com.lightcella.app.Connections
 import com.lightcella.app.LightcellaApp
 import com.lightcella.core.DevicePassword
 import com.lightcella.core.PairingClient
@@ -306,13 +307,8 @@ class ConnectViewModel(
     private suspend fun connected(connection: Connection) =
         // Not stopped by leaving the step: a password from a pairing is handed out once.
         withContext(NonCancellable) {
-            val stored = withContext(Dispatchers.IO) { app.credentials.save(connection) }
+            val stored = withContext(Dispatchers.IO) { Connections.adopt(app, connection) }
             if (!stored) return@withContext fail("The connection could not be saved. Try again.")
-            withContext(Dispatchers.IO) {
-                app.store.reset()
-                app.status.setupDone = false
-                app.status.setProblem(null, System.currentTimeMillis())
-            }
             listOf(PAIRING_ID, POLL_SECRET, CHECK, CODE).forEach { saved.remove<Any>(it) }
             go(Step.PERMISSIONS)
             _state.value = _state.value.copy(server = connection.server, expiresAt = connection.expiresAt)

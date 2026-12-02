@@ -12,10 +12,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lightcella.app.Backup
 import com.lightcella.app.Connection
+import com.lightcella.app.Connections
 import com.lightcella.app.Folder
 import com.lightcella.app.LightcellaApp
-import com.lightcella.app.MediaScanner
-import com.lightcella.app.Notifications
 import com.lightcella.app.Problem
 import com.lightcella.app.Scheduler
 import com.lightcella.app.StopReason
@@ -23,7 +22,6 @@ import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
-import com.lightcella.core.MediaSync
 import com.lightcella.core.Pick
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -241,32 +239,13 @@ class HomeViewModel(
         }
     }
 
-    /**
-     * After connecting: lists the phone's photos once, so the folders can be shown, and backs up the camera folders.
-     * Other folders, and folders made later, are left out until the user picks them. Runs once, however often asked.
-     */
+    /** [Connections.setUp], then [ready]. Runs once, however often asked. */
     fun firstSetup() {
         if (setup?.isActive == true || _ready.value) return
         setup =
             viewModelScope.launch {
-                withContext(Dispatchers.IO) {
-                    if (!app.status.setupDone) {
-                        val scanner = MediaScanner(app)
-                        val now = System.currentTimeMillis() / 1000
-                        MediaSync(app.store, scanner.indexVersion(), scanner.generations, now)
-                            .sync(scanner.mountedVolumes(), scanner::scan)
-                        for (folder in app.store.folders()) {
-                            if (folder.name.equals("Camera", ignoreCase = true)) {
-                                app.store.setRule(folder.id, FolderRule.Everything)
-                            }
-                        }
-                        app.status.setupDone = true
-                        Scheduler.arm(app)
-                    }
-                    // Here, not after: leaving the screen cancels what follows, and the first backup must start.
-                    // The user-initiated job is refused if the user left meanwhile; the queue backs up then.
-                    Scheduler.backupNow(app)
-                }
+                // In one go: leaving the screen cancels what follows, and the first backup must start.
+                withContext(Dispatchers.IO) { Connections.setUp(app) }
                 refresh()
                 _ready.value = true
             }
@@ -363,23 +342,13 @@ class HomeViewModel(
     /** Set while [disconnect] waits for a run to stop: a second tap would leave the user on two connect screens. */
     private var disconnecting = false
 
-    /** Forgets the server on this phone. The password stays valid on the server until it is deleted there. */
+    /** [Connections.forget], then [onDone]. */
     fun disconnect(onDone: () -> Unit) {
         if (disconnecting) return
         disconnecting = true
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                Scheduler.disarm(app)
-                // After any run in progress has stopped writing to the store.
-                Backup.exclusive {
-                    app.credentials.clear()
-                    app.store.reset()
-                    app.status.clear()
-                    // Connecting again sets the phone up again.
-                    _ready.value = false
-                }
-                Notifications.update(app, null, 0, 0)
-            }
+            // Connecting again sets the phone up again.
+            withContext(Dispatchers.IO) { Connections.forget(app) { _ready.value = false } }
             disconnecting = false
             onDone()
         }

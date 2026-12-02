@@ -4,12 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -21,10 +16,9 @@ import com.lightcella.app.ui.FoldersScreen
 import com.lightcella.app.ui.HomeScreen
 import com.lightcella.app.ui.HomeViewModel
 import com.lightcella.app.ui.LightcellaTheme
-import com.lightcella.app.ui.Muted
 import com.lightcella.app.ui.NotBackedUpScreen
-import com.lightcella.app.ui.Page
 import com.lightcella.app.ui.SettingsScreen
+import com.lightcella.app.ui.SetupScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,31 +28,26 @@ class MainActivity : ComponentActivity() {
         setContent {
             LightcellaTheme {
                 val nav = rememberNavController()
-                // Read from preferences, not the Keystore or the database: this is the main thread.
-                var connected by rememberSaveable { mutableStateOf(app.credentials.exists() && app.status.setupDone) }
+                // Read once, from preferences, not the Keystore or the database: this is the main thread. Later moves
+                // between connect and home are navigations, which a changed start would undo.
+                val start =
+                    rememberSaveable {
+                        if (app.credentials.exists() &&
+                            app.status.setupDone
+                        ) {
+                            "home"
+                        } else {
+                            "connect"
+                        }
+                    }
                 val home: HomeViewModel = viewModel()
-                NavHost(nav, startDestination = if (connected) "home" else "connect") {
+                NavHost(nav, startDestination = start) {
                     composable("connect") {
                         val model: ConnectViewModel = viewModel()
                         ConnectFlow(model) { nav.navigate("setup") { popUpTo("connect") { inclusive = true } } }
                     }
                     composable("setup") {
-                        Page("Getting ready") {
-                            Muted("Listing the photos on this phone. This can take a minute.")
-                            androidx.compose.material3.LinearProgressIndicator(
-                                androidx.compose.ui.Modifier
-                                    .fillMaxWidth(),
-                            )
-                        }
-                        // Kept in the view model, which outlives a rotation; the screen of the moment moves on.
-                        val ready by home.ready.collectAsState()
-                        androidx.compose.runtime.LaunchedEffect(Unit) { home.firstSetup() }
-                        androidx.compose.runtime.LaunchedEffect(ready) {
-                            if (ready) {
-                                connected = true
-                                nav.navigate("home") { popUpTo("setup") { inclusive = true } }
-                            }
-                        }
+                        SetupScreen(home) { nav.navigate("home") { popUpTo("setup") { inclusive = true } } }
                     }
                     composable("home") {
                         HomeScreen(
@@ -67,10 +56,7 @@ class MainActivity : ComponentActivity() {
                             onSettings = { nav.navigate("settings") },
                             onNotBackedUp = { nav.navigate("not-backed-up") },
                             onReconnect = {
-                                home.disconnect {
-                                    connected = false
-                                    nav.navigate("connect") { popUpTo("home") { inclusive = true } }
-                                }
+                                home.disconnect { nav.navigate("connect") { popUpTo("home") { inclusive = true } } }
                             },
                         )
                     }
@@ -84,7 +70,6 @@ class MainActivity : ComponentActivity() {
                     composable("not-backed-up") { NotBackedUpScreen(home) { nav.popBackStack() } }
                     composable("settings") {
                         SettingsScreen(home, onBack = { nav.popBackStack() }) {
-                            connected = false
                             nav.navigate("connect") { popUpTo("home") { inclusive = true } }
                         }
                     }

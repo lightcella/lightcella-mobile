@@ -8,7 +8,6 @@ import android.os.Build
 import android.os.SystemClock
 import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
-import com.lightcella.core.MediaSync
 import com.lightcella.core.RunRetries
 import com.lightcella.core.StoppableCalls
 import com.lightcella.core.UploadClient
@@ -96,9 +95,7 @@ object Backup {
         try {
             if (!canReadMedia(app) || !app.status.setupDone) return
             val before = app.store.count(BackupState.PENDING)
-            val scanner = MediaScanner(app)
-            MediaSync(app.store, scanner.indexVersion(), scanner.generations, System.currentTimeMillis() / 1000)
-                .sync(scanner.mountedVolumes(), scanner::scan)
+            MediaScanner(app).sync(app.store, System.currentTimeMillis() / 1000)
             // New photos it found (taken while the phone kept the app from running) need a run. Not when Back up
             // now is on its way, nor when the server already said no; and never in place of a run already queued.
             val status = app.status
@@ -184,12 +181,7 @@ object Backup {
         return try {
             // The server first: a run where it cannot be reached costs one request, not a scan.
             val info = client.connect()
-            MediaSync(
-                store,
-                scanner.indexVersion(),
-                scanner.generations,
-                now / 1000,
-            ).sync(scanner.mountedVolumes(), scanner::scan)
+            scanner.sync(store, now / 1000)
             val finished = runner.run(info, recheckBlocked = stop.manual)
             status.setProblem(null, now)
             when {

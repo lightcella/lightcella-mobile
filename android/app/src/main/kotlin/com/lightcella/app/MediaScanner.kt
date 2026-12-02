@@ -9,7 +9,9 @@ import android.os.Build
 import android.os.Environment
 import android.os.storage.StorageManager
 import android.provider.MediaStore
+import com.lightcella.core.BackupStore
 import com.lightcella.core.MediaReader
+import com.lightcella.core.MediaSync
 import com.lightcella.core.ScannedMedia
 import java.io.InputStream
 
@@ -34,6 +36,12 @@ class MediaScanner(
         } else {
             ""
         }
+
+    /** Brings [store] in step with the media index, as of [nowSeconds]. */
+    fun sync(
+        store: BackupStore,
+        nowSeconds: Long,
+    ) = MediaSync(store, indexVersion(), generations, nowSeconds).sync(mountedVolumes(), ::scan)
 
     /** Below Android 10, the phone's own storage and the SD cards in, named as [legacyVolume] names them. */
     fun mountedVolumes(): Set<String> =

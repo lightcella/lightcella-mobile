@@ -201,5 +201,9 @@ class Status(
         get() = prefs.getBoolean("only_charging", false)
         set(value) = prefs.edit { putBoolean("only_charging", value) }
 
-    fun clear() = prefs.edit { clear() }
+    /** Forgets everything, the problem and its notification included. */
+    fun clear() {
+        prefs.edit { clear() }
+        Notifications.update(context, null, 0, 0)
+    }
 }
