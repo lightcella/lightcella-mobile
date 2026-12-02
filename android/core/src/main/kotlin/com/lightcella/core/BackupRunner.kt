@@ -213,13 +213,13 @@ class BackupRunner(
         record: BackupRecord,
         info: ServerInfo,
     ): BackupRecord? {
-        if (!info.accepts(record.media.name)) return fail(record, "The server does not take this file type")
+        if (!info.accepts(record.media.name)) return fail(record, FailReason.TYPE)
         // Before it is read: hashing a file that long can take a whole run.
-        if (record.media.scannedSize > info.maxFileSize) return fail(record, "Larger than the server accepts")
+        if (record.media.scannedSize > info.maxFileSize) return fail(record, FailReason.TOO_LARGE)
         val hashed = if (record.contentHash != null) record else hash(record) ?: return null
         return when {
-            hashed.size == 0L -> fail(hashed, "Empty file")
-            hashed.size!! > info.maxFileSize -> fail(hashed, "Larger than the server accepts")
+            hashed.size == 0L -> fail(hashed, FailReason.EMPTY)
+            hashed.size!! > info.maxFileSize -> fail(hashed, FailReason.TOO_LARGE)
             else -> hashed.also { if (it !== record) save(it) }
         }
     }
@@ -282,7 +282,7 @@ class BackupRunner(
             val again = hash(record) ?: return
             when {
                 again.contentHash != record.contentHash -> save(again)
-                mismatched -> fail(record, "The server computed another hash for this file, twice")
+                mismatched -> fail(record, FailReason.HASH_MISMATCH)
                 else -> upload(again, info, mismatched = true)
             }
         } catch (_: UploadException.Blocked) {
@@ -364,12 +364,13 @@ class BackupRunner(
         return null
     }
 
-    private companion object {
-        const val BATCH = 100
-        const val SYSTEMIC_REFUSALS = 3
+    companion object {
+        /** Runs in a row a file may fail to be read or sent before it is FAILED. */
         const val MAX_ATTEMPTS = 5
-        const val BLOCKED_RECHECK_SECONDS = 24 * 3600L
-        const val RETRY_FAILED_SECONDS = 7 * 24 * 3600L
+        private const val BATCH = 100
+        private const val SYSTEMIC_REFUSALS = 3
+        private const val BLOCKED_RECHECK_SECONDS = 24 * 3600L
+        private const val RETRY_FAILED_SECONDS = 7 * 24 * 3600L
     }
 }
 

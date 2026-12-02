@@ -98,3 +98,14 @@ enum class Pick(
         fun of(code: Int): Pick = entries.first { it.code == code }
     }
 }
+
+/**
+ * Why a file is FAILED for itself, as [BackupRecord.error] keeps it. Other errors are whatever a read or the server
+ * said. The texts are stored: changing one leaves the records already written with the old one.
+ */
+object FailReason {
+    const val TYPE = "The server does not take this file type"
+    const val TOO_LARGE = "Larger than the server accepts"
+    const val EMPTY = "Empty file"
+    const val HASH_MISMATCH = "The server computed another hash for this file, twice"
+}

@@ -9,7 +9,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.lightcella.core.BackupRecord
+import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
+import com.lightcella.core.FailReason
 
 /** The most records the not-backed-up list reads. */
 const val NOT_BACKED_UP_SHOWN = 200
@@ -63,10 +65,10 @@ fun NotBackedUpContent(
 private fun reason(record: BackupRecord): String =
     when {
         record.state == BackupState.BLOCKED -> "Deleted in the web app"
-        record.error == "The server does not take this file type" -> "The server does not take this type"
-        record.error == "Larger than the server accepts" -> "Larger than the server accepts"
-        record.error == "Empty file" -> "Empty file"
-        record.error?.startsWith("The server computed another hash") == true -> "Arrived damaged twice"
-        record.state == BackupState.FAILED -> "Failed 5 times · retries in a week"
+        record.error == FailReason.TYPE -> "The server does not take this type"
+        record.error == FailReason.TOO_LARGE -> "Larger than the server accepts"
+        record.error == FailReason.EMPTY -> "Empty file"
+        record.error == FailReason.HASH_MISMATCH -> "Arrived damaged twice"
+        record.state == BackupState.FAILED -> "Failed ${BackupRunner.MAX_ATTEMPTS} times · retries in a week"
         else -> "Not sent yet · retries next backup"
     }
