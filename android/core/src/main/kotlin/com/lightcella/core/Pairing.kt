@@ -89,7 +89,7 @@ object ServerAddress {
         return plain.substring(0, end).trim()
     }
 
-    private const val INVISIBLE = "؜​‎‏­  ᠎ㅤﾠ￹￺￻"
+    private const val INVISIBLE = "؜​‎‏­  ᠎ㅤﾠ￹￺￻﻿"
 }
 
 /** The answers of the pairing API (server/libs/app/src/controllers/PairingController.cpp). */
