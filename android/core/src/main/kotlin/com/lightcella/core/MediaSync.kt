@@ -31,7 +31,8 @@ class MediaSync(
         val previous = store.scanPosition()?.takeIf { it.indexVersion == indexVersion }
         // A time of the last full listing that lies ahead is one from a clock that was wrong.
         val full = previous == null || now - previous.fullScanAt !in 0..FULL_SCAN_SECONDS
-        val items = scan(if (full) 0 else previous.generation)
+        val scanned = scan(if (full) 0 else previous.generation)
+        val (trashed, items) = scanned.partition { it.trashed }
 
         val known = if (full) store.all() else items.mapNotNull { store.find(it.mediaId) }.associateBy { it.mediaId }
         // In another index (a new MediaStore, or below Android 10 a rebuilt one, which only a full listing can show)
@@ -79,12 +80,16 @@ class MediaSync(
         // A record carried to another id leaves its old one, unless that id was listed again.
         val listed = items.mapTo(HashSet()) { it.mediaId }
         val gone =
-            if (full) {
-                known.values.filter { it.mediaId !in listed && it.media.volume in mountedVolumes }.map { it.mediaId }
-            } else {
-                emptyList()
-            }
-        val generation = maxOf(previous?.generation ?: 0, items.maxOfOrNull { it.generation } ?: 0)
+            trashed.map { it.mediaId } +
+                if (full) {
+                    known.values
+                        .filter {
+                            it.mediaId !in listed && it.media.volume in mountedVolumes
+                        }.map { it.mediaId }
+                } else {
+                    emptyList()
+                }
+        val generation = maxOf(previous?.generation ?: 0, scanned.maxOfOrNull { it.generation } ?: 0)
         store.saveScan(
             changed,
             gone,

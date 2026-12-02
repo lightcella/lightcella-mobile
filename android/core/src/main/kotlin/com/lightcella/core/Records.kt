@@ -18,6 +18,8 @@ data class ScannedMedia(
     val scannedSize: Long,
     /** Where the folder is on its volume ("DCIM/Camera"), to tell folders of one name apart; null when unknown. */
     val folderPath: String? = null,
+    /** In the trash (Android 11+): listed only so its record goes, as one deleted would at the daily full listing. */
+    val trashed: Boolean = false,
 )
 
 /** [code] is how a store keeps the state: fixed, whatever the order here. */

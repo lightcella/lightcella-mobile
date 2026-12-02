@@ -17,7 +17,20 @@ class MediaSyncTest {
         mtime: Long = 1000,
         folder: Long = 1,
         volume: String = "external_primary",
-    ) = ScannedMedia(id, volume, folder, "Camera", false, name, mtime, takenMillis = id * 1000, generation, size)
+        trashed: Boolean = false,
+    ) = ScannedMedia(
+        id,
+        volume,
+        folder,
+        "Camera",
+        false,
+        name,
+        mtime,
+        takenMillis = id * 1000,
+        generation,
+        size,
+        trashed = trashed,
+    )
 
     private fun sync(
         vararg items: ScannedMedia,
@@ -84,6 +97,17 @@ class MediaSyncTest {
         assertNull(record.contentHash)
         // Still the item first seen then, for a From now on rule.
         assertEquals(100_000L, record.firstSeenAt)
+    }
+
+    @Test
+    fun anItemMovedToTheTrashIsGoneAtOnce() {
+        sync(item(1), item(2))
+        // Within the day: a listing of what changed, which the trash changes.
+        sync(item(1), item(2, generation = 5, trashed = true), now = 100_100)
+        assertNull(store.find(2))
+        assertTrue(store.find(1) != null)
+        // And it is not listed again as changed.
+        assertEquals(5L, sync(item(1), now = 100_200))
     }
 
     @Test

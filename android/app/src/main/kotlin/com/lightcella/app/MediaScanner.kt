@@ -1,11 +1,13 @@
 package com.lightcella.app
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.storage.StorageManager
 import android.provider.MediaStore
@@ -88,8 +90,16 @@ class MediaScanner(
                 generation,
                 // "DCIM/Camera/" on Android 10+; the file's full path before.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.MediaColumns.RELATIVE_PATH else "_data",
-            )
-        // On Android 10+ MediaStore leaves out items still being written (a video being recorded) and trashed ones.
+            ) +
+                if (Build.VERSION.SDK_INT >=
+                    Build.VERSION_CODES.R
+                ) {
+                    arrayOf(MediaStore.MediaColumns.IS_TRASHED)
+                } else {
+                    emptyArray()
+                }
+        // On Android 10+ MediaStore leaves out items still being written (a video being recorded), and trashed ones
+        // unless asked for: on Android 11+ they are, since moving an item to the trash changes its generation.
         // By date, the second of the last listing again: an item written later in that second has the same date. A file
         // copied with its old modification date is found by when it was added.
         val changed =
@@ -110,7 +120,19 @@ class MediaScanner(
         val items = mutableListOf<ScannedMedia>()
         val now = System.currentTimeMillis() / 1000
         val uri = MediaStore.Files.getContentUri(volume)
-        context.contentResolver.query(uri, columns, selection, args, null)?.use { c ->
+        val cursor =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val query =
+                    Bundle().apply {
+                        putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+                        putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
+                        putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+                    }
+                context.contentResolver.query(uri, columns, query, null)
+            } else {
+                context.contentResolver.query(uri, columns, selection, args, null)
+            }
+        cursor?.use { c ->
             while (c.moveToNext()) {
                 val name = c.getString(1) ?: continue
                 val path = c.getString(10)
@@ -130,6 +152,7 @@ class MediaScanner(
                         generation = if (generations) c.getLong(9) else minOf(c.getLong(9), now),
                         scannedSize = c.getLong(2),
                         folderPath = path?.let(::folderPath),
+                        trashed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && c.getInt(11) == 1,
                     )
             }
         }
