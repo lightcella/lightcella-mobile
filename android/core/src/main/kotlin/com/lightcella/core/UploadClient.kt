@@ -581,27 +581,3 @@ class UploadClient(
         val STAGING_ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     }
 }
-
-/**
- * Makes [http]'s calls one at a time, as [UploadClient] does, so that another thread can end the one in flight with
- * [cancel]. A call made once [isStopped] returns true is cancelled before it starts, so a stop that falls between two
- * requests is not lost either. A cancelled call fails with an IOException.
- */
-class StoppableCalls(
-    private val http: Call.Factory,
-    private val isStopped: () -> Boolean,
-) : Call.Factory {
-    @Volatile
-    private var current: Call? = null
-
-    // Published before the stop is looked at: whoever stops sets it first and cancels after, so one side sees the other.
-    override fun newCall(request: Request): Call =
-        http.newCall(request).also {
-            current = it
-            if (isStopped()) it.cancel()
-        }
-
-    fun cancel() {
-        current?.cancel()
-    }
-}

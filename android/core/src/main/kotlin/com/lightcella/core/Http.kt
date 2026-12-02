@@ -6,7 +6,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import okhttp3.Call
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Response
 import java.util.concurrent.TimeUnit
 
@@ -51,3 +53,27 @@ internal fun JsonObject.string(key: String): String? = primitive(key)?.takeIf { 
 internal fun JsonObject.long(key: String): Long? = primitive(key)?.takeUnless { it.isString }?.longOrNull
 
 internal fun JsonObject.int(key: String): Int? = primitive(key)?.takeUnless { it.isString }?.intOrNull
+
+/**
+ * Makes [http]'s calls one at a time, as [UploadClient] does, so that another thread can end the one in flight with
+ * [cancel]. A call made once [isStopped] returns true is cancelled before it starts, so a stop that falls between two
+ * requests is not lost either. A cancelled call fails with an IOException.
+ */
+class StoppableCalls(
+    private val http: Call.Factory,
+    private val isStopped: () -> Boolean,
+) : Call.Factory {
+    @Volatile
+    private var current: Call? = null
+
+    // Published before the stop is looked at: whoever stops sets it first and cancels after, so one side sees the other.
+    override fun newCall(request: Request): Call =
+        http.newCall(request).also {
+            current = it
+            if (isStopped()) it.cancel()
+        }
+
+    fun cancel() {
+        current?.cancel()
+    }
+}
