@@ -4,8 +4,10 @@ import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Context
+import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.BatteryManager
 import android.os.Build
 import android.provider.MediaStore
 import androidx.work.BackoffPolicy
@@ -19,6 +21,9 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import java.util.concurrent.TimeUnit
+
+/** What a backup waiting in the queue waits for, for the home screen. */
+enum class WaitingFor { WIFI, NETWORK, CHARGING, BATTERY, NOTHING }
 
 /**
  * When backups run. Nothing runs while there is nothing to send:
@@ -231,6 +236,30 @@ object Scheduler {
             context.getSystemService(JobScheduler::class.java).schedule(job) == JobScheduler.RESULT_SUCCESS
         } catch (_: RuntimeException) {
             false
+        }
+    }
+
+    /** What [constraints] wait for now, as the phone stands: Android does not tell. Keep the two in step. */
+    fun waitingFor(app: LightcellaApp): WaitingFor {
+        val network = app.getSystemService(ConnectivityManager::class.java)
+        val caps = network.getNetworkCapabilities(network.activeNetwork)
+        val battery = app.getSystemService(BatteryManager::class.java)
+        val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        return when {
+            caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> WaitingFor.NETWORK
+
+            !app.status.useMobileData &&
+                !caps.hasCapability(
+                    NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+                )
+            -> WaitingFor.WIFI
+
+            app.status.onlyWhileCharging && !battery.isCharging -> WaitingFor.CHARGING
+
+            // WorkManager's "battery not low" is Android's own low-battery state, near 15 %.
+            level in 0..15 && !battery.isCharging -> WaitingFor.BATTERY
+
+            else -> WaitingFor.NOTHING
         }
     }
 

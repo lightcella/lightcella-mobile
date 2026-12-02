@@ -2,9 +2,6 @@ package com.lightcella.app.ui
 
 import android.app.Application
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +15,7 @@ import com.lightcella.app.LightcellaApp
 import com.lightcella.app.Problem
 import com.lightcella.app.Scheduler
 import com.lightcella.app.StopReason
+import com.lightcella.app.WaitingFor
 import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
@@ -35,7 +33,6 @@ import kotlinx.coroutines.withContext
 enum class Hint { LOCATION, BATTERY, UNUSED_APPS, AUTOSTART }
 
 /** What the next run waits for, when files are waiting and nothing runs. */
-enum class WaitingFor { WIFI, NETWORK, CHARGING, BATTERY, NOTHING }
 
 data class HomeState(
     val connection: Connection? = null,
@@ -124,7 +121,7 @@ class HomeViewModel(
                         app.store.notBackedUp(NOT_BACKED_UP_SHOWN),
                         app.store.notBackedUpCount(),
                         hints(app),
-                        waitingFor(),
+                        Scheduler.waitingFor(app),
                     )
                 }
             loadFolder()
@@ -186,30 +183,6 @@ class HomeViewModel(
         viewModelScope.launch {
             withContext(Dispatchers.IO) { Scheduler.resume(app) }
             refresh()
-        }
-    }
-
-    /** What the queue's constraints wait for now, as the phone stands. */
-    private fun waitingFor(): WaitingFor {
-        val network = app.getSystemService(ConnectivityManager::class.java)
-        val caps = network.getNetworkCapabilities(network.activeNetwork)
-        val battery = app.getSystemService(BatteryManager::class.java)
-        val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-        return when {
-            caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> WaitingFor.NETWORK
-
-            !app.status.useMobileData &&
-                !caps.hasCapability(
-                    NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
-                )
-            -> WaitingFor.WIFI
-
-            app.status.onlyWhileCharging && !battery.isCharging -> WaitingFor.CHARGING
-
-            // WorkManager's "battery not low" is Android's own low-battery state, near 15 %.
-            level in 0..15 && !battery.isCharging -> WaitingFor.BATTERY
-
-            else -> WaitingFor.NOTHING
         }
     }
 

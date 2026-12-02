@@ -46,6 +46,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.lightcella.app.Backup
 import com.lightcella.app.Problem
 import com.lightcella.app.StopReason
+import com.lightcella.app.WaitingFor
 import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
 import kotlinx.coroutines.delay
