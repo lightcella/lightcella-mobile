@@ -115,6 +115,11 @@ class ConnectViewModel(
     @Volatile
     private var tlsSeen = false
 
+    /** On the main thread, after a request: a server seen speaking TLS stays known for it across a process death. */
+    private fun keepTlsSeen() {
+        if (tlsSeen) httpsKnown = true
+    }
+
     init {
         if (_state.value.step == Step.WAITING) poll()
     }
@@ -186,9 +191,9 @@ class ConnectViewModel(
                     val claim =
                         withContext(Dispatchers.IO) {
                             if (!client.isLightcella()) throw PairingException.CannotPair("Not a Lightcella server")
-                            if (server.isHttps) httpsKnown = true
                             client.claim(code, name)
                         }
+                    keepTlsSeen()
                     saved[PAIRING_ID] = claim.pairingId
                     saved[POLL_SECRET] = claim.pollSecret
                     saved[CHECK] = claim.check
@@ -343,6 +348,7 @@ class ConnectViewModel(
         e: IOException,
         server: HttpUrl,
     ) {
+        keepTlsSeen()
         val chain = generateSequence(e as Throwable) { it.cause }
         // A name that does not match is a certificate error too, though not a failed handshake.
         val certificate =
