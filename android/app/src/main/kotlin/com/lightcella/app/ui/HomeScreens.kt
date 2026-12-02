@@ -281,10 +281,7 @@ fun HomeContent(
             onDismissRequest = { confirmWithoutLocation = false },
             title = { Text("Back up without location?") },
             text = {
-                Text(
-                    "Photos are sent without where they were taken. If you allow location later, " +
-                        "they are sent again with it.",
-                )
+                Text("Photos are sent without where they were taken.")
             },
             confirmButton = {
                 DialogButton("Back up without") {
