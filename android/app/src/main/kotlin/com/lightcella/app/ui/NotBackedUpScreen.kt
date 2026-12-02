@@ -53,9 +53,8 @@ fun NotBackedUpContent(
                         }
                     }.toTypedArray(),
             )
-            val more =
-                (state.counts[BackupState.FAILED] ?: 0) + (state.counts[BackupState.BLOCKED] ?: 0) - NOT_BACKED_UP_SHOWN
-            if (state.notBackedUp.size >= NOT_BACKED_UP_SHOWN && more > 0) Muted("And ${Words.count(more)} more.")
+            val more = state.notBackedUpTotal - state.notBackedUp.size
+            if (more > 0) Muted("And ${Words.count(more)} more.")
         }
     }
 }

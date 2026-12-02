@@ -52,6 +52,8 @@ data class HomeState(
     val rules: Map<Long, FolderRule> = emptyMap(),
     val defaultRule: FolderRule = FolderRule.Off,
     val notBackedUp: List<BackupRecord> = emptyList(),
+    /** All of them, of which [notBackedUp] holds the first [NOT_BACKED_UP_SHOWN]. */
+    val notBackedUpTotal: Int = 0,
     val useMobileData: Boolean = false,
     val onlyWhileCharging: Boolean = false,
     val paused: Boolean = false,
@@ -120,7 +122,8 @@ class HomeViewModel(
                         app.store.folders(),
                         app.store.rules(),
                         app.store.defaultRule(),
-                        app.store.notBackedUp(),
+                        app.store.notBackedUp(NOT_BACKED_UP_SHOWN),
+                        app.store.notBackedUpCount(),
                         hints(app),
                         waitingFor(),
                     )
@@ -139,6 +142,7 @@ class HomeViewModel(
                     rules = loaded.rules,
                     defaultRule = loaded.defaultRule,
                     notBackedUp = loaded.notBackedUp,
+                    notBackedUpTotal = loaded.notBackedUpTotal,
                     useMobileData = app.status.useMobileData,
                     onlyWhileCharging = app.status.onlyWhileCharging,
                     paused = app.status.paused,
@@ -159,10 +163,16 @@ class HomeViewModel(
         if (progress == sentReadAt) return
         sentReadAt = progress
         viewModelScope.launch {
-            val (counts, folders, notBackedUp) =
-                withContext(Dispatchers.IO) { Triple(app.store.counts(), app.store.folders(), app.store.notBackedUp()) }
+            val read: (HomeState) -> HomeState =
+                withContext(Dispatchers.IO) {
+                    val counts = app.store.counts()
+                    val folders = app.store.folders()
+                    val notBackedUp = app.store.notBackedUp(NOT_BACKED_UP_SHOWN)
+                    val total = app.store.notBackedUpCount();
+                    { it.copy(counts = counts, folders = folders, notBackedUp = notBackedUp, notBackedUpTotal = total) }
+                }
             loadFolder()
-            _state.update { it.copy(counts = counts, folders = folders, notBackedUp = notBackedUp) }
+            _state.update(read)
         }
     }
 
@@ -211,6 +221,7 @@ class HomeViewModel(
         val rules: Map<Long, FolderRule>,
         val defaultRule: FolderRule,
         val notBackedUp: List<BackupRecord>,
+        val notBackedUpTotal: Int,
         val hints: List<Hint>,
         val waitingFor: WaitingFor,
     )

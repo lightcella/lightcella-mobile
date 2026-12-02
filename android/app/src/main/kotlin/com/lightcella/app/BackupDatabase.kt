@@ -333,16 +333,13 @@ class BackupDatabase(
         }
 
     /** The records not backed up, and why: failed, blocked, or waiting with an error. */
-    fun notBackedUp(limit: Int = 200): List<BackupRecord> =
-        query(
-            "state IN (?, ?) OR (state = ? AND error IS NOT NULL)",
-            arrayOf(
-                BackupState.FAILED.code.toString(),
-                BackupState.BLOCKED.code.toString(),
-                BackupState.PENDING.code.toString(),
-            ),
-            limit,
-        )
+    fun notBackedUp(limit: Int): List<BackupRecord> = query(NOT_BACKED_UP, notBackedUpArgs, limit)
+
+    /** How many [notBackedUp] would list without a limit. */
+    fun notBackedUpCount(): Int =
+        readableDatabase
+            .rawQuery("SELECT COUNT(*) FROM records WHERE $NOT_BACKED_UP", notBackedUpArgs)
+            .use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
     fun folders(): List<Folder> =
         readableDatabase
@@ -528,6 +525,15 @@ class BackupDatabase(
         }
 
     private companion object {
+        /** Failed, deleted in the web app, or waiting after a try that did not get it there. */
+        const val NOT_BACKED_UP = "state IN (?, ?) OR (state = ? AND error IS NOT NULL)"
+        val notBackedUpArgs =
+            arrayOf(
+                BackupState.FAILED,
+                BackupState.BLOCKED,
+                BackupState.PENDING,
+            ).map { it.code.toString() }.toTypedArray()
+
         /** The phone's own storage: "external_primary" on Android 10+, "external" before. */
         val PRIMARY_VOLUMES = setOf("external_primary", MediaScanner.LEGACY_VOLUME)
     }
