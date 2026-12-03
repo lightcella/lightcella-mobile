@@ -35,7 +35,7 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             echo android=true >> "$GITHUB_OUTPUT"
-          elif git diff --name-only "$BASE...$HEAD" | grep -qE '^(android|testdata|scripts|\.github/workflows)/'; then
+          elif git diff --name-only "$BASE...$HEAD" | grep -qE '^(android|testdata|\.github/workflows)/'; then
             echo android=true >> "$GITHUB_OUTPUT"
           else
             echo android=false >> "$GITHUB_OUTPUT"

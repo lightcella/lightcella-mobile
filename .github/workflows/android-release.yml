@@ -19,6 +19,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Check the tag names the app's version
+        run: |
+          VERSION=$(sed -nE 's/^ *versionName = "(.*)"$/\1/p' app/build.gradle.kts)
+          if [ "android-v$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "The tag is $GITHUB_REF_NAME but versionName is $VERSION"
+            exit 1
+          fi
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
