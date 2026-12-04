@@ -11,6 +11,7 @@ import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -67,6 +68,7 @@ import com.lightcella.app.ui.common.Tone
 import com.lightcella.app.ui.common.Words
 import com.lightcella.app.ui.common.ago
 import com.lightcella.app.ui.common.appSettings
+import com.lightcella.app.ui.common.appVersion
 import com.lightcella.app.ui.common.openAppSettings
 import com.lightcella.app.ui.common.openWebApp
 import com.lightcella.core.BackupState
@@ -420,7 +422,7 @@ private fun homeStatus(
                     } else {
                         ""
                     },
-                details = problemDetails(problem),
+                details = problemDetails(problem, state.serverVersion),
                 action =
                     when (problem) {
                         Problem.DISCONNECTED, Problem.EXPIRED -> Action.RECONNECT
@@ -543,26 +545,51 @@ private fun shortProblem(problem: Problem): String =
         Problem.PAUSED -> stringResource(R.string.problem_short_paused)
         Problem.FULL -> stringResource(R.string.problem_short_full)
         Problem.UNSUPPORTED -> stringResource(R.string.problem_short_unsupported)
+        Problem.APP_BEHIND -> stringResource(R.string.problem_short_app_behind)
+        Problem.SERVER_BEHIND -> stringResource(R.string.problem_short_server_behind)
         Problem.STOPPED_BY_SYSTEM -> stringResource(R.string.problem_short_stopped_by_system)
     }
 
-/** What the (i) of a problem says: where to fix it. */
+/** What the (i) of a problem says: where to fix it, and for a mismatch the versions of both sides. */
 @Composable
-private fun problemDetails(problem: Problem): String =
-    stringResource(
-        when (problem) {
-            Problem.DISCONNECTED -> R.string.problem_details_disconnected
-            Problem.EXPIRED -> R.string.problem_details_expired
-            Problem.NOT_PERMITTED -> R.string.problem_details_not_permitted
-            Problem.NO_PERMISSION -> R.string.problem_details_no_permission
-            Problem.NO_LOCATION -> R.string.problem_details_no_location
-            Problem.NO_FOLDER -> R.string.problem_details_no_folder
-            Problem.PAUSED -> R.string.problem_details_paused
-            Problem.FULL -> R.string.problem_details_full
-            Problem.UNSUPPORTED -> R.string.problem_details_unsupported
-            Problem.STOPPED_BY_SYSTEM -> R.string.problem_details_stopped_by_system
-        },
-    )
+private fun problemDetails(
+    problem: Problem,
+    serverVersion: String?,
+): String {
+    val app = appVersion(LocalContext.current)
+    return when (problem) {
+        Problem.APP_BEHIND -> {
+            serverVersion?.let { stringResource(R.string.problem_details_app_behind_seen, app, it) }
+                ?: stringResource(R.string.problem_details_app_behind, app)
+        }
+
+        Problem.SERVER_BEHIND -> {
+            serverVersion?.let { stringResource(R.string.problem_details_server_behind_seen, it) }
+                ?: stringResource(R.string.problem_details_server_behind)
+        }
+
+        else -> {
+            stringResource(detailsRes(problem))
+        }
+    }
+}
+
+@StringRes
+private fun detailsRes(problem: Problem): Int =
+    when (problem) {
+        Problem.DISCONNECTED -> R.string.problem_details_disconnected
+        Problem.EXPIRED -> R.string.problem_details_expired
+        Problem.NOT_PERMITTED -> R.string.problem_details_not_permitted
+        Problem.NO_PERMISSION -> R.string.problem_details_no_permission
+        Problem.NO_LOCATION -> R.string.problem_details_no_location
+        Problem.NO_FOLDER -> R.string.problem_details_no_folder
+        Problem.PAUSED -> R.string.problem_details_paused
+        Problem.FULL -> R.string.problem_details_full
+        Problem.UNSUPPORTED -> R.string.problem_details_unsupported
+        Problem.APP_BEHIND -> R.string.problem_details_app_behind
+        Problem.SERVER_BEHIND -> R.string.problem_details_server_behind
+        Problem.STOPPED_BY_SYSTEM -> R.string.problem_details_stopped_by_system
+    }
 
 /** When the waiting files go, and why not now; with details for an (i), if any. */
 @Composable

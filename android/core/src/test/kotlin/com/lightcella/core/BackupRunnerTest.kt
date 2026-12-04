@@ -78,7 +78,7 @@ class BackupRunnerTest {
             statuses.joinToString(",", """{"results":{""", "}}") { (id, s) -> """"${hashOf(id)}":{"status":"$s"}""" },
         )
 
-    private fun connected() = respond(200, """{"api_contract":1}""")
+    private fun connected() = respond(200, """{"api_contract":{"min":1,"max":1}}""")
 
     private fun state(id: Long) = store.find(id)!!.state
 

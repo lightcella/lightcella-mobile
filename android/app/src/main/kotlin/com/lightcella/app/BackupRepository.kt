@@ -93,6 +93,7 @@ class BackupRepository(
                     counts = loaded.counts,
                     lastBackupAt = app.status.lastBackupAt,
                     problem = app.status.problem,
+                    serverVersion = app.status.serverVersion,
                     stopReason = app.status.lastStopReason,
                     hints = loaded.hints,
                     folders = loaded.folders,

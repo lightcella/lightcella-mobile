@@ -72,6 +72,11 @@ class Status(
         get() = prefs.getLong("alive_at", 0)
         set(value) = prefs.edit { putLong("alive_at", value) }
 
+    /** The server's version at its last answer to a run, for when it cannot be asked: null before the first. */
+    var serverVersion: String?
+        get() = prefs.getString("server_version", null)
+        set(value) = prefs.edit { putString("server_version", value) }
+
     /** Why the last run stopped before its end; null when it did not, or the app or the user stopped it. */
     var lastStopReason: StopReason?
         get() = prefs.getString("stop_reason", null)?.let { name -> StopReason.entries.firstOrNull { it.name == name } }

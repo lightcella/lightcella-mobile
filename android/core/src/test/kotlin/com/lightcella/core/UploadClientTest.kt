@@ -94,7 +94,7 @@ class UploadClientTest {
 
     @Test
     fun connectReadsTheServerLimits() {
-        respond(200, """{"api_contract":1,"needs_setup":false}""")
+        respond(200, """{"api_contract":{"min":1,"max":1},"needs_setup":false}""")
         respond(200, capabilities)
         val info = client.connect()
         assertEquals(10485760L, info.maxSingleRequestSize)
@@ -124,12 +124,46 @@ class UploadClientTest {
     }
 
     @Test
+    fun connectTellsWhichSideIsBehind() {
+        respond(200, """{"api_contract":{"min":2,"max":3}}""")
+        assertThrows<UploadException.AppBehind> { client.connect() }
+        respond(200, """{"api_contract":{"min":0,"max":0}}""")
+        assertThrows<UploadException.UnsupportedServer> { client.connect() }
+        // An old server's single number is no range.
+        respond(200, """{"api_contract":1}""")
+        assertThrows<UploadException.UnsupportedServer> { client.connect() }
+        respond(200, """{"api_contract":{"min":3,"max":2}}""")
+        assertThrows<UploadException.UnsupportedServer> { client.connect() }
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test
+    fun aRangeBelowTheAppsIsAServerBehind() {
+        respond(200, """{"api_contract":{"min":1,"max":2}}""")
+        val call =
+            okhttp3.OkHttpClient().newCall(
+                okhttp3.Request
+                    .Builder()
+                    .url(server.url("/"))
+                    .build(),
+            )
+        assertEquals(Contract.SERVER_BEHIND, call.execute().use { it.contract(app = 3..4) })
+    }
+
+    @Test
+    fun connectSpeaksAnyRangeThatHoldsItsContract() {
+        respond(200, """{"api_contract":{"min":1,"max":4}}""")
+        respond(200, capabilities)
+        client.connect()
+    }
+
+    @Test
     fun connectRefusesAServerWithAnotherHashOrNoLimits() {
         for (changed in listOf(
             capabilities.replace("\"leaf_size\":4194304", "\"leaf_size\":1048576"),
             capabilities.replace("\"check_max_hashes\":1000", "\"check_max_hashes\":0"),
         )) {
-            respond(200, """{"api_contract":1}""")
+            respond(200, """{"api_contract":{"min":1,"max":1}}""")
             respond(200, changed)
             assertThrows<UploadException.UnsupportedServer> { client.connect() }
         }

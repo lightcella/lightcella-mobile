@@ -54,8 +54,8 @@ server whether it can pair; it tries.
   server's alphabet before anything is sent.
 - **Confirm.** Shows the server as the app will reach it (`HttpUrl.host`, so an international look-alike shows as
   `xn--...`, and the port if not the default) and an editable name, prefilled with the phone model, cut to 64 bytes,
-  without control or direction characters. The app first calls `GET /api/v1/auth/status`; no `api_contract` means
-  not a Lightcella server. Then it claims the code.
+  without control or direction characters. The app first calls `GET /api/v1/auth/status` (see API contracts below).
+  Then it claims the code.
   - 404 `unknown_code`: back to the code with "This code is wrong or has expired." The (i) says to decline any
     request the web app now shows, since someone else may have claimed the code.
   - 429: wait `Retry-After`, at most 60 s.
@@ -146,6 +146,13 @@ server whether it can pair; it tries.
 - Clients that carry a credential do not follow redirects. JSON answers are read up to 64 KiB. Capability values
   that are missing or not positive mean an unsupported server; large ones are clamped. A `staging_id` must be a
   lowercase UUID, as the server makes them. Screens show the app's own messages, not the server's text.
+- API contracts. `auth/status` names the range of contracts the server serves, `api_contract: {min, max}`; the app
+  has its own range (1..1 today). Ranges that meet: go on. A server whose min is above the app's max: "Update this
+  app". A server whose max is below the app's min: "Update the server". No range: not a Lightcella server. A server
+  raises its max when it breaks the API and serves the old contract beside the new one for a while; the app raises
+  its min when it drops an old one. Additive changes (fields, codes, formats) keep the contract: the app ignores what
+  it does not know. Each run keeps the server version from `capabilities`, shown in Settings and, as the last one
+  seen, in a mismatch, since `auth/status` does not publish it.
 
 ### 6. When it runs
 

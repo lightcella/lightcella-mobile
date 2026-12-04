@@ -11,6 +11,7 @@ import com.lightcella.app.LightcellaApp
 import com.lightcella.app.R
 import com.lightcella.app.data.Connection
 import com.lightcella.app.work.Connections
+import com.lightcella.core.Contract
 import com.lightcella.core.DeviceName
 import com.lightcella.core.DevicePassword
 import com.lightcella.core.PairingClient
@@ -198,7 +199,21 @@ class ConnectViewModel(
                 try {
                     val claim =
                         withContext(io) {
-                            if (!client.isLightcella()) throw PairingException.CannotPair("Not a Lightcella server")
+                            when (client.contract()) {
+                                Contract.SHARED -> {}
+
+                                Contract.APP_BEHIND -> {
+                                    throw UploadException.AppBehind()
+                                }
+
+                                Contract.SERVER_BEHIND -> {
+                                    throw UploadException.ServerBehind()
+                                }
+
+                                Contract.NONE -> {
+                                    throw PairingException.CannotPair("Not a Lightcella server")
+                                }
+                            }
                             client.claim(code, name)
                         }
                     keepTlsSeen()
@@ -211,6 +226,10 @@ class ConnectViewModel(
                     _state.value =
                         _state.value.copy(step = Step.WAITING, check = claim.check, busy = false, error = null)
                     poll()
+                } catch (_: UploadException.AppBehind) {
+                    fail(R.string.connect_app_behind)
+                } catch (_: UploadException.ServerBehind) {
+                    fail(R.string.connect_server_behind)
                 } catch (_: PairingException.UnknownCode) {
                     go(Step.CODE)
                     _state.value = _state.value.copy(typedAddress = ServerAddress.shown(server), typedCode = code)
@@ -302,6 +321,10 @@ class ConnectViewModel(
                     fail(R.string.connect_password_refused)
                 } catch (_: UploadException.NotPermitted) {
                     fail(R.string.connect_cannot_upload)
+                } catch (_: UploadException.AppBehind) {
+                    fail(R.string.connect_app_behind)
+                } catch (_: UploadException.ServerBehind) {
+                    fail(R.string.connect_server_behind)
                 } catch (_: UploadException) {
                     fail(R.string.connect_not_supported)
                 } catch (e: IOException) {

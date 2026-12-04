@@ -71,6 +71,8 @@
     <string name="problem_short_paused">Paused in the web app</string>
     <string name="problem_short_full">Server full</string>
     <string name="problem_short_unsupported">Server not supported</string>
+    <string name="problem_short_app_behind">Update this app</string>
+    <string name="problem_short_server_behind">Update the server</string>
     <string name="problem_short_stopped_by_system">Blocked by Android</string>
     <string name="problem_details_disconnected">Its device password was deleted, or the account was turned off.</string>
     <string name="problem_details_expired">Connect again to get a new device password.</string>
@@ -81,6 +83,10 @@
     <string name="problem_details_paused">The server\'s owner paused uploads for this account.</string>
     <string name="problem_details_full">Free some space on the server, then tap Try again.</string>
     <string name="problem_details_unsupported">Update the Lightcella app, or the server.</string>
+    <string name="problem_details_app_behind">The server needs a newer Lightcella app than %1$s.</string>
+    <string name="problem_details_app_behind_seen">The server needs a newer Lightcella app than %1$s. Last seen on the server: Lightcella %2$s.</string>
+    <string name="problem_details_server_behind">This app needs a newer Lightcella server.</string>
+    <string name="problem_details_server_behind_seen">This app needs a newer Lightcella server than %1$s, the one last seen.</string>
     <string name="problem_details_stopped_by_system">Let Lightcella run in the background in the phone\'s settings.</string>
 
     <string name="home_goes_wifi">Backs up on Wi-Fi</string>
@@ -189,6 +195,7 @@
     <string name="settings_charging_line">Saves battery</string>
     <string name="settings_disconnect">Disconnect this phone</string>
     <string name="settings_version">Lightcella %1$s</string>
+    <string name="settings_versions">App %1$s · server %2$s</string>
     <string name="settings_licences">Licences</string>
     <string name="settings_disconnect_title">Disconnect this phone?</string>
     <string name="settings_disconnect_text">Backups stop and this phone forgets its folder choices. Nothing is deleted on the server. Delete this phone\'s device password in the web app too.</string>
@@ -222,6 +229,8 @@
     <string name="connect_password_refused">This password is wrong, expired or deleted.</string>
     <string name="connect_cannot_upload">This account cannot upload.</string>
     <string name="connect_not_supported">This is not a Lightcella server, or not a supported one.</string>
+    <string name="connect_app_behind">This server needs a newer Lightcella app.</string>
+    <string name="connect_server_behind">This app needs a newer Lightcella server.</string>
     <string name="connect_not_saved">The connection could not be saved. Try again.</string>
     <string name="connect_certificate">The server\'s certificate is not trusted.</string>
     <string name="connect_not_found">Server not found. Check the address.</string>
@@ -280,6 +289,8 @@
     <string name="problem_paused">Uploads are paused in the web app.</string>
     <string name="problem_full">The server is full.</string>
     <string name="problem_unsupported">This server is not supported.</string>
+    <string name="problem_app_behind">The server needs a newer Lightcella app.</string>
+    <string name="problem_server_behind">This app needs a newer Lightcella server.</string>
     <string name="problem_stopped_by_system">Android has not let Lightcella run for 15 days.</string>
 
     <string name="notification_channel_needs_you">Backup needs you</string>

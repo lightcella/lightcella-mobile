@@ -36,8 +36,14 @@ enum class Problem(
 
     FULL(false),
 
-    /** Not a Lightcella server any more, or one this app no longer speaks to. */
+    /** Not a Lightcella server any more, or one whose upload API this app does not speak. */
     UNSUPPORTED(false),
+
+    /** The server speaks only API contracts newer than this app's. */
+    APP_BEHIND(false),
+
+    /** The server speaks only API contracts older than this app's. */
+    SERVER_BEHIND(false),
 
     /** The weekly job has not run for 15 days: the system or a battery saver stops the app. */
     STOPPED_BY_SYSTEM(false),
@@ -57,6 +63,8 @@ object Messages {
             Problem.PAUSED -> R.string.problem_paused
             Problem.FULL -> R.string.problem_full
             Problem.UNSUPPORTED -> R.string.problem_unsupported
+            Problem.APP_BEHIND -> R.string.problem_app_behind
+            Problem.SERVER_BEHIND -> R.string.problem_server_behind
             Problem.STOPPED_BY_SYSTEM -> R.string.problem_stopped_by_system
         }
 }

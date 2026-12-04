@@ -27,6 +27,8 @@ data class AppState(
     /** The run's files done and found waiting; null while it looks for new photos. */
     val progress: BackupRunner.Progress? = null,
     val problem: Problem? = null,
+    /** The server's version at the last run that reached it; null before one did. */
+    val serverVersion: String? = null,
     val stopReason: StopReason? = null,
     val hints: List<Hint> = emptyList(),
     val folders: List<Folder> = emptyList(),

@@ -33,8 +33,8 @@ class ServerInfo(
         private val MEDIA_KINDS = listOf("image", "raw", "video")
 
         /**
-         * Null when [json] lacks a limit, has one that is not positive, or names a hash this app lacks. The API version
-         * is `api_contract` in `auth/status`, checked before ([UploadClient.connect]).
+         * Null when [json] lacks a limit, has one that is not positive, or names a hash this app lacks. The API contract
+         * is in `auth/status`, checked before ([UploadClient.connect]).
          */
         fun parse(json: JsonObject): ServerInfo? {
             val hash = json.obj("content_hash") ?: return null

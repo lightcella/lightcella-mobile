@@ -30,15 +30,42 @@ fun lightcellaHttpClient(): OkHttpClient.Builder =
 /** Larger answers are not the server's: none of its JSON answers to this app comes near it. */
 internal const val MAX_JSON_BYTES = 64 * 1024L
 
-/** The public path where a Lightcella server says which API contract it keeps. */
+/** The public path where a Lightcella server says which API contracts it serves. */
 internal const val AUTH_STATUS = "auth/status"
 
-/** Whether this answer to [AUTH_STATUS] is one of a Lightcella server this app speaks to. */
-internal fun Response.isLightcellaStatus(): Boolean =
-    isSuccessful && (jsonObject()?.int("api_contract") ?: 0) >= API_CONTRACT
+/** How this app and a server's API contracts meet, read from its answer to [AUTH_STATUS]. */
+enum class Contract {
+    /** The app speaks one of the contracts the server serves. */
+    SHARED,
 
-/** The API contract this app was written for: the server's own number, raised when it breaks the API. */
-private const val API_CONTRACT = 1
+    /** The server serves only contracts newer than the app's. */
+    APP_BEHIND,
+
+    /** The server serves only contracts older than the app's. */
+    SERVER_BEHIND,
+
+    /** No contract range: not a Lightcella server. */
+    NONE,
+}
+
+/**
+ * The contracts this app speaks. A server raises its own max when it breaks the API, and serves the old contract
+ * beside the new one for a while; this app raises its min when it drops the code for an old one.
+ */
+private val APP_CONTRACTS = 1..1
+
+internal fun Response.contract(app: IntRange = APP_CONTRACTS): Contract {
+    if (!isSuccessful) return Contract.NONE
+    val range = jsonObject()?.obj("api_contract") ?: return Contract.NONE
+    val min = range.int("min") ?: return Contract.NONE
+    val max = range.int("max") ?: return Contract.NONE
+    return when {
+        min < 1 || max < min -> Contract.NONE
+        app.last < min -> Contract.APP_BEHIND
+        app.first > max -> Contract.SERVER_BEHIND
+        else -> Contract.SHARED
+    }
+}
 
 /** The body as a JSON object; null when it is not one or is over [MAX_JSON_BYTES]. Consumes the body. */
 internal fun Response.jsonObject(): JsonObject? {

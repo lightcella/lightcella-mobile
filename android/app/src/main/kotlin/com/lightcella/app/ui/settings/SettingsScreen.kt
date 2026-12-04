@@ -31,6 +31,7 @@ import com.lightcella.app.ui.common.SecondaryButton
 import com.lightcella.app.ui.common.SectionLabel
 import com.lightcella.app.ui.common.SwitchRow
 import com.lightcella.app.ui.common.Words
+import com.lightcella.app.ui.common.appVersion
 import com.lightcella.app.ui.common.openWebApp
 import com.lightcella.core.ServerAddress
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -51,7 +52,7 @@ fun SettingsScreen(
         onCharging = model::setOnlyWhileCharging,
         onDisconnect = { model.disconnect(onDisconnected) },
         onWebApp = { state.connection?.let { openWebApp(context, it.server) } },
-        version = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "",
+        version = appVersion(context),
     )
 }
 
@@ -106,7 +107,10 @@ fun SettingsContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
-                Muted(stringResource(R.string.settings_version, version))
+                Muted(
+                    state.serverVersion?.let { stringResource(R.string.settings_versions, version, it) }
+                        ?: stringResource(R.string.settings_version, version),
+                )
                 DialogButton(
                     stringResource(R.string.settings_licences),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

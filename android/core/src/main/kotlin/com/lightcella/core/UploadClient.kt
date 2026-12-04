@@ -81,6 +81,12 @@ sealed class UploadException(
         message: String,
     ) : UploadException(message)
 
+    /** The server serves only API contracts newer than this app's: the app needs an update. */
+    class AppBehind : UploadException("The server needs a newer app")
+
+    /** The server serves only API contracts older than this app's: the server needs an update. */
+    class ServerBehind : UploadException("The app needs a newer server")
+
     /** Still busy (503 with Retry-After, or 429) after the client's own waits. */
     class Busy : UploadException("Server busy")
 
@@ -155,7 +161,21 @@ class UploadClient(
                     "Not a Lightcella server (${response.code})",
                 )
             }
-            if (!response.isLightcellaStatus()) throw UploadException.UnsupportedServer("Not a Lightcella server")
+            when (response.contract()) {
+                Contract.SHARED -> {}
+
+                Contract.APP_BEHIND -> {
+                    throw UploadException.AppBehind()
+                }
+
+                Contract.SERVER_BEHIND -> {
+                    throw UploadException.ServerBehind()
+                }
+
+                Contract.NONE -> {
+                    throw UploadException.UnsupportedServer("Not a Lightcella server")
+                }
+            }
         }
 
         val json =

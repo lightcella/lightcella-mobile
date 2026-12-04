@@ -183,6 +183,7 @@ object Backup {
         return try {
             // The server first: a run where it cannot be reached costs one request, not a scan.
             val info = client.connect()
+            status.serverVersion = info.serverVersion.ifEmpty { null }
             scanner.sync(store, now / 1000)
             val finished = runner.run(info, recheckBlocked = stop.manual)
             status.setProblem(null, now)
@@ -223,6 +224,14 @@ object Backup {
 
                 is UploadException.UnsupportedServer -> {
                     problem(app, Problem.UNSUPPORTED)
+                }
+
+                is UploadException.AppBehind -> {
+                    problem(app, Problem.APP_BEHIND)
+                }
+
+                is UploadException.ServerBehind -> {
+                    problem(app, Problem.SERVER_BEHIND)
                 }
 
                 is UploadException.DestinationUnavailable -> {

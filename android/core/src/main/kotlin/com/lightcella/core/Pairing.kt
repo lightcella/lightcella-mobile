@@ -130,11 +130,11 @@ class PairingClient(
     private val http: Call.Factory,
 ) {
     /**
-     * Whether a Lightcella server answers at the address: its public status names an API contract. Asked before a
-     * claim, so a wrong address is told apart from a wrong code. Throws IOException when nothing answers.
+     * How the contracts of the server at the address meet this app's. Asked before a claim, so a wrong address is told
+     * apart from a wrong code. Throws IOException when nothing answers.
      */
-    fun isLightcella(): Boolean =
-        http.newCall(Request.Builder().url(url(AUTH_STATUS)).build()).execute().use { it.isLightcellaStatus() }
+    fun contract(): Contract =
+        http.newCall(Request.Builder().url(url(AUTH_STATUS)).build()).execute().use { it.contract() }
 
     /** Claims [code] for a phone called [name]. Throws [PairingException], or IOException when unreachable. */
     fun claim(
