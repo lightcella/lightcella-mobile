@@ -61,7 +61,12 @@ class PairingLink(
 object DeviceName {
     /** The name the server will take: trimmed, without control or direction characters, at most 64 bytes of UTF-8. */
     fun clean(input: String): String {
-        val plain = input.filterNot { it.isISOControl() || it in INVISIBLE || it in '‪'..'‮' || it in '⁠'..'⁯' }.trim()
+        val plain =
+            input
+                .filterNot {
+                    it.isISOControl() || it in INVISIBLE || it in '\u202A'..'\u202E' ||
+                        it in '\u2060'..'\u206F'
+                }.trim()
         var end = plain.length
         while (plain.substring(0, end).toByteArray(Charsets.UTF_8).size > 64) {
             end--
@@ -71,7 +76,8 @@ object DeviceName {
         return plain.substring(0, end).trim()
     }
 
-    private const val INVISIBLE = "؜​‎‏­  ᠎ㅤﾠ￹￺￻﻿"
+    // Escaped: tools that rewrite the file may drop invisible characters, a byte order mark first.
+    private const val INVISIBLE = "\u061C\u200B\u200E\u200F\u00AD\u2028\u2029\u180E\u3164\uFFA0\uFFF9\uFFFA\uFFFB\uFEFF"
 }
 
 /** The answers of the pairing API (server/libs/app/src/controllers/PairingController.cpp). */

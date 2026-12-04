@@ -81,7 +81,7 @@ class PairingTest {
 
     @Test
     fun makesANameTheServerTakes() {
-        assertEquals("Pixel 9", DeviceName.clean(" Pixel​ 9‮ "))
+        assertEquals("Pixel 9", DeviceName.clean(" Pixel\u200B 9\u202E "))
         // The server refuses a byte order mark too.
         assertEquals("Pixel 9", DeviceName.clean("\uFEFFPixel 9"))
         val long = DeviceName.clean("é".repeat(40))
