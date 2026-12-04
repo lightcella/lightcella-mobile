@@ -15,8 +15,9 @@ import com.lightcella.app.data.Messages
 import com.lightcella.app.data.Problem
 
 /**
- * One channel for what needs the user, one notification at a time, gone once the cause is. Never for a lost network,
- * a busy server or one refused file: those fix themselves or show on the home screen.
+ * One channel for what needs the user, one notification at a time, gone once the cause is. Each problem is posted
+ * once ([com.lightcella.app.data.Status.setProblem]): the home screen keeps showing it. Never for a lost network, a
+ * busy server or one refused file: those fix themselves or show on the home screen.
  */
 object Notifications {
     private const val NEEDS_YOU = "backup_needs_you"
@@ -44,22 +45,25 @@ object Notifications {
         )
     }
 
-    /** Shows what [problem] needs, or removes the notification when there is none or it has not lasted long enough. */
+    /**
+     * Shows what [problem] needs, or removes the notification when there is none or it has not lasted long enough.
+     * True when it was shown.
+     */
     fun update(
         context: Context,
         problem: Problem?,
         since: Long,
         now: Long,
-    ) {
+    ): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (problem == null || (!problem.fixedOnPhone && now - since < DAY_MILLIS)) {
             manager.cancel(NEEDS_YOU_ID)
-            return
+            return false
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            return
+            return false
         }
         manager.notify(
             NEEDS_YOU_ID,
@@ -70,9 +74,9 @@ object Notifications {
                 .setContentText(context.getString(Messages.problem(problem)))
                 .setContentIntent(openApp(context))
                 .setAutoCancel(true)
-                .setOnlyAlertOnce(true)
                 .build(),
         )
+        return true
     }
 
     fun progress(context: Context): Notification =

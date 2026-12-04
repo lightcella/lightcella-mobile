@@ -57,8 +57,11 @@ enum class StopReason {
 /** What the screens show and the notifications say, kept across runs. */
 class Status(
     context: Context,
-    /** Shows or removes the notification of a problem: (problem, since, now). */
-    private val notify: (Problem?, Long, Long) -> Unit,
+    /**
+     * Shows or removes the notification of a problem: (problem, since, now). True when it was shown; false when it was
+     * removed, or is not due yet.
+     */
+    private val notify: (Problem?, Long, Long) -> Boolean,
 ) {
     private val prefs = context.getSharedPreferences("status", Context.MODE_PRIVATE)
 
@@ -91,7 +94,7 @@ class Status(
 
     /**
      * Records [problem], keeping the time it started when it is the same one, else [since], and shows or removes the
-     * notification for it as of [now].
+     * notification for it as of [now]. A problem is shown once: dismissed, it stays so until it ends or another starts.
      */
     fun setProblem(
         problem: Problem?,
@@ -104,7 +107,14 @@ class Status(
                 putLong("problem_since", since)
             }
         }
-        notify(problem, problemSince, now)
+        if (problem == null) {
+            notify(null, 0, now)
+            prefs.edit { remove("notified") }
+            return
+        }
+        val notice = "${problem.name} $problemSince"
+        if (prefs.getString("notified", null) == notice) return
+        if (notify(problem, problemSince, now)) prefs.edit { putString("notified", notice) }
     }
 
     /** A photo changed while a run was going, after its scan: run once more when it ends. */
