@@ -230,7 +230,7 @@ class UploadClient(
 
     /**
      * Sends [source], unmodified. A file over [ServerInfo.maxSingleRequestSize] goes in parts through an upload session
-     * whose id this client chooses (ADR 0037 on the server): [onSession] gets it before the session is opened, and
+     * whose id this client chooses: [onSession] gets it before the session is opened, and
      * passing it back as [session] in a later run continues where the server says it stopped, or opens the session
      * again under that id when its opening was lost. A session opened for other bytes than [source]'s is not used.
      *
@@ -536,7 +536,7 @@ class UploadClient(
 
     /**
      * What became of session [id], which has every byte: its completing request is sent again with no body, and the
-     * server answers as it did the first time (its ADR 0036). Null when the session is gone; [UploadException.InProgress]
+     * server answers as it did the first time. Null when the session is gone; [UploadException.InProgress]
      * while the server is still filing it, or cannot tell.
      */
     private fun settle(
@@ -720,7 +720,7 @@ class UploadClient(
         const val MAX_BUSY_WAIT_SECONDS = 60L
         const val MAX_STALLED_PARTS = 3
 
-        // How long the opening of a session waits for another request on its id (ADR 0037 decision 5).
+        // How long the opening of a session waits for another request on its id.
         const val BUSY_BUDGET_SECONDS = 120L
         const val MAX_BUSY_BACKOFF_SECONDS = 30L
         val JSON = "application/json".toMediaType()

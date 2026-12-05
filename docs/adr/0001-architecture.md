@@ -9,16 +9,24 @@ Proposed (2026-12-01).
 The app backs up the photos and videos on an Android phone to the user's Lightcella server. It does nothing else:
 the web app is where photos are viewed, and nothing is deleted on the phone or on the server.
 
-The server side is on master of lightcella/lightcella:
+The server side is on master of lightcella/lightcella. The titles in italics are its ADRs.
 
-- Device passwords (`lcdav_...`) authenticate the upload API and `GET /api/v1/capabilities` (ADR 0025, 0028).
+- Device passwords (`lcdav_...`) authenticate the upload API and `GET /api/v1/capabilities` (*WebDAV accepts only
+  WebDAV passwords*, *The upload API accepts WebDAV passwords*).
 - The content hash is SHA-256 over the SHA-256 of 4 MiB leaves. The client's hash is a hint, the server's is used
-  (ADR 0011, 0018, 0030).
+  (*Content hash is a flat hash of 4MiB chunk hashes*, *Upload identity is the hash of the bytes as received*,
+  *Streamed uploads are hashed as they stream in*).
 - Uploads are sent whole up to `max_single_request_size`, or as a resumable session (`Upload-Offset`,
-  `Upload-Complete`).
-- An upload may name the phone folder it came from (`device_folder`, ADR 0032).
-- `/uploads/check` answers `complete`, `blocked` or nothing per hash; a blocked file is refused with 409 (ADR 0033).
-- A phone is paired with a code shown on the web and approved there (ADR 0034).
+  `Upload-Complete`). The client names the session, so the request that opens it can be sent again (*The client
+  names the upload session it opens, so the request that opens it can be sent again*). A completing request sent
+  again is answered as the first was (*An upload's staging row owns its share quota, and the server acknowledges
+  only what it has stored*).
+- An upload may name the phone folder it came from (`device_folder`, *An upload may name the folder it came from,
+  and the upload pattern may use it*).
+- `/uploads/check` answers `complete`, `blocked` or nothing per hash; a blocked file is refused with 409 (*Deleting
+  for good asks whether the photo may be uploaded again*).
+- A phone is paired with a code shown on the web and approved there (*A phone is paired with a code, and the pairing
+  is approved on the web*).
 
 ## Decision
 
@@ -119,13 +127,13 @@ server whether it can pair; it tries.
   `complete` nor `blocked`. Newest first, by date taken. Empty files are skipped: the server refuses them.
 - A file up to `max_single_request_size` is sent whole; a larger one as a session in `recommended_chunk_size` parts,
   resumed from the server's offset. The session id and the returned `photo_id` are stored per item.
-- The app names a session (`staging_id`, a random lowercase UUID, server ADR 0037) and stores the id before the request
+- The app names a session (`staging_id`, a random lowercase UUID) and stores the id before the request
   that opens it, so that request can be sent again: a lost answer, a stored id whose session the server does not have,
   a server error or a timeout keep the id, and the session is opened again under it. While another request holds the
   id (409 `session_busy`) it is asked again for up to two minutes, then left for the next run. An id the server has for
   another upload (422 `staging_id_in_use`) is replaced once. An answer naming another session is a server error.
 - A session that has every byte (its `HEAD`, the answer to an opening, or 409 `upload_complete` to a part) is asked what
-  became of them: its completing request is sent again with no body (server ADR 0036 decision 6), which answers with
+  became of them: its completing request is sent again with no body, which answers with
   the photo once it is filed. While it is being filed (409 `upload_complete` or `session_busy`) the file waits for the
   next run; the server settles the session within a day. A session gone meanwhile is asked about by its hash.
 - `device_folder` is sent with every upload.
@@ -223,11 +231,12 @@ server whether it can pair; it tries.
 - lightcella/lightcella#1182 (the *Add a phone* card and the `/pair` page), and release v0.4.0.
 - A duplicate check at completion that also covers uploads still being filed.
   Without it, a whole file is not resent in the same run.
-- lightcella/lightcella#1213 (ADR 0037: the client names the upload session it opens, and `session_busy`).
-- Server ADR 0036 (a completing request sent again is answered as the first, and 409 `upload_complete`).
+- lightcella/lightcella#1213 (the client names the upload session it opens, and `session_busy`).
+- A completing request sent again is answered as the first, and 409 `upload_complete` (server ADR *An upload's
+  staging row owns its share quota, and the server acknowledges only what it has stored*).
 - Not required: lightcella/lightcella#1187 (scope of a paired password, self-delete, default expiry),
   lightcella/lightcella#1189 (edits as a display source), `Upload-Offset` on the 409 a PATCH gets while another
-  request writes the same session. ADR 0034 names zxing-android-embedded for scanning; it
+  request writes the same session. The pairing ADR names zxing-android-embedded for scanning; it
   should name CameraX and zxing-core.
 
 ## Not verified
