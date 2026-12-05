@@ -14,7 +14,7 @@ android {
         applicationId = "com.lightcella.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
+        versionCode = 100
         versionName = "0.1.0"
     }
 
