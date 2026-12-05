@@ -19,6 +19,16 @@ Not released yet.
 
 Needs Lightcella 0.4.0 or newer and Android 8 or newer.
 
+## Checking a download
+
+Every release is signed with the same key. Its certificate's SHA-256 is:
+
+```
+95:06:23:A3:89:8F:98:5F:24:F9:92:86:5D:0A:44:16:A8:57:59:DA:03:13:68:8F:CC:D9:0F:25:E0:15:DA:1B
+```
+
+`apksigner verify --print-certs lightcella-<version>.apk` prints it, in lower case and without the colons.
+
 ## Getting help
 
 Questions and bug reports go to [the issues](https://github.com/lightcella/lightcella-mobile/issues). A problem
