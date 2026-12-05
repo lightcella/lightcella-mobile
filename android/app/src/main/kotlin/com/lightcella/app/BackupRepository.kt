@@ -15,6 +15,7 @@ import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
 import com.lightcella.core.Pick
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,7 +66,7 @@ class BackupRepository(
             val now = System.currentTimeMillis()
             if (scan) _state.update { it.copy(refreshing = true) }
             val loaded =
-                withContext(io) {
+                readOrNull {
                     if (scan) Backup.scanIfIdle(app)
                     Backup.checkProblems(app, now)
                     Loaded(
@@ -80,8 +81,9 @@ class BackupRepository(
                         Scheduler.waitingFor(app),
                     )
                 }
-            // Reads overlap (a scan takes a while): one that started before the last shown is older than it.
-            if (read < readShown) {
+            // Reads overlap (a scan takes a while): one that started before the last shown is older than it. One that
+            // failed leaves the screen as it was.
+            if (loaded == null || read < readShown) {
                 if (scan) _state.update { it.copy(refreshing = false) }
                 return@launch
             }
@@ -125,7 +127,7 @@ class BackupRepository(
         sentReadAt = progress
         scope.launch {
             val read: (AppState) -> AppState =
-                withContext(io) {
+                readOrNull {
                     val counts = app.store.counts()
                     val folders = app.store.folders()
                     val notBackedUp = app.store.notBackedUp(NOT_BACKED_UP_SHOWN)
@@ -139,10 +141,25 @@ class BackupRepository(
                             readCount = it.readCount + 1,
                         )
                     }
-                }
+                } ?: return@launch
             _state.update(read)
         }
     }
+
+    /**
+     * [read] off the main thread; null when it failed. MediaStore and SQLite throw unchecked exceptions (an SD card
+     * taken out mid-scan, a full disk), and the next read tries again.
+     */
+    private suspend fun <T> readOrNull(read: () -> T): T? =
+        withContext(io) {
+            try {
+                read()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: RuntimeException) {
+                null
+            }
+        }
 
     private class Loaded(
         val connection: Connection?,

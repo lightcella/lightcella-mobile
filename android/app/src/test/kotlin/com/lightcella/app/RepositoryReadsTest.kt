@@ -2,6 +2,7 @@ package com.lightcella.app
 
 import android.Manifest
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import android.provider.MediaStore
 import androidx.core.content.edit
 import androidx.test.core.app.ApplicationProvider
@@ -125,6 +126,26 @@ class RepositoryReadsTest {
         repository.refresh(scan = true)
         settle()
         assertEquals(Problem.NO_PERMISSION, state.problem)
+        assertFalse(state.refreshing)
+        assertEquals(emptyList<Throwable>(), crashes)
+    }
+
+    @Test
+    fun aScanThatFailsLeavesTheScreenAsItWas() {
+        val shown = state
+        index.failure = IllegalArgumentException("Volume external_primary not found")
+        repository.refresh(scan = true)
+        settle()
+        assertFalse(state.refreshing)
+        assertEquals(shown.counts, state.counts)
+        assertEquals(emptyList<Throwable>(), crashes)
+    }
+
+    @Test
+    fun aReadOfTheStoreThatFailsLeavesTheScreenAsItWas() {
+        app.store.writableDatabase.execSQL("DROP TABLE records")
+        repository.refresh(scan = true)
+        settle()
         assertFalse(state.refreshing)
         assertEquals(emptyList<Throwable>(), crashes)
     }
