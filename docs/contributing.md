@@ -33,7 +33,7 @@ Versions live in `android/gradle/libs.versions.toml`. Gradle checks every downlo
 diff:
 
 ```bash
-./gradlew --write-verification-metadata sha256 :core:test :app:assembleDebug :app:assembleRelease :app:lintDebug ktlintCheck
+./gradlew --write-verification-metadata sha256 :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:lintDebug ktlintCheck
 ```
 
 A new dependency needs a reason: what it saves over writing the code, how much it adds to the APK, and who

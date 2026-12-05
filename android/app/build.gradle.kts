@@ -30,6 +30,13 @@ android {
         compose = true
     }
 
+    // Robolectric reads the app's resources and manifest (docs/testing.md).
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -49,6 +56,25 @@ android {
         includeInApk = false
         includeInBundle = false
     }
+}
+
+// Robolectric would download the Android framework itself when a test starts, past Gradle's dependency verification:
+// Gradle resolves it here instead, and Robolectric is kept offline. One configuration per Android version: in a single
+// one, Gradle would keep only the newest version of the module.
+val robolectricDir = layout.buildDirectory.dir("robolectric")
+
+val robolectricJars =
+    tasks.register<Sync>("robolectricJars") {
+        listOf(libs.robolectric.android33, libs.robolectric.android36).forEach {
+            from(configurations.detachedConfiguration(dependencies.create(it.get())))
+        }
+        into(robolectricDir)
+    }
+
+tasks.withType<Test>().configureEach {
+    dependsOn(robolectricJars)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricDir.get().asFile.path)
 }
 
 kotlin {
@@ -75,4 +101,12 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.core.ktx)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.coroutines.test)
+    testImplementation(libs.work.testing)
+    testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
 }
