@@ -2,10 +2,17 @@ package com.lightcella.app.data
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
+import android.os.Process
+import android.os.storage.StorageManager
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.StorageVolumeBuilder
+import java.io.File
 
 /**
  * MediaStore's files table in an in-memory SQLite database: the app's own selection runs on it as it would on a phone.
@@ -13,6 +20,9 @@ import android.os.Bundle
  */
 class FakeMediaStore : ContentProvider() {
     private val calls = mutableListOf<String>()
+
+    /** Thrown by every query while set, as MediaStore does for a volume that went away mid-scan. */
+    var failure: RuntimeException? = null
     private lateinit var db: SQLiteDatabase
 
     override fun onCreate(): Boolean {
@@ -47,8 +57,9 @@ class FakeMediaStore : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
         sortOrder: String?,
-    ): Cursor =
-        db.query(
+    ): Cursor {
+        failure?.let { throw it }
+        return db.query(
             "files",
             projection,
             "volume = ?" + (selection?.let { " AND ($it)" } ?: ""),
@@ -57,6 +68,7 @@ class FakeMediaStore : ContentProvider() {
             null,
             "_id",
         )
+    }
 
     override fun getType(uri: Uri): String? = null
 
@@ -77,4 +89,26 @@ class FakeMediaStore : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
     ) = 0
+}
+
+/** Mounts a volume, as StorageManager lists them: the phone's own storage ([primary]) or an SD card of [uuid]. */
+fun mountVolume(
+    context: Context,
+    primary: Boolean,
+    uuid: String?,
+    state: String = Environment.MEDIA_MOUNTED,
+) {
+    val volume =
+        StorageVolumeBuilder(
+            uuid ?: "primary",
+            File("/storage/${uuid ?: "emulated"}"),
+            "",
+            Process.myUserHandle(),
+            state,
+        ).setIsPrimary(primary)
+            .setIsRemovable(!primary)
+            .setIsEmulated(primary)
+            .apply { if (uuid != null) setFsUuid(uuid) }
+            .build()
+    shadowOf(context.getSystemService(StorageManager::class.java)).addStorageVolume(volume)
 }

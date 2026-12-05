@@ -2,8 +2,6 @@ package com.lightcella.app.data
 
 import android.content.ContentValues
 import android.os.Environment
-import android.os.Process
-import android.os.storage.StorageManager
 import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
 import com.lightcella.app.LightcellaApp
@@ -14,10 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.StorageVolumeBuilder
-import java.io.File
 
 /** What a scan finds in the media index: on Android 11+ by generation, before by dates and full paths. */
 @RunWith(RobolectricTestRunner::class)
@@ -30,21 +25,7 @@ class MediaScannerTest {
         primary: Boolean,
         uuid: String?,
         state: String = Environment.MEDIA_MOUNTED,
-    ) {
-        val volume =
-            StorageVolumeBuilder(
-                uuid ?: "primary",
-                File("/storage/${uuid ?: "emulated"}"),
-                "",
-                Process.myUserHandle(),
-                state,
-            ).setIsPrimary(primary)
-                .setIsRemovable(!primary)
-                .setIsEmulated(primary)
-                .apply { if (uuid != null) setFsUuid(uuid) }
-                .build()
-        shadowOf(app.getSystemService(StorageManager::class.java)).addStorageVolume(volume)
-    }
+    ) = mountVolume(app, primary, uuid, state)
 
     private fun item(
         volume: String,
