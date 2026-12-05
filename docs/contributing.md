@@ -20,7 +20,8 @@ From `android/`:
 ./gradlew ktlintFormat                        # fixes what ktlint can
 ```
 
-Which kind of test goes where is in [testing.md](testing.md).
+Which kind of test goes where is in [testing.md](testing.md); how to publish a release, in
+[releasing.md](releasing.md).
 
 CI runs all of the above on each pull request, and `main` needs it to pass. To get a debug APK for a branch from
 CI, run the *Android CI* workflow by hand on it from the Actions tab.
