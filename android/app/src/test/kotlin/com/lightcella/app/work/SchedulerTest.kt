@@ -16,6 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 class SchedulerTest {
@@ -58,5 +59,19 @@ class SchedulerTest {
         assertEquals(1, jobs.size)
         assertTrue(jobs.single().isUserInitiated)
         assertTrue(app.status.startRequested)
+    }
+
+    @Test
+    fun aRunThatLeavesFilesWaitingIsFollowedInAnHour() {
+        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        assertEquals(TimeUnit.MINUTES.toMillis(60), queued().initialDelayMillis)
+    }
+
+    @Test
+    fun photosChangedDuringARunAreSentAtOnceAndTheFlagIsCleared() {
+        app.status.changedDuringRun = true
+        Scheduler.next(app, RunOutcome.DONE)
+        assertEquals(0L, queued().initialDelayMillis)
+        assertFalse(app.status.changedDuringRun)
     }
 }
