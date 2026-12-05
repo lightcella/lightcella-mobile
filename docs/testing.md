@@ -17,8 +17,9 @@ Most tests are small and run on the JVM; few need Android, and none need a devic
 
 ## How
 
-- **Fakes, not mocks.** MockWebServer for the server, an in-memory store for the database in `core`, Robolectric's
-  own Context and SharedPreferences, WorkManager's test mode. No mocking library.
+- **Fakes, not mocks.** MockWebServer for the server, an in-memory store for the database in `core`, MediaStore
+  as a SQLite table (`FakeMediaStore`), Robolectric's own Context and SharedPreferences, WorkManager's test mode. No
+  mocking library.
 - **No sleeping, no real threads.** A ViewModel gets the test's dispatcher (`MainDispatcherRule`) as its `io`
   dispatcher, and the test runs what is queued with `runCurrent()`. WorkManager runs with a `SynchronousExecutor`.
 - **One Android version.** Robolectric runs SDK 36 (`app/src/test/resources/robolectric.properties`). A test that
