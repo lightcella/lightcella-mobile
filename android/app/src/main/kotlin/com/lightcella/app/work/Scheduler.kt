@@ -155,25 +155,27 @@ object Scheduler {
         outcome: RunOutcome,
     ) {
         val status = (context.applicationContext as LightcellaApp).status
-        val again = status.changedDuringRun
+        val changed = status.changedDuringRun
         status.changedDuringRun = false
+        nextRunMinutes(outcome, changed)?.let { enqueueBackup(context, it, ExistingWorkPolicy.APPEND_OR_REPLACE) }
+    }
+
+    /** Minutes until the next run after one that ended with [outcome]; null for none. */
+    internal fun nextRunMinutes(
+        outcome: RunOutcome,
+        /** Photos changed while it ran. */
+        changed: Boolean,
+    ): Long? =
         when {
             // Busy: another run holds the files; look again in a while.
-            outcome == RunOutcome.BUSY -> {
-                enqueueBackup(context, 15, ExistingWorkPolicy.APPEND_OR_REPLACE)
-            }
+            outcome == RunOutcome.BUSY -> 15
 
-            again && outcome != RunOutcome.NEEDS_USER -> {
-                enqueueBackup(context, 0, ExistingWorkPolicy.APPEND_OR_REPLACE)
-            }
+            changed && outcome != RunOutcome.NEEDS_USER -> 0
 
-            outcome == RunOutcome.RETRY_LATER -> {
-                enqueueBackup(context, 60, ExistingWorkPolicy.APPEND_OR_REPLACE)
-            }
+            outcome == RunOutcome.RETRY_LATER -> 60
 
-            else -> {}
+            else -> null
         }
-    }
 
     private fun enqueueBackup(
         context: Context,

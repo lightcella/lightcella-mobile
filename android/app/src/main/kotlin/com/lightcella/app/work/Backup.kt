@@ -51,7 +51,6 @@ enum class RunOutcome {
 object Backup {
     /** Hourly runs in a row that may fail to read the password before the phone is told to connect again. */
     private const val KEYSTORE_TRIES = 24
-    private const val DAY_MILLIS = 24 * 3600 * 1000L
 
     private val running = ReentrantLock()
     private val _active = MutableStateFlow(false)
@@ -208,41 +207,9 @@ object Backup {
             status.lastStopReason = StopReason.UNREACHABLE
             RunOutcome.RETRY_LATER
         } catch (e: UploadException) {
-            when (e) {
-                is UploadException.AuthRefused -> {
-                    val expired = connection.expiresAt?.let { it * 1000 <= now } == true
-                    problem(app, if (expired) Problem.EXPIRED else Problem.DISCONNECTED)
-                }
-
-                is UploadException.NotPermitted -> {
-                    problem(app, Problem.NOT_PERMITTED)
-                }
-
-                is UploadException.StorageFull -> {
-                    problem(app, Problem.FULL)
-                }
-
-                is UploadException.UnsupportedServer -> {
-                    problem(app, Problem.UNSUPPORTED)
-                }
-
-                is UploadException.AppBehind -> {
-                    problem(app, Problem.APP_BEHIND)
-                }
-
-                is UploadException.ServerBehind -> {
-                    problem(app, Problem.SERVER_BEHIND)
-                }
-
-                is UploadException.DestinationUnavailable -> {
-                    problem(app, if (e.reason == "uploads_paused") Problem.PAUSED else Problem.NO_FOLDER)
-                }
-
-                // Busy, or refusals that ended the run: the server may answer otherwise in an hour.
-                else -> {
-                    RunOutcome.RETRY_LATER
-                }
-            }
+            val expired = connection.expiresAt?.let { it * 1000 <= now } == true
+            // Busy, or refusals that ended the run: the server may answer otherwise in an hour.
+            problemOf(e, expired)?.let { problem(app, it) } ?: RunOutcome.RETRY_LATER
         } finally {
             stop.onStop = {}
         }
@@ -269,46 +236,124 @@ object Backup {
         val status = app.status
         // Before connecting there is nothing to back up, and no problem to tell about.
         if (!app.credentials.exists() || !status.setupDone) return
-        val canRead = MediaScanner.canRead(app)
         val location = MediaScanner.canReadLocation(app)
         // Allowed again: should it be taken back later, the user is asked again.
         if (location && status.withoutLocation) status.withoutLocation = false
-        when {
-            !canRead && status.problem == null -> {
-                status.setProblem(Problem.NO_PERMISSION, now)
-            }
-
-            canRead && status.problem == Problem.NO_PERMISSION -> {
-                status.setProblem(null, now)
-                Scheduler.backupSoon(app)
-            }
-
-            canRead && !location && !status.withoutLocation && status.problem == null -> {
-                status.setProblem(Problem.NO_LOCATION, now)
-            }
-
-            (location || status.withoutLocation) && status.problem == Problem.NO_LOCATION -> {
-                status.setProblem(null, now)
-                Scheduler.backupSoon(app)
-            }
-
-            else -> {}
+        val checked =
+            checkedProblem(
+                status.problem,
+                MediaScanner.canRead(app),
+                location,
+                status.withoutLocation,
+                status.aliveAt,
+                now,
+                SystemClock.elapsedRealtime(),
+            )
+        if (checked.problem != status.problem) {
+            // The weekly job's silence started a day before it shows.
+            val since = if (checked.problem == Problem.STOPPED_BY_SYSTEM) now - DAY_MILLIS else now
+            status.setProblem(checked.problem, now, since)
         }
-        // 15 days without the weekly job, on a phone that has been on for more than a day (not just back from a trip).
-        val alive = status.aliveAt
-        // A run since (runs record it too) shows Android lets the app run again.
-        if (status.problem == Problem.STOPPED_BY_SYSTEM && now - alive <= 15 * DAY_MILLIS) {
-            status.setProblem(null, now)
-        }
-        if (alive == 0L) {
-            status.aliveAt = now
-        } else if (now - alive > 15 * DAY_MILLIS && SystemClock.elapsedRealtime() > DAY_MILLIS &&
-            status.problem == null
-        ) {
-            status.setProblem(Problem.STOPPED_BY_SYSTEM, now, since = now - DAY_MILLIS)
-        }
+        if (checked.backUp) Scheduler.backupSoon(app)
+        if (status.aliveAt == 0L) status.aliveAt = now
     }
 }
+
+/** The problem an upload refusal stands for; null for those the server may answer otherwise in an hour. */
+internal fun problemOf(
+    e: UploadException,
+    /** The password's expiry date has passed. */
+    expired: Boolean,
+): Problem? =
+    when (e) {
+        is UploadException.AuthRefused -> {
+            if (expired) Problem.EXPIRED else Problem.DISCONNECTED
+        }
+
+        is UploadException.NotPermitted -> {
+            Problem.NOT_PERMITTED
+        }
+
+        is UploadException.StorageFull -> {
+            Problem.FULL
+        }
+
+        is UploadException.UnsupportedServer -> {
+            Problem.UNSUPPORTED
+        }
+
+        is UploadException.AppBehind -> {
+            Problem.APP_BEHIND
+        }
+
+        is UploadException.ServerBehind -> {
+            Problem.SERVER_BEHIND
+        }
+
+        is UploadException.DestinationUnavailable -> {
+            val paused = e.reason == "uploads_paused"
+            if (paused) Problem.PAUSED else Problem.NO_FOLDER
+        }
+
+        else -> {
+            null
+        }
+    }
+
+/** The problem [Backup.checkProblems] leaves; [backUp]: it ended one that stopped every run, so a run can go now. */
+internal class CheckedProblem(
+    val problem: Problem?,
+    val backUp: Boolean,
+)
+
+/**
+ * The problems the user fixes on the phone, from what it allows now: access to the photos and to where they were
+ * taken. And the weekly job's silence: [aliveAt] is when it last ran (0 before it ever did), [uptime] how long the
+ * phone has been on.
+ */
+internal fun checkedProblem(
+    problem: Problem?,
+    canRead: Boolean,
+    location: Boolean,
+    withoutLocation: Boolean,
+    aliveAt: Long,
+    now: Long,
+    uptime: Long,
+): CheckedProblem {
+    var checked = problem
+    var backUp = false
+    when {
+        !canRead && checked == null -> {
+            checked = Problem.NO_PERMISSION
+        }
+
+        canRead && checked == Problem.NO_PERMISSION -> {
+            checked = null
+            backUp = true
+        }
+
+        canRead && !location && !withoutLocation && checked == null -> {
+            checked = Problem.NO_LOCATION
+        }
+
+        (location || withoutLocation) && checked == Problem.NO_LOCATION -> {
+            checked = null
+            backUp = true
+        }
+    }
+    // A run since (runs record it too) shows Android lets the app run again.
+    if (checked == Problem.STOPPED_BY_SYSTEM && now - aliveAt <= SILENT_MILLIS) checked = null
+    // Silent for 15 days, on a phone that has been on for more than a day (not just back from a trip).
+    if (aliveAt != 0L && now - aliveAt > SILENT_MILLIS && uptime > DAY_MILLIS && checked == null) {
+        checked = Problem.STOPPED_BY_SYSTEM
+    }
+    return CheckedProblem(checked, backUp)
+}
+
+private const val DAY_MILLIS = 24 * 3600 * 1000L
+
+/** How long the weekly job may stay silent before the system is taken to stop the app. */
+private const val SILENT_MILLIS = 15 * DAY_MILLIS
 
 /** Set by whoever runs a backup when the system asks it to stop. [manual]: the user asked for this run. */
 class StopSignal(
