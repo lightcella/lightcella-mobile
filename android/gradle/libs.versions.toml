@@ -39,7 +39,8 @@ core-ktx = { module = "androidx.core:core-ktx", version.ref = "core-ktx" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
-# The Android frameworks Robolectric runs, SDK 33 and 36: the builds of them that this Robolectric version names.
+# The Android frameworks Robolectric runs, SDK 28, 33 and 36: the builds of them that this Robolectric version names.
+robolectric-android28 = { module = "org.robolectric:android-all-instrumented", version = "9-robolectric-4913185-2-i7" }
 robolectric-android33 = { module = "org.robolectric:android-all-instrumented", version = "13-robolectric-9030017-i7" }
 robolectric-android36 = { module = "org.robolectric:android-all-instrumented", version = "16-robolectric-13921718-2-i7" }
 androidx-test-core = { module = "androidx.test:core", version.ref = "androidx-test-core" }

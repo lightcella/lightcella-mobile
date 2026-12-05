@@ -65,7 +65,7 @@ val robolectricDir = layout.buildDirectory.dir("robolectric")
 
 val robolectricJars =
     tasks.register<Sync>("robolectricJars") {
-        listOf(libs.robolectric.android33, libs.robolectric.android36).forEach {
+        listOf(libs.robolectric.android28, libs.robolectric.android33, libs.robolectric.android36).forEach {
             from(configurations.detachedConfiguration(dependencies.create(it.get())))
         }
         into(robolectricDir)
