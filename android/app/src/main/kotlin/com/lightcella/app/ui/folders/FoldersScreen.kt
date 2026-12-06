@@ -57,7 +57,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 
 /** Past this many folders, a search field helps find one. */
-private const val SEARCH_FROM = 12
+internal const val SEARCH_FROM = 12
 
 @Composable
 fun FoldersScreen(
@@ -92,10 +92,8 @@ fun FoldersContent(
     // Folders that are backed up first, then by name, so two of one name sit together.
     val folders =
         state.folders
-            .filter {
-                query.isBlank() || it.name.contains(query, ignoreCase = true) ||
-                    it.path.contains(query, ignoreCase = true)
-            }.sortedWith(
+            .matching(query)
+            .sortedWith(
                 compareByDescending<Folder> { ruleOf(it) != FolderRule.Off }
                     .thenBy(String.CASE_INSENSITIVE_ORDER, Folder::name)
                     .thenBy { it.removable },
@@ -111,15 +109,7 @@ fun FoldersContent(
             InfoTip(stringResource(R.string.folders_intro_details))
         }
         if (state.folders.size > SEARCH_FROM) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text(stringResource(R.string.folders_find)) },
-                leadingIcon = { Icon(Glyphs.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                singleLine = true,
-                shape = RoundedCornerShape(28.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            FolderSearch(query) { query = it }
         }
         if (state.folders.isEmpty()) {
             EmptyLine(stringResource(R.string.folders_none))
@@ -165,6 +155,33 @@ fun FoldersContent(
         )
     }
 }
+
+/** The field that narrows a long list of folders. */
+@Composable
+internal fun FolderSearch(
+    query: String,
+    onQuery: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQuery,
+        placeholder = { Text(stringResource(R.string.folders_find)) },
+        leadingIcon = { Icon(Glyphs.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
+        singleLine = true,
+        shape = RoundedCornerShape(28.dp),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/** The folders whose name or place has [query] in it; all of them for a blank one. */
+internal fun List<Folder>.matching(query: String) =
+    filter {
+        query.isBlank() ||
+            it.name.contains(
+                query,
+                ignoreCase = true,
+            ) || it.path.contains(query, ignoreCase = true)
+    }
 
 /** A folder's latest photo, so two folders of one name look different; a blank square for New folders. */
 @Composable
