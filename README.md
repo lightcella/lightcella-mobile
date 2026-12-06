@@ -5,7 +5,7 @@
 The Android app for [Lightcella](https://github.com/lightcella/lightcella). It backs up the photos and videos on
 your phone to your Lightcella server.
 
-Not released yet.
+Download the APK from [the releases](https://github.com/lightcella/lightcella-mobile/releases).
 
 ## Features
 
