@@ -1,0 +1,143 @@
+package com.lightcella.app.work
+
+import android.content.ContentValues
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.WorkManager
+import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.lightcella.app.LightcellaApp
+import com.lightcella.app.data.FakeMediaStore
+import com.lightcella.app.data.mountVolume
+import com.lightcella.core.FolderRule
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+
+/** After connecting: the phone's folders are proposed, and nothing is backed up until the user answers. */
+@RunWith(RobolectricTestRunner::class)
+class FirstSetupTest {
+    private val app = ApplicationProvider.getApplicationContext<LightcellaApp>()
+    private val index = Robolectric.setupContentProvider(FakeMediaStore::class.java, MediaStore.AUTHORITY)
+
+    private fun photo(
+        volume: String,
+        id: Long,
+        bucket: Long,
+        name: String,
+        path: String,
+    ) = index.add(
+        volume,
+        ContentValues().apply {
+            put("_id", id)
+            put("_display_name", "IMG_$id.jpg")
+            put("_size", 100)
+            put("date_modified", 1_700_000_000)
+            put("date_added", 1_700_000_000)
+            put("datetaken", 1_699_999_999_000)
+            put("bucket_id", bucket)
+            put("bucket_display_name", name)
+            put("media_type", MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE)
+            put("generation_modified", id)
+            put("relative_path", path)
+            put("_data", path)
+            put("is_trashed", 0)
+        },
+    )
+
+    @Before
+    fun setUp() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(
+            app,
+            Configuration.Builder().setExecutor(SynchronousExecutor()).build(),
+        )
+        mountVolume(app, primary = true, uuid = null)
+        mountVolume(app, primary = false, uuid = "1A2B-3C4D", state = Environment.MEDIA_MOUNTED)
+        photo(MediaStore.VOLUME_EXTERNAL_PRIMARY, 1, 7, "Camera", "DCIM/Camera/")
+        photo(MediaStore.VOLUME_EXTERNAL_PRIMARY, 2, 8, "Camera", "Pictures/Camera/")
+        photo(MediaStore.VOLUME_EXTERNAL_PRIMARY, 3, 9, "Screenshots", "Pictures/Screenshots/")
+        photo("1a2b-3c4d", 4, 10, "Camera", "DCIM/Camera/")
+        app.store.reset()
+        app.status.clear()
+    }
+
+    private fun backupQueued() =
+        WorkManager
+            .getInstance(app)
+            .getWorkInfosForUniqueWork("backup")
+            .get()
+            .any { !it.state.isFinished }
+
+    private fun ruleOfBucket(bucket: Long) = app.store.rules()[bucket]
+
+    @Test
+    fun onlyThePhonesOwnCameraFolderIsProposedAndNothingIsScheduled() {
+        Connections.offerFolders(app)
+        assertEquals(FolderRule.Everything, ruleOfBucket(7))
+        assertEquals(
+            setOf(7L),
+            app.store
+                .rules()
+                .filterValues { it != FolderRule.Off }
+                .keys,
+        )
+        assertFalse(app.status.setupDone)
+        assertFalse(backupQueued())
+    }
+
+    @Test
+    fun aSecondListingKeepsWhatTheUserChose() {
+        Connections.offerFolders(app)
+        app.store.setRule(7, FolderRule.Off)
+        app.store.setRule(9, FolderRule.Everything)
+        Connections.offerFolders(app)
+        assertEquals(FolderRule.Off, ruleOfBucket(7))
+        assertEquals(FolderRule.Everything, ruleOfBucket(9))
+    }
+
+    @Test
+    fun aChoiceOrTheNetworkBeforeTheAnswerStartsNoBackup() {
+        Connections.offerFolders(app)
+        Scheduler.backupSoon(app)
+        Scheduler.restart(app)
+        assertFalse(backupQueued())
+    }
+
+    @Test
+    fun startBeginsTheFirstBackup() {
+        Connections.offerFolders(app)
+        Connections.finishSetup(app, start = true)
+        assertTrue(app.status.setupDone)
+        assertTrue(app.status.startRequested)
+        assertFalse(app.status.paused)
+    }
+
+    @Test
+    fun notNowKeepsTheChoicesAndPausesWhenSomethingWasChosen() {
+        Connections.offerFolders(app)
+        Connections.finishSetup(app, start = false)
+        assertTrue(app.status.setupDone)
+        assertTrue(app.status.paused)
+        assertFalse(app.status.startRequested)
+        assertEquals(FolderRule.Everything, ruleOfBucket(7))
+        assertFalse(backupQueued())
+    }
+
+    @Test
+    fun notNowWithNothingChosenStartsNothingAndDoesNotPause() {
+        Connections.offerFolders(app)
+        app.store.setRule(7, FolderRule.Off)
+        Connections.finishSetup(app, start = false)
+        assertTrue(app.status.setupDone)
+        assertFalse(app.status.paused)
+        assertFalse(app.status.startRequested)
+        assertFalse(backupQueued())
+    }
+}

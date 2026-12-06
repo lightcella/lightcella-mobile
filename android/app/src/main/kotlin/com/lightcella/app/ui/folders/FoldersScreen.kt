@@ -168,7 +168,7 @@ fun FoldersContent(
 
 /** A folder's latest photo, so two folders of one name look different; a blank square for New folders. */
 @Composable
-private fun Cover(folder: Folder?) {
+internal fun Cover(folder: Folder?) {
     val shape = RoundedCornerShape(8.dp)
     AsyncImage(
         model = folder?.cover,
@@ -179,8 +179,7 @@ private fun Cover(folder: Folder?) {
 }
 
 /**
- * "1,204 of 1,210 backed up", or "812 photos and videos" for a folder left out. Where the folder is shows only when
- * another one has its name: "SD card", "Phone", or its path when both are on the phone.
+ * "1,204 of 1,210 backed up", or "812 photos and videos" for a folder left out, after [folderPlace] when there is one.
  */
 @Composable
 private fun folderLine(
@@ -188,16 +187,23 @@ private fun folderLine(
     rule: FolderRule,
     all: List<Folder>,
 ): String {
-    val twins = all.filter { it.name == folder.name && it.id != folder.id }
-    val place =
-        when {
-            twins.isEmpty() -> null
-            twins.any { it.removable == folder.removable } -> folder.path.ifEmpty { null }
-            folder.removable -> stringResource(R.string.folders_sd_card)
-            else -> stringResource(R.string.folders_phone)
-        }
     // Without "backed up": in the list the line would wrap for it.
-    return listOfNotNull(place, countLine(folder, rule, short = true)).joinToString(" · ")
+    return listOfNotNull(folderPlace(folder, all), countLine(folder, rule, short = true)).joinToString(" · ")
+}
+
+/** Where the folder is, only when another one has its name: "SD card", "Phone", or its path when both are on the phone. */
+@Composable
+internal fun folderPlace(
+    folder: Folder,
+    all: List<Folder>,
+): String? {
+    val twins = all.filter { it.name == folder.name && it.id != folder.id }
+    return when {
+        twins.isEmpty() -> null
+        twins.any { it.removable == folder.removable } -> folder.path.ifEmpty { null }
+        folder.removable -> stringResource(R.string.folders_sd_card)
+        else -> stringResource(R.string.folders_phone)
+    }
 }
 
 /** "1,204 of 1,210 backed up" ([short]: without "backed up"), or "812 photos and videos" for a folder that is off. */

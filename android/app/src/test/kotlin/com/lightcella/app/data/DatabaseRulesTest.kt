@@ -49,6 +49,19 @@ class DatabaseRulesTest {
         db.close()
     }
 
+    @Test
+    fun aFolderKnowsItsSizeAndWhatItsRuleTakesIn() {
+        val db = BackupDatabase(context)
+        db.add(BackupRecord(media(1, 2), 0))
+        db.add(BackupRecord(media(2, 2), 0))
+        val off = db.folders().single()
+        assertEquals(20L to 0L, off.bytes to off.includedBytes)
+        db.setRule(2, FolderRule.Everything)
+        val all = db.folders().single()
+        assertEquals(20L to 20L, all.bytes to all.includedBytes)
+        db.close()
+    }
+
     /** The schema of [version], as an install of that version has it. */
     private fun asVersion(
         raw: SQLiteDatabase,

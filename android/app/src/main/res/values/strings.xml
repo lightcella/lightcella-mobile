@@ -210,6 +210,11 @@
     <string name="settings_open_web_app">Open web app</string>
 
     <string name="setup_title">Getting ready</string>
+    <string name="setup_ready_title">Before the first backup</string>
+    <string name="setup_ready_details">Newest photos go first. A large folder can take days; the backup goes on by itself. Nothing is deleted on this phone or on the server.</string>
+    <string name="setup_new_only">New photos only</string>
+    <string name="setup_start">Start backup</string>
+    <string name="setup_not_now">Not now</string>
     <string name="setup_text">Listing the photos on this phone. This can take a minute.</string>
 
     <string name="common_back">Back</string>

@@ -1,28 +1,207 @@
 package com.lightcella.app.ui.setup
 
+import android.text.format.Formatter
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lightcella.app.AppState
 import com.lightcella.app.R
+import com.lightcella.app.data.Folder
+import com.lightcella.app.ui.common.Chevron
+import com.lightcella.app.ui.common.EmptyLine
+import com.lightcella.app.ui.common.InfoTip
+import com.lightcella.app.ui.common.LinkButton
+import com.lightcella.app.ui.common.ListRow
 import com.lightcella.app.ui.common.Muted
 import com.lightcella.app.ui.common.Page
+import com.lightcella.app.ui.common.PrimaryButton
+import com.lightcella.app.ui.common.Rows
+import com.lightcella.app.ui.common.SwitchRow
+import com.lightcella.app.ui.common.Words
+import com.lightcella.app.ui.folders.Cover
+import com.lightcella.app.ui.folders.RuleSheet
+import com.lightcella.app.ui.folders.folderPlace
+import com.lightcella.app.ui.folders.ruleName
+import com.lightcella.core.FolderRule
 
-/** After connecting, while the phone's photos are listed for the first time; [onReady] once they are. */
+/**
+ * After connecting: while the phone's photos are listed, a progress bar; then the folders to choose, and the answer.
+ * [onDone] once the user has started the backup or put it off.
+ */
 @Composable
 fun SetupScreen(
     model: SetupViewModel,
-    onReady: () -> Unit,
+    onDone: () -> Unit,
 ) {
-    Page(stringResource(R.string.setup_title)) {
-        Muted(stringResource(R.string.setup_text))
-        LinearProgressIndicator(Modifier.fillMaxWidth())
+    val order by model.order.collectAsStateWithLifecycle()
+    val state by model.state.collectAsStateWithLifecycle()
+    val finishing by model.finishing.collectAsStateWithLifecycle()
+    val ids = order
+    if (ids == null) {
+        Page(stringResource(R.string.setup_title)) {
+            Muted(stringResource(R.string.setup_text))
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+    } else {
+        FirstBackupContent(
+            state,
+            ids,
+            finishing,
+            onRule = model::setRule,
+            onMobileData = model::setUseMobileData,
+            onStart = { model.finish(start = true, onDone) },
+            onNotNow = { model.finish(start = false, onDone) },
+        )
     }
-    // Kept in the view model, which outlives a rotation; the screen of the moment moves on.
-    val ready by model.ready.collectAsStateWithLifecycle()
-    LaunchedEffect(ready) { if (ready) onReady() }
+}
+
+/** The folders with their choices, the network choice, and the answer. Folders keep the place [order] gives them. */
+@Composable
+fun FirstBackupContent(
+    state: AppState,
+    order: List<Long>,
+    finishing: Boolean,
+    onRule: (Long?, FolderRule) -> Unit,
+    onMobileData: (Boolean) -> Unit,
+    onStart: () -> Unit,
+    onNotNow: () -> Unit,
+) {
+    // The folder whose choices are open; the New folders row has no folder.
+    var editing by rememberSaveable { mutableStateOf<Long?>(null) }
+    var editingNew by rememberSaveable { mutableStateOf(false) }
+    val place = order.withIndex().associate { it.value to it.index }
+    val folders = state.folders.sortedBy { place[it.id] ?: Int.MAX_VALUE }
+    Page(
+        stringResource(R.string.setup_ready_title),
+        bottom = {
+            Muted(totalLine(state), Modifier.fillMaxWidth())
+            PrimaryButton(
+                stringResource(R.string.setup_start),
+                onStart,
+                enabled = !state.nothingChosen,
+                busy = finishing,
+            )
+            LinkButton(stringResource(R.string.setup_not_now), onClick = { if (!finishing) onNotNow() })
+        },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Muted(stringResource(R.string.folders_intro), Modifier.weight(1f))
+            InfoTip(stringResource(R.string.setup_ready_details))
+        }
+        if (folders.isEmpty()) EmptyLine(stringResource(R.string.folders_none))
+        Rows(
+            *folders
+                .map<Folder, @Composable () -> Unit> { folder ->
+                    {
+                        val rule = state.rules[folder.id] ?: state.defaultRule
+                        ListRow(
+                            folder.name.ifEmpty { stringResource(R.string.common_other_folder) },
+                            listOfNotNull(
+                                ruleName(rule),
+                                folderPlace(folder, state.folders),
+                                detail(folder, rule),
+                            ).joinToString(" · "),
+                            onClick = { editing = folder.id },
+                            clickLabel = stringResource(R.string.common_change),
+                            start = { Cover(folder) },
+                        ) { Chevron() }
+                    }
+                }.toTypedArray(),
+            {
+                ListRow(
+                    stringResource(R.string.folders_new),
+                    stringResource(R.string.folders_new_line, ruleName(state.defaultRule)),
+                    onClick = { editingNew = true },
+                    clickLabel = stringResource(R.string.common_change),
+                    start = { Cover(null) },
+                ) { Chevron() }
+            },
+        )
+        SwitchRow(
+            stringResource(R.string.settings_mobile_data),
+            stringResource(R.string.settings_mobile_data_line),
+            state.useMobileData,
+            onMobileData,
+        )
+    }
+    val open = folders.firstOrNull { it.id == editing }
+    if (open != null) {
+        RuleSheet(
+            title = open.name.ifEmpty { stringResource(R.string.common_other_folder) },
+            folder = open,
+            current = state.rules[open.id] ?: state.defaultRule,
+            onDismiss = { editing = null },
+            onRule = {
+                editing = null
+                onRule(open.id, it)
+            },
+        )
+    }
+    if (editingNew) {
+        RuleSheet(
+            title = stringResource(R.string.folders_new),
+            folder = null,
+            current = state.defaultRule,
+            onDismiss = { editingNew = false },
+            onRule = {
+                editingNew = false
+                onRule(null, it)
+            },
+        )
+    }
+}
+
+/** What the rule will send, before anything has: "1,284 files · 14 GB", or "New photos only". */
+@Composable
+private fun detail(
+    folder: Folder,
+    rule: FolderRule,
+): String {
+    val context = LocalContext.current
+    val items = pluralStringResource(R.plurals.home_files, folder.items, Words.count(folder.items))
+    return when (rule) {
+        FolderRule.Off, FolderRule.Everything -> {
+            items + " · " + Formatter.formatShortFileSize(context, folder.bytes)
+        }
+
+        is FolderRule.FromNow -> {
+            stringResource(R.string.setup_new_only)
+        }
+
+        is FolderRule.Since -> {
+            stringResource(R.string.folders_count_of, Words.count(folder.included), Words.count(folder.items)) +
+                " · " + Formatter.formatShortFileSize(context, folder.includedBytes)
+        }
+    }
+}
+
+/** All that the choices take in, so a large first upload is no surprise. */
+@Composable
+private fun totalLine(state: AppState): String {
+    val included = state.folders.sumOf { it.included }
+    return when {
+        state.nothingChosen -> {
+            stringResource(R.string.home_no_folder_chosen)
+        }
+
+        included == 0 -> {
+            stringResource(R.string.setup_new_only)
+        }
+
+        else -> {
+            pluralStringResource(R.plurals.folders_items, included, Words.count(included)) + " · " +
+                Formatter.formatShortFileSize(LocalContext.current, state.folders.sumOf { it.includedBytes })
+        }
+    }
 }
