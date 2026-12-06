@@ -174,14 +174,10 @@ internal fun FolderSearch(
 }
 
 /** The folders whose name or place has [query] in it; all of them for a blank one. */
-internal fun List<Folder>.matching(query: String) =
-    filter {
-        query.isBlank() ||
-            it.name.contains(
-                query,
-                ignoreCase = true,
-            ) || it.path.contains(query, ignoreCase = true)
-    }
+internal fun List<Folder>.matching(query: String): List<Folder> {
+    if (query.isBlank()) return this
+    return filter { it.name.contains(query, ignoreCase = true) || it.path.contains(query, ignoreCase = true) }
+}
 
 /** A folder's latest photo, so two folders of one name look different; a blank square for New folders. */
 @Composable

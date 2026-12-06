@@ -121,11 +121,11 @@ server whether it can pair; it tries.
   until the user picks them.
 - **The first screen.** After the permissions and the first listing, nothing is scheduled until the user answers the
   screen "Before the first backup": the folders with their rules and sizes (chosen ones first, in an order fixed when
-  the screen opens), *Use mobile data*, and the total the choices take in. Past 12 folders there is a search field, and pulling down
-  lists the photos again, as on the Folders screen. *Start backup* begins the first backup.
-  *Not now* keeps the choices and pauses backups (*Resume* on the home screen starts them), or, when nothing is
-  chosen, leaves the home screen at "No folder chosen". Until it is answered (`setupDone`), no backup is queued,
-  whatever the user changes; quitting meanwhile brings the screen back with the choices kept.
+  the screen opens), *Use mobile data*, and the total the choices take in. Past 12 folders there is a search field,
+  and pulling down lists the photos again, as on the Folders screen. *Start backup* begins the first backup. *Not
+  now* keeps the choices and pauses backups (*Resume* on the home screen starts them), or, when nothing is chosen,
+  leaves the home screen at "No folder chosen". Until it is answered (`setupDone`), no backup is queued, whatever
+  the user changes; quitting meanwhile brings the screen back with the choices kept.
 - The store is SQLite behind the `BackupStore` interface in `core`. One instance per process, with write-ahead
   logging, shared by the worker and the screens.
 
