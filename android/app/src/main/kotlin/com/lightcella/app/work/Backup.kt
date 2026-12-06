@@ -94,8 +94,9 @@ object Backup {
         if (!running.tryLock()) return
         val app = context.applicationContext as LightcellaApp
         try {
-            // Also while the user is choosing the first folders: a folder Android lists late shows after a pull down.
-            if (!MediaScanner.canRead(app) || !app.status.foldersOffered) return
+            // Also while the user is choosing the first folders, which a pull down lists again; an install from before
+            // that screen is set up already.
+            if (!MediaScanner.canRead(app) || !(app.status.foldersOffered || app.status.setupDone)) return
             val before = app.store.count(BackupState.PENDING)
             MediaScanner(app).sync(app.store, System.currentTimeMillis() / 1000)
             // New photos it found (taken while the phone kept the app from running) need a run. Not when Back up

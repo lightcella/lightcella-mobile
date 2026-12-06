@@ -123,6 +123,16 @@ class FirstSetupTest {
         assertFalse(backupQueued())
     }
 
+    /** An install from before the first screen is set up already and never offers its folders again. */
+    @Test
+    fun anInstallThatWasSetUpBeforeStillListsNewFoldersOnRefresh() {
+        shadowOf(app).grantPermissions(*MediaScanner.permissions.toTypedArray())
+        app.status.setupDone = true
+        photo(MediaStore.VOLUME_EXTERNAL_PRIMARY, 5, 11, "Trip", "Pictures/Trip/")
+        Backup.scanIfIdle(app)
+        assertTrue(app.store.folders().any { it.id == 11L })
+    }
+
     @Test
     fun startBeginsTheFirstBackup() {
         Connections.offerFolders(app)
