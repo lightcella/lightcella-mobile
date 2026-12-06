@@ -1,7 +1,9 @@
 package com.lightcella.app.work
 
+import com.lightcella.app.AppState
 import com.lightcella.app.LightcellaApp
 import com.lightcella.app.data.Connection
+import com.lightcella.app.data.Folder
 import com.lightcella.app.data.MediaScanner
 import com.lightcella.core.FolderRule
 
@@ -17,27 +19,54 @@ object Connections {
     ): Boolean {
         if (!app.credentials.save(connection)) return false
         app.store.reset()
+        app.status.foldersOffered = false
         app.status.setupDone = false
         app.status.setProblem(null, System.currentTimeMillis())
         return true
     }
 
     /**
-     * After connecting: lists the phone's photos once, so the folders can be shown, and backs up the camera folders.
-     * Other folders, and folders made later, are left out until the user picks them. Then the first backup.
+     * After connecting: lists the phone's photos once, so the folders can be shown, and proposes the phone's camera
+     * folder. Nothing is scheduled: that waits for the user ([finishSetup]). Called again after a quit, it keeps the
+     * choices made.
      */
-    fun setUp(app: LightcellaApp) {
-        if (!app.status.setupDone) {
-            MediaScanner(app).sync(app.store, System.currentTimeMillis() / 1000)
-            for (folder in app.store.folders()) {
-                if (folder.name.equals("Camera", ignoreCase = true)) app.store.setRule(folder.id, FolderRule.Everything)
-            }
-            app.status.setupDone = true
-            Scheduler.arm(app)
+    fun offerFolders(app: LightcellaApp) {
+        MediaScanner(app).sync(app.store, System.currentTimeMillis() / 1000)
+        if (app.status.foldersOffered) return
+        for (folder in app.store.folders()) {
+            if (isCameraFolder(folder)) app.store.setRule(folder.id, FolderRule.Everything)
         }
-        // The user-initiated job is refused if the user left meanwhile; the queue backs up then.
-        Scheduler.backupNow(app)
+        app.status.foldersOffered = true
     }
+
+    /** The phone's own camera folder: not another folder named Camera, nor the one on an SD card. */
+    internal fun isCameraFolder(folder: Folder) =
+        !folder.removable && folder.path.equals("DCIM/Camera", ignoreCase = true)
+
+    /**
+     * The user answered the first screen: with [start], the first backup begins; without, backups stay off, paused
+     * when something was chosen so that Resume keeps the choices, and not started when nothing was.
+     */
+    fun finishSetup(
+        app: LightcellaApp,
+        start: Boolean,
+    ) {
+        app.status.setupDone = true
+        Scheduler.arm(app)
+        when {
+            start -> Scheduler.backupNow(app)
+
+            // Refused if the user left meanwhile; the queue backs up then.
+            !nothingChosen(app) -> Scheduler.pause(app)
+        }
+    }
+
+    private fun nothingChosen(app: LightcellaApp) =
+        AppState(
+            folders = app.store.folders(),
+            rules = app.store.rules(),
+            defaultRule = app.store.defaultRule(),
+        ).nothingChosen
 
     /** Forgets the server on this phone. The password stays valid on the server until it is deleted there. */
     fun forget(app: LightcellaApp) {

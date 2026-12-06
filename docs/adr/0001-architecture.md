@@ -75,8 +75,8 @@ server whether it can pair; it tries.
   `elapsedRealtime`. The pairing id and poll secret are kept in `SavedStateHandle`, so the poll survives the
   process being killed while the user is in the browser.
 - **The password from a pairing is stored as soon as it arrives**, with its name and expiry, using `commit()`. The
-  server hands it out once, so it must not be lost. Backup is scheduled once the permissions are given; the first
-  run checks the server with `capabilities`, as every run does, and the home screen shows what it finds.
+  server hands it out once, so it must not be lost. Backup is scheduled once the user has answered the first screen;
+  the first run checks the server with `capabilities`, as every run does, and the home screen shows what it finds.
 - **Use a device password.** Server address and password. The shape (`lcdav_`, length, checksum) is checked
   offline, then `capabilities` is called with it; a 401 is "This password is wrong, expired or deleted."
 - **Address.** An address without a scheme is tried with `https://`. If the connection is refused, or something
@@ -116,8 +116,15 @@ server whether it can pair; it tries.
 - **Folder rules.** Each folder (by `BUCKET_ID`) is *Off*, *From now on*, *Since a date* or *Everything*.
   *Since a date* compares `DATE_TAKEN` (milliseconds; `DATE_ADDED` in seconds when empty). *From now on* records the
   items present when the rule is set (those a scan saw before it); anything added later is new. Items outside a rule
-  stay in the store as excluded, so changing a rule needs no rescan. After connecting, the folders named Camera are
-  set to *Everything*; other folders, and folders made later, are *Off* until the user picks them.
+  stay in the store as excluded, so changing a rule needs no rescan. After connecting, the phone's own camera folder
+  (`DCIM/Camera` on its main storage) is proposed as *Everything*; other folders, and folders made later, are *Off*
+  until the user picks them.
+- **The first screen.** After the permissions and the first listing, nothing is scheduled until the user answers the
+  screen "Before the first backup": the folders with their rules and sizes (chosen ones first, in an order fixed when
+  the screen opens), *Use mobile data*, and the total the choices take in. *Start backup* begins the first backup.
+  *Not now* keeps the choices and pauses backups (*Resume* on the home screen starts them), or, when nothing is
+  chosen, leaves the home screen at "No folder chosen". Until it is answered (`setupDone`), no backup is queued,
+  whatever the user changes; quitting meanwhile brings the screen back with the choices kept.
 - The store is SQLite behind the `BackupStore` interface in `core`. One instance per process, with write-ahead
   logging, shared by the worker and the screens.
 

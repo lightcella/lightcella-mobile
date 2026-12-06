@@ -183,6 +183,8 @@ object Scheduler {
         policy: ExistingWorkPolicy,
     ) {
         val status = (context.applicationContext as LightcellaApp).status
+        // Until the user has answered the first screen, a folder or network choice must not start a backup.
+        if (!status.setupDone) return
         // A Back up now still waiting in the queue stays one, whatever replaces it: at once, whatever the battery.
         val manual = status.startRequested && !status.startByJob
         val request =

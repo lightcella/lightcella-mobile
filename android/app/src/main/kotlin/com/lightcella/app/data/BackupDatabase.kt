@@ -347,13 +347,17 @@ class BackupDatabase(
             .rawQuery(
                 """SELECT f.*, latest.media_id, latest.volume, latest.video, latest.generation FROM
                      (SELECT folder_id, MAX(folder_name), MAX(folder_path), MAX(volume), COUNT(*) AS n,
-                        SUM(state = ?), SUM(state != ?),
+                        SUM(state = ?), SUM(state != ?), SUM(scanned_size), SUM(CASE WHEN state != ? THEN scanned_size ELSE 0 END),
                         (SELECT media_id FROM records r WHERE r.folder_id = records.folder_id
                          ORDER BY taken DESC, media_id LIMIT 1) AS latest_id
                       FROM records GROUP BY folder_id) f
                    JOIN records latest ON latest.media_id = f.latest_id
                    ORDER BY f.n DESC""",
-                arrayOf(BackupState.UPLOADED.code.toString(), BackupState.EXCLUDED.code.toString()),
+                arrayOf(
+                    BackupState.UPLOADED.code.toString(),
+                    BackupState.EXCLUDED.code.toString(),
+                    BackupState.EXCLUDED.code.toString(),
+                ),
             ).use { c ->
                 buildList {
                     while (c.moveToNext()) {
@@ -366,7 +370,9 @@ class BackupDatabase(
                                 items = c.getInt(4),
                                 backedUp = c.getInt(5),
                                 included = c.getInt(6),
-                                cover = thumbnail(c, 8),
+                                bytes = c.getLong(7),
+                                includedBytes = c.getLong(8),
+                                cover = thumbnail(c, 10),
                             ),
                         )
                     }

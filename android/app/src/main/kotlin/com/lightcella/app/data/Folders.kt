@@ -15,6 +15,9 @@ class Folder(
     val backedUp: Int,
     /** Of [items], those the folder's rule takes in. */
     val included: Int = items,
+    /** The size of all [items], and of the [included] ones, as the phone lists them. */
+    val bytes: Long = 0,
+    val includedBytes: Long = 0,
     /** Its latest photo or video, to show beside its name; null only where a folder is made up, as in previews. */
     val cover: Thumbnail? = null,
 )

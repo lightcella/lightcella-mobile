@@ -18,6 +18,7 @@ import com.lightcella.core.Pick
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -60,9 +61,9 @@ class BackupRepository(
     }
 
     /** Reads the state again; with [scan], lists the phone's photos first so new ones are counted. */
-    fun refresh(scan: Boolean = false) {
+    fun refresh(scan: Boolean = false): Job {
         val read = readsStarted.incrementAndGet()
-        scope.launch {
+        return scope.launch {
             val now = System.currentTimeMillis()
             if (scan) _state.update { it.copy(refreshing = true) }
             val loaded =

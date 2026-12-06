@@ -122,7 +122,12 @@ class Status(
         get() = prefs.getBoolean("changed_during_run", false)
         set(value) = prefs.edit { putBoolean("changed_during_run", value) }
 
-    /** The first scan after connecting is done and the folders are set: the home screen can show. */
+    /** The phone's photos were listed after connecting, and the folders proposed: the user's turn to choose. */
+    var foldersOffered: Boolean
+        get() = prefs.getBoolean("folders_offered", false)
+        set(value) = prefs.edit { putBoolean("folders_offered", value) }
+
+    /** The user chose, and started the backup or put it off: backups may run, and the home screen can show. */
     var setupDone: Boolean
         get() = prefs.getBoolean("setup_done", false)
         set(value) = prefs.edit { putBoolean("setup_done", value) }

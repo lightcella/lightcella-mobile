@@ -24,6 +24,7 @@ class SchedulerTest {
 
     @Before
     fun setUp() {
+        app.status.setupDone = true
         WorkManagerTestInitHelper.initializeTestWorkManager(
             app,
             Configuration.Builder().setExecutor(SynchronousExecutor()).build(),
