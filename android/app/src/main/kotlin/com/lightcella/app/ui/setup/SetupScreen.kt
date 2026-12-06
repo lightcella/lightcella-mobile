@@ -30,8 +30,11 @@ import com.lightcella.app.ui.common.Rows
 import com.lightcella.app.ui.common.SwitchRow
 import com.lightcella.app.ui.common.Words
 import com.lightcella.app.ui.folders.Cover
+import com.lightcella.app.ui.folders.FolderSearch
 import com.lightcella.app.ui.folders.RuleSheet
+import com.lightcella.app.ui.folders.SEARCH_FROM
 import com.lightcella.app.ui.folders.folderPlace
+import com.lightcella.app.ui.folders.matching
 import com.lightcella.app.ui.folders.ruleName
 import com.lightcella.core.FolderRule
 
@@ -58,6 +61,7 @@ fun SetupScreen(
             state,
             ids,
             finishing,
+            onRefresh = model::refresh,
             onRule = model::setRule,
             onMobileData = model::setUseMobileData,
             onStart = { model.finish(start = true, onDone) },
@@ -72,6 +76,7 @@ fun FirstBackupContent(
     state: AppState,
     order: List<Long>,
     finishing: Boolean,
+    onRefresh: () -> Unit,
     onRule: (Long?, FolderRule) -> Unit,
     onMobileData: (Boolean) -> Unit,
     onStart: () -> Unit,
@@ -81,9 +86,12 @@ fun FirstBackupContent(
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
     var editingNew by rememberSaveable { mutableStateOf(false) }
     val place = order.withIndex().associate { it.value to it.index }
-    val folders = state.folders.sortedBy { place[it.id] ?: Int.MAX_VALUE }
+    var query by rememberSaveable { mutableStateOf("") }
+    val folders = state.folders.matching(query).sortedBy { place[it.id] ?: Int.MAX_VALUE }
     Page(
         stringResource(R.string.setup_ready_title),
+        refreshing = state.refreshing,
+        onRefresh = onRefresh,
         bottom = {
             Muted(totalLine(state), Modifier.fillMaxWidth())
             PrimaryButton(
@@ -99,7 +107,12 @@ fun FirstBackupContent(
             Muted(stringResource(R.string.folders_intro), Modifier.weight(1f))
             InfoTip(stringResource(R.string.setup_ready_details))
         }
-        if (folders.isEmpty()) EmptyLine(stringResource(R.string.folders_none))
+        if (state.folders.size > SEARCH_FROM) FolderSearch(query) { query = it }
+        if (state.folders.isEmpty()) {
+            EmptyLine(stringResource(R.string.folders_none))
+        } else if (folders.isEmpty()) {
+            EmptyLine(stringResource(R.string.folders_no_match))
+        }
         Rows(
             *folders
                 .map<Folder, @Composable () -> Unit> { folder ->
