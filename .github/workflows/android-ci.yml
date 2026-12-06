@@ -55,7 +55,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
       # Validates the wrapper jar and writes the cache only from main.
       - uses: gradle/actions/setup-gradle@v6
       - run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug ktlintCheck :app:assembleDebug

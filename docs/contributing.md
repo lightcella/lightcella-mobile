@@ -2,7 +2,7 @@
 
 ## Setup
 
-- JDK 17
+- JDK 21 (the app tests run Android 16 in Robolectric, which needs it)
 - The Android SDK, with `ANDROID_HOME` set or `sdk.dir` in `android/local.properties`. Gradle downloads the
   platform it needs if its license is accepted (`sdkmanager --licenses`).
 - A Lightcella server, 0.4.0 or newer, for trying the app.
