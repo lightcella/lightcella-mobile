@@ -33,10 +33,12 @@ the JVM. Keep Android types out of it.
 
 Versions live in `android/gradle/libs.versions.toml`. Gradle checks every downloaded file against
 `android/gradle/verification-metadata.xml`, so after adding or updating a dependency, regenerate it and review the
-diff:
+diff. Run it from an empty Gradle cache, as CI has: Gradle records only the files it reads, and with a used cache
+it can read a library's `.pom` where CI reads its `.module`. Keep the existing file: Gradle only adds to it, and an
+entry no build reads costs nothing.
 
 ```bash
-./gradlew --write-verification-metadata sha256 :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:lintDebug ktlintCheck
+GRADLE_USER_HOME=$(mktemp -d) ./gradlew --write-verification-metadata sha256 :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:lintDebug ktlintCheck
 ```
 
 A new dependency needs a reason: what it saves over writing the code, how much it adds to the APK, and who
