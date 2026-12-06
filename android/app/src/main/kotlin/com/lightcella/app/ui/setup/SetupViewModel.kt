@@ -55,6 +55,9 @@ class SetupViewModel(
         }
     }
 
+    /** Lists the phone's photos again: a folder Android had not listed yet shows. */
+    fun refresh() = repository.refresh(scan = true)
+
     fun setRule(
         folderId: Long?,
         rule: FolderRule,

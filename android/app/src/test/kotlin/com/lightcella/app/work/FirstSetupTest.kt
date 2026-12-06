@@ -10,6 +10,7 @@ import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.lightcella.app.LightcellaApp
 import com.lightcella.app.data.FakeMediaStore
+import com.lightcella.app.data.MediaScanner
 import com.lightcella.app.data.mountVolume
 import com.lightcella.core.FolderRule
 import org.junit.Assert.assertEquals
@@ -20,6 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 
 /** After connecting: the phone's folders are proposed, and nothing is backed up until the user answers. */
 @RunWith(RobolectricTestRunner::class)
@@ -107,6 +109,17 @@ class FirstSetupTest {
         Connections.offerFolders(app)
         Scheduler.backupSoon(app)
         Scheduler.restart(app)
+        assertFalse(backupQueued())
+    }
+
+    @Test
+    fun aFolderListedLaterShowsWhileChoosingAndStartsNoBackup() {
+        shadowOf(app).grantPermissions(*MediaScanner.permissions.toTypedArray())
+        Connections.offerFolders(app)
+        photo(MediaStore.VOLUME_EXTERNAL_PRIMARY, 5, 11, "Trip", "Pictures/Trip/")
+        Backup.scanIfIdle(app)
+        assertTrue(app.store.folders().any { it.id == 11L })
+        assertEquals(null, ruleOfBucket(11))
         assertFalse(backupQueued())
     }
 
