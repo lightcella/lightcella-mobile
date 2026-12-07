@@ -175,6 +175,13 @@ server whether it can pair; it tries.
 - Nothing runs when there is nothing to send. A run starts when MediaStore reports a new or changed photo or video
   (content-URI trigger, 30 s to 5 min after the change), or while files are waiting: then an hourly run repeats
   until the queue is empty.
+- A new photo waits before it is sent, so one taken by mistake can be deleted: 15 minutes by default for everyone,
+  one setting for all folders, never less than 5 s. It counts from the file's modification time, so a file copied
+  in with an old date does not wait, and an edit makes it wait again. The trigger scans the photos itself and queues a
+  run for when the first of those still waiting has waited enough, so a photo that must wait costs no request to
+  the server, and a run queued for a photo that was deleted meanwhile is cancelled. A photo already hashed, with an
+  upload to go on with, or picked by hand does not wait. *Back up now* (and every button that asks for a backup right
+  away) stores the time of the tap: what was modified before it does not wait, what comes after still does.
 - All runs go through one unique WorkManager queue, and one run at a time per process: *Back up now* on Android 14+
   is a separate job and waits for a run in progress. A run stops when the system asks and resumes from the server's
   offset next time. The server is contacted before the scan, so a run where it cannot be reached costs one request.
