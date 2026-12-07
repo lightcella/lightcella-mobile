@@ -20,9 +20,13 @@ class TriggerWorker(
 ) : Worker(context, params) {
     override fun doWork(): Result {
         // Scanned here, not by a run: a run connects to the server first, and a photo that must still wait is no reason.
-        Backup.scanIfIdle(applicationContext, schedule = false)
-        Scheduler.backupSoon(applicationContext)
-        Scheduler.armTrigger(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        try {
+            Backup.scanIfIdle(applicationContext, schedule = false)
+        } finally {
+            // Whatever the scan did: the run scans again, and the next change must still wake the app.
+            Scheduler.backupSoon(applicationContext)
+            Scheduler.armTrigger(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        }
         return Result.success()
     }
 }
@@ -35,7 +39,14 @@ class BackupWorker(
 
     override fun doWork(): Result {
         val network = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) network else null
-        val outcome = Backup.run(applicationContext, network, signal)
+        val outcome =
+            try {
+                Backup.run(applicationContext, network, signal)
+            } catch (e: Exception) {
+                // A bug must not leave nothing queued: the failure is still thrown, and the hourly retry is set.
+                Scheduler.next(applicationContext, RunOutcome.RETRY_LATER)
+                throw e
+            }
         // A run the system stopped is retried by WorkManager once its constraints hold again.
         if (outcome == RunOutcome.STOPPED && signal.stopped) return Result.retry()
         Scheduler.next(applicationContext, outcome)

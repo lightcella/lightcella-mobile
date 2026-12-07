@@ -16,6 +16,9 @@ fun interface MediaReader {
      * mounted. A reader that cannot tell says none.
      */
     fun gone(items: List<ScannedMedia>): Set<Long> = emptySet()
+
+    /** Whether [volume] is mounted. Files on one that is not are left waiting: reading them would only fail. */
+    fun mounted(volume: String): Boolean = true
 }
 
 /**

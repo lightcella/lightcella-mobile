@@ -18,6 +18,7 @@ class BackupRunnerTest {
     private val server = MockWebServer()
     private val store = MemoryStore()
     private val files = mutableMapOf<Long, ByteArray>()
+    private val unmounted = mutableSetOf<String>()
     private var now = 1_000_000L
     private lateinit var runner: BackupRunner
 
@@ -29,7 +30,13 @@ class BackupRunnerTest {
         server.start()
         val client =
             UploadClient(server.url("/"), "lcdav_x", lightcellaHttpClient().build(), RunRetries(sleep = {}))
-        val reader = MediaReader { files[it.mediaId]?.let(::ByteArrayInputStream) ?: throw IOException("gone") }
+        val reader =
+            object : MediaReader {
+                override fun open(media: ScannedMedia) =
+                    files[media.mediaId]?.let(::ByteArrayInputStream) ?: throw IOException("gone")
+
+                override fun mounted(volume: String) = volume !in unmounted
+            }
         runner = BackupRunner(store, reader, client, "server-1", clock = { now }, shouldStop = { false })
     }
 
@@ -42,12 +49,13 @@ class BackupRunnerTest {
         name: String = "IMG_$id.jpg",
         folder: Long = 1,
         mtime: Long = 0,
+        volume: String = "external_primary",
     ) {
         files[id] = bytes.toByteArray()
         val media =
             ScannedMedia(
                 id,
-                "external_primary",
+                volume,
                 folder,
                 "Camera",
                 false,
@@ -429,6 +437,16 @@ class BackupRunnerTest {
         assertEquals(BackupState.FAILED, state(2))
         assertEquals("Empty file", store.find(2)!!.error)
         assertEquals(BackupState.FAILED, state(3))
+    }
+
+    @Test
+    fun filesOnAVolumeThatIsNotMountedAreLeftWaitingNotFailed() {
+        add(1, volume = "1a2b-3c4d")
+        unmounted += "1a2b-3c4d"
+        repeat(BackupRunner.MAX_ATTEMPTS + 1) { assertTrue(runner.run(info)) }
+        assertEquals(BackupState.PENDING, state(1))
+        assertEquals(0, store.find(1)!!.attempts)
+        assertEquals(0, server.requestCount)
     }
 
     @Test

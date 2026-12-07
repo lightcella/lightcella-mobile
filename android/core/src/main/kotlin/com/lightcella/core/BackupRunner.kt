@@ -106,9 +106,10 @@ class BackupRunner(
             after = batch.last().let { RecordCursor(it.media.takenMillis, it.mediaId) }
 
             val hashed = mutableListOf<BackupRecord>()
+            val offline = batch.map { it.media.volume }.distinct().filterNot(media::mounted)
             for (record in batch) {
                 if (shouldStop()) return false
-                if (!record.isReady(readyAt)) continue
+                if (!record.isReady(readyAt) || record.media.volume in offline) continue
                 // Rules decide at send time too: a record may be PENDING from before a rule changed.
                 val ruled = record.ruledBy(rules[record.media.folderId] ?: default)
                 if (ruled.state != BackupState.PENDING) {

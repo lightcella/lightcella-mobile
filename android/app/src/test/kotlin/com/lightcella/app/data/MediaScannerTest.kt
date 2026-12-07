@@ -7,12 +7,14 @@ import androidx.test.core.app.ApplicationProvider
 import com.lightcella.app.LightcellaApp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.IOException
 
 /** What a scan finds in the media index: on Android 11+ by generation, before by dates and full paths. */
 @RunWith(RobolectricTestRunner::class)
@@ -56,6 +58,14 @@ class MediaScannerTest {
             put("is_trashed", if (trashed) 1 else 0)
         },
     )
+
+    @Test
+    fun aMediaStoreThatAnswersNothingIsNotTakenForAnEmptyOne() {
+        mount(primary = true, uuid = null)
+        item(MediaStore.VOLUME_EXTERNAL_PRIMARY, 1)
+        index.unanswered = true
+        assertThrows(IOException::class.java) { MediaScanner(app).scan(0) }
+    }
 
     @Test
     fun theVolumesAreThePhonesAndItsSdCardsByMediaStoreName() {

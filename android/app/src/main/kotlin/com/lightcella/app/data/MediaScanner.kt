@@ -15,6 +15,7 @@ import com.lightcella.core.BackupStore
 import com.lightcella.core.MediaReader
 import com.lightcella.core.MediaSync
 import com.lightcella.core.ScannedMedia
+import java.io.IOException
 import java.io.InputStream
 
 /**
@@ -136,7 +137,9 @@ class MediaScanner(
             } else {
                 context.contentResolver.query(uri, columns, selection, args, null)
             }
-        cursor?.use { c ->
+        // Not an empty listing: a full one would take every record of the volume for deleted.
+        if (cursor == null) throw IOException("MediaStore did not answer for $volume")
+        cursor.use { c ->
             while (c.moveToNext()) {
                 val name = c.getString(1) ?: continue
                 val path = c.getString(10)
@@ -173,6 +176,8 @@ class MediaScanner(
         }
         return context.contentResolver.openInputStream(uri) ?: throw java.io.FileNotFoundException(uri.toString())
     }
+
+    override fun mounted(volume: String) = volume in mountedVolumes()
 
     override fun gone(items: List<ScannedMedia>): Set<Long> {
         val mounted = mountedVolumes()
