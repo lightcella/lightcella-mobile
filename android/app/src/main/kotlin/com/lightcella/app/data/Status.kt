@@ -185,6 +185,11 @@ class Status(
         get() = prefs.getLong("last_run_ready_at", 0)
         set(value) = prefs.edit { putLong("last_run_ready_at", value) }
 
+    /** When the last run began (seconds since the epoch): a photo first seen after it is new, whatever its date. */
+    var lastRunAt: Long
+        get() = prefs.getLong("last_run_at", 0)
+        set(value) = prefs.edit { putLong("last_run_at", value) }
+
     /**
      * When the next run is owed for what a run left over or could not get to (seconds since the epoch); 0 when none is.
      * Kept here, not only in the delay of the queued run, so that whatever queues a run next can take the sooner of

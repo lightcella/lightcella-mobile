@@ -12,7 +12,8 @@ class SchedulingTest {
     private val store = MemoryStore()
     private val now = 10_000L
 
-    private fun scheduling(lastRunReadyAt: Long = 0) = Scheduling(store, Waiting(100), lastRunReadyAt)
+    private fun scheduling(lastRunReadyAt: Long = 0) =
+        Scheduling(store, Waiting(100), lastRunReadyAt, lastRunAt = Long.MAX_VALUE)
 
     private fun pending(
         id: Long,

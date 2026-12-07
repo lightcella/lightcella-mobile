@@ -86,11 +86,12 @@ class SchedulerTest {
     private fun pending(
         id: Long,
         mtime: Long,
+        seen: Long = mtime,
     ) = app.store.saveScan(
         listOf(
             BackupRecord(
                 ScannedMedia(id, "external_primary", 1, "Camera", false, "IMG_$id.jpg", mtime, id, id, 10),
-                firstSeenAt = mtime,
+                firstSeenAt = seen,
             ),
         ),
         emptyList(),
@@ -172,6 +173,7 @@ class SchedulerTest {
     fun leftoversAreRetriedInAnHourNotAtOnce() {
         // The run that left it took what was ready at its start.
         app.status.lastRunReadyAt = nowSeconds - 900
+        app.status.lastRunAt = app.status.lastRunReadyAt
         pending(1, nowSeconds - 3600)
         Scheduler.next(app, RunOutcome.RETRY_LATER)
         assertEquals(TimeUnit.MINUTES.toMillis(60), queued().initialDelayMillis)
@@ -181,6 +183,7 @@ class SchedulerTest {
     fun aPhotoThatBecameReadyDuringARunThatMustBeRetriedIsNotHeldForTheHour() {
         // Left over: ready when the run began. The other was still waiting then and has waited enough since.
         app.status.lastRunReadyAt = nowSeconds - 1500
+        app.status.lastRunAt = app.status.lastRunReadyAt
         pending(1, nowSeconds - 3600)
         pending(2, nowSeconds - 1000)
         Scheduler.next(app, RunOutcome.RETRY_LATER)
@@ -191,6 +194,7 @@ class SchedulerTest {
     fun aNewPhotoDoesNotPushBackTheRetryOwedForWhatAnEarlierRunLeft() {
         app.status.waitSeconds = 24 * 3600
         app.status.lastRunReadyAt = nowSeconds - 3600
+        app.status.lastRunAt = app.status.lastRunReadyAt
         pending(1, nowSeconds - 3 * 24 * 3600)
         Scheduler.next(app, RunOutcome.RETRY_LATER)
         assertEquals(TimeUnit.MINUTES.toMillis(60), queued().initialDelayMillis)
@@ -200,8 +204,19 @@ class SchedulerTest {
     }
 
     @Test
+    fun aReadyPhotoCopiedInWithAnOldDateAfterARunIsSentAtOnce() {
+        app.status.lastRunReadyAt = nowSeconds - 900
+        app.status.lastRunAt = nowSeconds - 900
+        // Dated long ago, first seen just now: nothing ripens, yet it is new.
+        pending(1, nowSeconds - 3600, seen = nowSeconds)
+        Scheduler.backupSoon(app)
+        assertEquals(0L, queued().initialDelayMillis)
+    }
+
+    @Test
     fun aPhotoStillWaitingComesBeforeTheHourlyRetry() {
         app.status.lastRunReadyAt = nowSeconds - 900
+        app.status.lastRunAt = app.status.lastRunReadyAt
         pending(1, nowSeconds - 3600)
         pending(2, nowSeconds - 14 * 60)
         Scheduler.next(app, RunOutcome.RETRY_LATER)
@@ -240,6 +255,7 @@ class SchedulerTest {
     fun aNewPhotoThatMustWaitDoesNotBringAnOwedRetryToNow() {
         pending(1, nowSeconds - 3600)
         app.status.lastRunReadyAt = app.status.waiting.readyAt(nowSeconds)
+        app.status.lastRunAt = app.status.lastRunReadyAt
         Scheduler.next(app, RunOutcome.RETRY_LATER)
         pending(2, nowSeconds)
         Scheduler.backupSoon(app)

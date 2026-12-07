@@ -126,13 +126,16 @@ class BackupDatabase(
                 arrayOf(BackupState.PENDING.code.toString(), readyAt.toString()),
             ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
-    override fun firstToRipen(readyAt: Long): Long? =
+    override fun firstToRipen(
+        readyAt: Long,
+        seenAfter: Long,
+    ): Long? =
         readableDatabase
             .rawQuery(
-                """SELECT MIN(waits_from) FROM (SELECT MIN(mtime, first_seen) AS waits_from FROM records
+                """SELECT MIN(waits_from) FROM (SELECT MIN(mtime, first_seen) AS waits_from, first_seen FROM records
                    WHERE state = ? AND content_hash IS NULL AND session_id IS NULL AND pick IS NULL)
-                   WHERE waits_from > CAST(? AS INTEGER)""",
-                arrayOf(BackupState.PENDING.code.toString(), readyAt.toString()),
+                   WHERE waits_from > CAST(? AS INTEGER) OR first_seen > CAST(? AS INTEGER)""",
+                arrayOf(BackupState.PENDING.code.toString(), readyAt.toString(), seenAfter.toString()),
             ).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
 
     override fun all(): Map<Long, BackupRecord> = query(null, null).associateBy { it.mediaId }

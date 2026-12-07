@@ -16,10 +16,15 @@ class MemoryStore : BackupStore {
     override fun countReady(readyAt: Long) =
         records.values.count { it.state == BackupState.PENDING && it.isReady(readyAt) }
 
-    override fun firstToRipen(readyAt: Long) =
-        records.values
-            .filter { it.state == BackupState.PENDING && !it.isReady(readyAt) }
-            .minOfOrNull { minOf(it.media.mtimeSeconds, it.firstSeenAt) }
+    override fun firstToRipen(
+        readyAt: Long,
+        seenAfter: Long,
+    ) = records.values
+        .filter {
+            it.state == BackupState.PENDING &&
+                it.contentHash == null && it.sessionId == null && it.pick == null &&
+                (!it.isReady(readyAt) || it.firstSeenAt > seenAfter)
+        }.minOfOrNull { minOf(it.media.mtimeSeconds, it.firstSeenAt) }
 
     override fun all(): Map<Long, BackupRecord> = HashMap(records)
 

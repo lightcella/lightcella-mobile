@@ -269,6 +269,18 @@ class DatabaseRulesTest {
     }
 
     @Test
+    fun firstToRipenAlsoCountsWhatWasFirstSeenAfterTheLastRunWhateverItsDate() {
+        val db = BackupDatabase(context)
+        db.setRule(2, FolderRule.Everything)
+        // Ready, dated long ago: seen before the run at 50 it is left over, after it is new.
+        db.add(BackupRecord(media(1, 2).copy(mtimeSeconds = 10), firstSeenAt = 40))
+        db.add(BackupRecord(media(2, 2).copy(mtimeSeconds = 20), firstSeenAt = 60))
+        assertEquals(null, db.firstToRipen(30))
+        assertEquals(20L, db.firstToRipen(30, seenAfter = 50))
+        db.close()
+    }
+
+    @Test
     fun anywayUndoesADeleteInTheWebAppOnceThenIsAlways() {
         val db = BackupDatabase(context)
         db.setRule(2, FolderRule.Everything)

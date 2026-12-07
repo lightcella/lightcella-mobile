@@ -12,9 +12,23 @@ class WaitingTest {
     private fun pending(
         id: Long,
         mtime: Long,
+        seen: Long = mtime,
     ) {
         val media = ScannedMedia(id, "external_primary", 1, "Camera", false, "IMG_$id.jpg", mtime, id, id, 10)
-        store.records[id] = BackupRecord(media, firstSeenAt = mtime)
+        store.records[id] = BackupRecord(media, firstSeenAt = seen)
+    }
+
+    @Test
+    fun aReadyPhotoFirstSeenAfterTheLastRunWakesAtOnceWhateverItsDate() {
+        // Copied in with an old date after the run: nothing ripens, yet it is new.
+        pending(1, mtime = 100, seen = 990)
+        assertEquals(Duration.ZERO, waiting.wakeIn(store, now = 1000, lastReadyAt = 900, lastRunAt = 950))
+    }
+
+    @Test
+    fun aReadyPhotoFirstSeenBeforeTheLastRunIsLeftOverNotNew() {
+        pending(1, mtime = 100, seen = 940)
+        assertEquals(null, waiting.wakeIn(store, now = 1000, lastReadyAt = 900, lastRunAt = 950))
     }
 
     @Test

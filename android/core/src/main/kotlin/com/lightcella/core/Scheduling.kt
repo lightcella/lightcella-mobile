@@ -45,6 +45,8 @@ class Scheduling(
     private val waiting: Waiting,
     /** The time up to which the last run took what was modified: what ripened since is not left over, but new. */
     private val lastRunReadyAt: Long,
+    /** When the last run began: a photo first seen after it is new, whatever its date. */
+    private val lastRunAt: Long,
 ) {
     /**
      * After a run that ended with [outcome]: the retry that outcome owes, and the run for the sooner of it and the first
@@ -86,7 +88,7 @@ class Scheduling(
     private fun wakeIn(
         now: Long,
         retryDueAt: Long,
-    ) = waiting.wakeIn(store, now, lastRunReadyAt, retryDueAt)
+    ) = waiting.wakeIn(store, now, lastRunReadyAt, lastRunAt, retryDueAt)
 
     companion object {
         /** How long after a run the files it could not send are tried again. */

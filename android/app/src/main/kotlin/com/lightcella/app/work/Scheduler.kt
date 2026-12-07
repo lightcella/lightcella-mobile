@@ -169,7 +169,8 @@ object Scheduler {
         if (scheduling(app).nothingToDo(keepsARun(app))) WorkManager.getInstance(context).cancelUniqueWork(BACKUP)
     }
 
-    private fun scheduling(app: LightcellaApp) = Scheduling(app.store, app.status.waiting, app.status.lastRunReadyAt)
+    private fun scheduling(app: LightcellaApp) =
+        Scheduling(app.store, app.status.waiting, app.status.lastRunReadyAt, app.status.lastRunAt)
 
     /**
      * Whether a queued run is still owed with nothing waiting (a problem, a failing Keystore, a server that could not be

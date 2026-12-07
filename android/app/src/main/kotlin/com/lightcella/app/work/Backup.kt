@@ -167,6 +167,7 @@ object Backup {
         val store = app.store
         val readyAt = status.waiting.readyAt(now / 1000)
         status.lastRunReadyAt = readyAt
+        status.lastRunAt = now / 1000
         // This run takes up what was owed; it says again at its end what it leaves.
         status.retryDueAt = 0
         val runner =
