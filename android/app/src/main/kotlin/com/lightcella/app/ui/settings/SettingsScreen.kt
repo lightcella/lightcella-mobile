@@ -4,12 +4,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -17,13 +24,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lightcella.app.AppState
 import com.lightcella.app.R
 import com.lightcella.app.data.Connection
+import com.lightcella.app.ui.common.ChoiceRow
+import com.lightcella.app.ui.common.DAY
 import com.lightcella.app.ui.common.DialogButton
+import com.lightcella.app.ui.common.HOUR
 import com.lightcella.app.ui.common.LinkButton
+import com.lightcella.app.ui.common.MINUTE
 import com.lightcella.app.ui.common.Muted
 import com.lightcella.app.ui.common.Page
 import com.lightcella.app.ui.common.Rows
@@ -33,7 +46,9 @@ import com.lightcella.app.ui.common.SwitchRow
 import com.lightcella.app.ui.common.Words
 import com.lightcella.app.ui.common.appVersion
 import com.lightcella.app.ui.common.openWebApp
+import com.lightcella.app.ui.common.waitText
 import com.lightcella.core.ServerAddress
+import com.lightcella.core.Waiting
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
@@ -48,6 +63,7 @@ fun SettingsScreen(
         state,
         onBack,
         onPaused = model::setPaused,
+        onWait = model::setWait,
         onMobileData = model::setUseMobileData,
         onCharging = model::setOnlyWhileCharging,
         onDisconnect = { model.disconnect(onDisconnected) },
@@ -61,6 +77,7 @@ fun SettingsContent(
     state: AppState,
     onBack: () -> Unit,
     onPaused: (Boolean) -> Unit,
+    onWait: (Long) -> Unit,
     onMobileData: (Boolean) -> Unit,
     onCharging: (Boolean) -> Unit,
     onDisconnect: () -> Unit,
@@ -69,6 +86,7 @@ fun SettingsContent(
 ) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     var licences by rememberSaveable { mutableStateOf(false) }
+    var choosing by rememberSaveable { mutableStateOf(false) }
     Page(stringResource(R.string.common_settings), onBack = onBack) {
         Rows(
             {
@@ -78,6 +96,18 @@ fun SettingsContent(
                     state.paused,
                     onPaused,
                 )
+            },
+            {
+                ChoiceRow(
+                    stringResource(R.string.settings_wait),
+                    stringResource(R.string.settings_wait_line),
+                    if (state.waitSeconds <= Waiting.MIN_SECONDS) {
+                        stringResource(R.string.settings_wait_off, waitText(Waiting.MIN_SECONDS))
+                    } else {
+                        waitText(state.waitSeconds)
+                    },
+                    stringResource(R.string.settings_wait_details),
+                ) { choosing = true }
             },
             {
                 SwitchRow(
@@ -140,6 +170,9 @@ fun SettingsContent(
             dismissButton = { DialogButton(stringResource(R.string.common_cancel)) { confirm = false } },
         )
     }
+    if (choosing) {
+        WaitDialog(state.waitSeconds, onChosen = onWait, onDismiss = { choosing = false })
+    }
     if (licences) {
         AlertDialog(
             onDismissRequest = { licences = false },
@@ -184,3 +217,137 @@ private fun ServerCard(
         SecondaryButton(stringResource(R.string.settings_open_web_app), onWebApp)
     }
 }
+
+private val PRESETS = listOf(0L, MINUTE, 5 * MINUTE, 15 * MINUTE, HOUR)
+
+/** The presets, and a field for any other duration. */
+@Composable
+private fun WaitDialog(
+    current: Long,
+    onChosen: (Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    // What is stored is never below the minimum, so Off is the minimum.
+    val shown = if (current == Waiting.MIN_SECONDS) 0L else current
+    val startsCustom = shown !in PRESETS
+    var custom by rememberSaveable { mutableStateOf(startsCustom) }
+    if (custom) {
+        CustomWait(
+            current,
+            onChosen = {
+                onChosen(it)
+                onDismiss()
+            },
+            // Opened straight into it, there is no list to go back to.
+            onCancel = if (startsCustom) onDismiss else ({ custom = false }),
+            onDismiss = onDismiss,
+        )
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.settings_wait)) },
+        text = {
+            Column {
+                for (seconds in PRESETS) {
+                    val label =
+                        if (seconds == 0L) {
+                            stringResource(R.string.settings_wait_off, waitText(Waiting.MIN_SECONDS))
+                        } else {
+                            waitText(seconds)
+                        }
+                    ChoiceOption(label, selected = shown == seconds) {
+                        onChosen(seconds)
+                        onDismiss()
+                    }
+                }
+                ChoiceOption(stringResource(R.string.settings_wait_custom), selected = false) { custom = true }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { DialogButton(stringResource(R.string.common_cancel), onClick = onDismiss) },
+    )
+}
+
+@Composable
+private fun ChoiceOption(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .selectable(selected, role = Role.RadioButton, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(text)
+    }
+}
+
+private val UNITS = listOf(MINUTE, HOUR, DAY)
+
+/** An amount and the unit of it: minutes, hours or days. */
+@Composable
+private fun CustomWait(
+    current: Long,
+    onChosen: (Long) -> Unit,
+    onCancel: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val startUnit = UNITS.lastOrNull { current % it == 0L && current >= it } ?: MINUTE
+    var unit by rememberSaveable { mutableLongStateOf(startUnit) }
+    var amount by rememberSaveable { mutableStateOf((current / startUnit).coerceAtLeast(1).toString()) }
+    val seconds = amount.toLongOrNull()?.takeIf { it in 1..MAX_AMOUNT }?.times(unit)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.settings_wait_custom_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = amount,
+                    onValueChange = { amount = it.filter(Char::isDigit).take(3) },
+                    label = { Text(stringResource(R.string.settings_wait_amount)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (u in UNITS) {
+                        FilterChip(
+                            selected = unit == u,
+                            onClick = { unit = u },
+                            label = { Text(waitUnitName(u)) },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            DialogButton(
+                stringResource(R.string.settings_wait_save),
+                color =
+                    if (seconds != null) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+            ) { seconds?.let(onChosen) }
+        },
+        dismissButton = { DialogButton(stringResource(R.string.common_cancel), onClick = onCancel) },
+    )
+}
+
+@Composable
+private fun waitUnitName(unit: Long): String =
+    stringResource(
+        when (unit) {
+            DAY -> R.string.settings_wait_days
+            HOUR -> R.string.settings_wait_hours
+            else -> R.string.settings_wait_minutes
+        },
+    )
+
+private const val MAX_AMOUNT = 999L

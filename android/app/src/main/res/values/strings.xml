@@ -191,6 +191,35 @@
     <string name="settings_pause_line">Stops all uploads</string>
     <string name="settings_mobile_data">Use mobile data</string>
     <string name="settings_mobile_data_line">Otherwise only on Wi-Fi</string>
+    <string name="settings_wait">Wait before backing up</string>
+    <string name="settings_wait_line">Lets you delete a photo before it\'s sent</string>
+    <string name="settings_wait_details">New photos wait this long before upload, so you can delete one taken by mistake. Back up now skips the wait.</string>
+    <string name="settings_wait_off">Off (%1$s)</string>
+    <string name="settings_wait_custom">Custom…</string>
+    <string name="settings_wait_custom_title">Custom wait</string>
+    <string name="settings_wait_save">Save</string>
+    <string name="settings_wait_amount">Amount</string>
+    <string name="settings_wait_minutes">minutes</string>
+    <string name="settings_wait_hours">hours</string>
+    <string name="settings_wait_days">days</string>
+    <string name="home_sending_in">Sending in %1$s</string>
+    <string name="home_sending_in_a_moment">Sending in a moment</string>
+    <plurals name="wait_seconds">
+        <item quantity="one">%d second</item>
+        <item quantity="other">%d seconds</item>
+    </plurals>
+    <plurals name="wait_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <plurals name="wait_hours">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
+    <plurals name="wait_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
     <string name="settings_charging">Only while charging</string>
     <string name="settings_charging_line">Saves battery</string>
     <string name="settings_disconnect">Disconnect this phone</string>

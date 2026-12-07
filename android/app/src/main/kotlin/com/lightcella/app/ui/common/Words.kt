@@ -105,3 +105,35 @@ fun ago(
         is Elapsed.Days -> pluralStringResource(R.plurals.words_days_ago, e.n, e.n)
         is Elapsed.On -> stringResource(R.string.words_on_day, e.day)
     }
+
+/** A wait as the largest unit that holds it whole: "15 minutes", "2 hours", "90 seconds". */
+@Composable
+fun waitText(seconds: Long): String =
+    when {
+        seconds % DAY == 0L -> {
+            pluralStringResource(R.plurals.wait_days, (seconds / DAY).toInt(), (seconds / DAY).toInt())
+        }
+
+        seconds % HOUR == 0L -> {
+            pluralStringResource(R.plurals.wait_hours, (seconds / HOUR).toInt(), (seconds / HOUR).toInt())
+        }
+
+        seconds % MINUTE == 0L -> {
+            pluralStringResource(
+                R.plurals.wait_minutes,
+                (seconds / MINUTE).toInt(),
+                (
+                    seconds /
+                        MINUTE
+                ).toInt(),
+            )
+        }
+
+        else -> {
+            pluralStringResource(R.plurals.wait_seconds, seconds.toInt(), seconds.toInt())
+        }
+    }
+
+const val MINUTE = 60L
+const val HOUR = 3600L
+const val DAY = 86_400L

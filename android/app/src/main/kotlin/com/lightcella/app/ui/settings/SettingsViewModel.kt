@@ -13,6 +13,8 @@ class SettingsViewModel(
 
     fun setUseMobileData(on: Boolean) = repository.setUseMobileData(on)
 
+    fun setWait(seconds: Long) = repository.setWait(seconds)
+
     fun setOnlyWhileCharging(on: Boolean) = repository.setOnlyWhileCharging(on)
 
     /** Forgets the server on this phone; [onDone] after. */
