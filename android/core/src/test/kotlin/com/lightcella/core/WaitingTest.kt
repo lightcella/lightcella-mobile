@@ -89,6 +89,20 @@ class WaitingTest {
     }
 
     @Test
+    fun theWakeIsTheSoonerOfTheRetryOwedAndTheFirstPhotoToRipen() {
+        pending(1, mtime = 950)
+        assertEquals(50.seconds, waiting.wakeIn(store, now = 1000, lastReadyAt = 0, retryDueAt = 4600))
+        assertEquals(30.seconds, waiting.wakeIn(store, now = 1000, lastReadyAt = 0, retryDueAt = 1030))
+    }
+
+    @Test
+    fun aRetryOwedWakesWhenNothingIsWaitingAndAtOnceWhenItIsOverdue() {
+        assertEquals(3600.seconds, waiting.wakeIn(store, now = 1000, lastReadyAt = 0, retryDueAt = 4600))
+        assertEquals(Duration.ZERO, waiting.wakeIn(store, now = 1000, lastReadyAt = 0, retryDueAt = 900))
+        assertEquals(null, waiting.wakeIn(store, now = 1000, lastReadyAt = 0, retryDueAt = 0))
+    }
+
+    @Test
     fun theBoundaryIsExact() {
         pending(1, mtime = 900)
         assertEquals(Duration.ZERO, waiting.wakeIn(store, now = 1000, lastReadyAt = 0))

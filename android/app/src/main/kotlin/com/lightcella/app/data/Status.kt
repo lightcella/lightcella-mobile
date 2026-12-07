@@ -185,6 +185,15 @@ class Status(
         get() = prefs.getLong("last_run_ready_at", 0)
         set(value) = prefs.edit { putLong("last_run_ready_at", value) }
 
+    /**
+     * When the next run is owed for what a run left over or could not get to (seconds since the epoch); 0 when none is.
+     * Kept here, not only in the delay of the queued run, so that whatever queues a run next can take the sooner of
+     * this and the time a waiting photo is ready.
+     */
+    var retryDueAt: Long
+        get() = prefs.getLong("retry_due_at", 0)
+        set(value) = prefs.edit { putLong("retry_due_at", value) }
+
     /** Seconds since the epoch of the last *Back up now*: what was modified before it does not wait. */
     var sentAnywayAt: Long
         get() = prefs.getLong("sent_anyway_at", 0)

@@ -50,20 +50,11 @@ class RunDecisionsTest {
 
     @Test
     fun theNextRun() {
-        assertEquals(15.minutes, Scheduler.nextRun(RunOutcome.BUSY))
-        assertEquals(60.minutes, Scheduler.nextRun(RunOutcome.RETRY_LATER))
-        assertEquals(null, Scheduler.nextRun(RunOutcome.DONE))
-        assertEquals(null, Scheduler.nextRun(RunOutcome.STOPPED))
-        assertEquals(null, Scheduler.nextRun(RunOutcome.NEEDS_USER))
-    }
-
-    @Test
-    fun theNextRunIsTheSoonerOfTheHourlyRetryAndTheFirstPhotoToHaveWaitedEnough() {
-        val soon = 10.minutes
-        assertEquals(soon, Scheduler.nextRun(RunOutcome.DONE, ripening = soon))
-        assertEquals(soon, Scheduler.nextRun(RunOutcome.RETRY_LATER, ripening = soon))
-        assertEquals(60.minutes, Scheduler.nextRun(RunOutcome.RETRY_LATER, ripening = 2.hours))
-        assertEquals(15.minutes, Scheduler.nextRun(RunOutcome.BUSY, ripening = soon))
+        assertEquals(15.minutes, Scheduler.retryIn(RunOutcome.BUSY))
+        assertEquals(60.minutes, Scheduler.retryIn(RunOutcome.RETRY_LATER))
+        assertEquals(null, Scheduler.retryIn(RunOutcome.DONE))
+        assertEquals(null, Scheduler.retryIn(RunOutcome.STOPPED))
+        assertEquals(null, Scheduler.retryIn(RunOutcome.NEEDS_USER))
     }
 
     private val day = 24 * 3600 * 1000L

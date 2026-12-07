@@ -25,19 +25,23 @@ class Waiting(
     fun readyOf(mtime: Long) = mtime + seconds
 
     /**
-     * When the next run is due for what [store] has waiting at [now]: at once if something became ready since a run
-     * that took what was modified up to [lastReadyAt] (what that run left over is for the hourly retry, not for this);
-     * else when the first still waiting is ready; null when nothing is.
+     * When the next run is due at [now]: the sooner of two things. At once if something became ready since a run that
+     * took what was modified up to [lastReadyAt] (what that run left over is for the retry, not for this), else when the
+     * first photo still waiting is ready; and the retry owed at [retryDueAt] (0 when none). Null when neither is.
      */
     fun wakeIn(
         store: BackupStore,
         now: Long,
         lastReadyAt: Long,
+        retryDueAt: Long = 0,
     ): Duration? {
         val readyAt = readyAt(now)
-        return store.firstToRipen(minOf(lastReadyAt, readyAt))?.let {
-            if (it <= readyAt) Duration.ZERO else (readyOf(it) - now).seconds
-        }
+        val ripening =
+            store.firstToRipen(minOf(lastReadyAt, readyAt))?.let {
+                if (it <= readyAt) Duration.ZERO else (readyOf(it) - now).seconds
+            }
+        val retry = retryDueAt.takeIf { it > 0 }?.let { maxOf(it - now, 0L).seconds }
+        return listOfNotNull(ripening, retry).minOrNull()
     }
 
     companion object {

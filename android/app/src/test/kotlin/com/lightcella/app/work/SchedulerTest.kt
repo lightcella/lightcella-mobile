@@ -187,6 +187,18 @@ class SchedulerTest {
     }
 
     @Test
+    fun aNewPhotoDoesNotPushBackTheRetryOwedForWhatAnEarlierRunLeft() {
+        app.status.waitSeconds = 24 * 3600
+        app.status.lastRunReadyAt = nowSeconds - 3600
+        pending(1, nowSeconds - 3 * 24 * 3600)
+        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        assertEquals(TimeUnit.MINUTES.toMillis(60), queued().initialDelayMillis)
+        pending(2, nowSeconds)
+        Scheduler.backupSoon(app)
+        assertTrue(queued().initialDelayMillis <= TimeUnit.MINUTES.toMillis(60))
+    }
+
+    @Test
     fun aPhotoStillWaitingComesBeforeTheHourlyRetry() {
         app.status.lastRunReadyAt = nowSeconds - 900
         pending(1, nowSeconds - 3600)
