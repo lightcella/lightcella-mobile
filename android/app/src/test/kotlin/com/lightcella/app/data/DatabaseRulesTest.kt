@@ -194,6 +194,40 @@ class DatabaseRulesTest {
     }
 
     @Test
+    fun countReadyCountsWhatWaitedWhatWasStartedAndWhatWasPicked() {
+        val db = BackupDatabase(context)
+        db.setRule(2, FolderRule.Everything)
+        db.add(BackupRecord(media(1, 2).copy(mtimeSeconds = 10), firstSeenAt = 0))
+        db.add(BackupRecord(media(2, 2).copy(mtimeSeconds = 11), firstSeenAt = 0))
+        db.add(BackupRecord(media(3, 2).copy(mtimeSeconds = 99), firstSeenAt = 0, contentHash = "h", size = 1))
+        db.add(BackupRecord(media(4, 2).copy(mtimeSeconds = 99), firstSeenAt = 0, sessionId = "s"))
+        db.add(BackupRecord(media(5, 2).copy(mtimeSeconds = 99), firstSeenAt = 0))
+        db.add(BackupRecord(media(6, 2).copy(mtimeSeconds = 99), firstSeenAt = 0))
+        db.setPick(listOf(5L), Pick.ALWAYS)
+        db.setPick(listOf(6L), Pick.NEVER)
+        db.save(db.find(1)!!.copy(state = BackupState.UPLOADED))
+        // 2 (not yet), 6 (never) are not ready; 1 is no longer pending.
+        assertEquals(3, db.countReady(10))
+        assertEquals(4, db.countReady(11))
+        db.close()
+    }
+
+    @Test
+    fun firstToRipenIsTheEarliestArrivalOfWhatMustStillWait() {
+        val db = BackupDatabase(context)
+        db.setRule(2, FolderRule.Everything)
+        db.add(BackupRecord(media(1, 2).copy(mtimeSeconds = 10), firstSeenAt = 0))
+        db.add(BackupRecord(media(2, 2).copy(mtimeSeconds = 30), firstSeenAt = 0))
+        db.add(BackupRecord(media(3, 2).copy(mtimeSeconds = 20), firstSeenAt = 0, contentHash = "h", size = 1))
+        db.add(BackupRecord(media(4, 2).copy(mtimeSeconds = 25), firstSeenAt = 0))
+        db.setPick(listOf(4L), Pick.ALWAYS)
+        assertEquals(30L, db.firstToRipen(10))
+        assertEquals(30L, db.firstToRipen(29))
+        assertEquals(null, db.firstToRipen(30))
+        db.close()
+    }
+
+    @Test
     fun anywayUndoesADeleteInTheWebAppOnceThenIsAlways() {
         val db = BackupDatabase(context)
         db.setRule(2, FolderRule.Everything)

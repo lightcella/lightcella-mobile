@@ -6,7 +6,7 @@ import java.util.concurrent.CancellationException
 
 /**
  * Sends what is pending in the store, newest first: hashes each item, asks the server which hashes it lacks, and
- * uploads those, resuming a file that was interrupted. Nothing is ever deleted on either side.
+ * uploads those, resuming a file that was interrupted. No file is ever deleted on either side.
  *
  * A file that cannot be read, or that the server will not take while it goes on answering, is left pending and the
  * run goes on with the next one; after [MAX_ATTEMPTS] such runs it is FAILED. [SYSTEMIC_REFUSALS] files refused one
@@ -26,6 +26,8 @@ class BackupRunner(
     private val shouldStop: () -> Boolean,
     /** Files waiting to be sent are sent before the next one is hashed once they add up to this many bytes. */
     private val sendAfterBytes: Long = 256L shl 20,
+    /** What arrived up to this time, in seconds since the epoch, is sent; the rest still waits. */
+    private val readyAt: Long = Long.MAX_VALUE,
     /** Told each time a file of this run is done with, sent or not. */
     private val onProgress: (Progress) -> Unit = {},
 ) {
@@ -93,7 +95,7 @@ class BackupRunner(
     }
 
     private fun sendPending(info: ServerInfo): Boolean {
-        progress = Progress(0, store.count(BackupState.PENDING)).also(onProgress)
+        progress = Progress(0, store.countReady(readyAt)).also(onProgress)
         val rules = store.rules()
         val default = store.defaultRule()
         var after: RecordCursor? = null
@@ -106,6 +108,7 @@ class BackupRunner(
             val hashed = mutableListOf<BackupRecord>()
             for (record in batch) {
                 if (shouldStop()) return false
+                if (!record.isReady(readyAt)) continue
                 // Rules decide at send time too: a record may be PENDING from before a rule changed.
                 val ruled = record.ruledBy(rules[record.media.folderId] ?: default)
                 if (ruled.state != BackupState.PENDING) {

@@ -77,6 +77,15 @@ data class BackupRecord(
     val pick: Pick? = null,
 ) {
     val mediaId get() = media.mediaId
+
+    /**
+     * Whether it may be sent by a run that takes what was last modified up to [readyAt] (seconds since the epoch): it has
+     * waited, or is already under way (hashed, or an upload to go on with), or the user picked it by hand. A longer
+     * wait set later does not take back what was started. A file copied in with an old date does not wait, and an edit
+     * makes it wait again, as both change the modification time.
+     */
+    fun isReady(readyAt: Long) =
+        media.mtimeSeconds <= readyAt || contentHash != null || sessionId != null || pick != null
 }
 
 /** A choice made for one item by hand. [code] is how a store keeps it. */

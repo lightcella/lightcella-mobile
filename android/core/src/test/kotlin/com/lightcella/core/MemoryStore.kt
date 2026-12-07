@@ -13,6 +13,14 @@ class MemoryStore : BackupStore {
 
     override fun count(state: BackupState) = records.values.count { it.state == state }
 
+    override fun countReady(readyAt: Long) =
+        records.values.count { it.state == BackupState.PENDING && it.isReady(readyAt) }
+
+    override fun firstToRipen(readyAt: Long) =
+        records.values
+            .filter { it.state == BackupState.PENDING && !it.isReady(readyAt) }
+            .minOfOrNull { it.media.mtimeSeconds }
+
     override fun all(): Map<Long, BackupRecord> = HashMap(records)
 
     override fun saveScan(

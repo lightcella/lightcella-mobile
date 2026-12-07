@@ -41,6 +41,7 @@ class BackupRunnerTest {
         bytes: String = "photo $id",
         name: String = "IMG_$id.jpg",
         folder: Long = 1,
+        mtime: Long = 0,
     ) {
         files[id] = bytes.toByteArray()
         val media =
@@ -51,7 +52,7 @@ class BackupRunnerTest {
                 "Camera",
                 false,
                 name,
-                1000,
+                mtime,
                 id * 1000,
                 id,
                 bytes.length.toLong(),
@@ -133,6 +134,81 @@ class BackupRunnerTest {
         assertTrue(runner.run(info))
 
         assertEquals((0..3).map { BackupRunner.Progress(it, 3) }, seen)
+    }
+
+    private fun runnerReadyAt(
+        readyAt: Long,
+        onProgress: (BackupRunner.Progress) -> Unit = {},
+    ) {
+        val client =
+            UploadClient(server.url("/"), "lcdav_x", lightcellaHttpClient().build(), RunRetries(sleep = {}))
+        val reader = MediaReader { files[it.mediaId]?.let(::ByteArrayInputStream) ?: throw IOException("gone") }
+        runner =
+            BackupRunner(
+                store,
+                reader,
+                client,
+                "server-1",
+                clock = { now },
+                shouldStop = { false },
+                readyAt = readyAt,
+                onProgress = onProgress,
+            )
+    }
+
+    @Test
+    fun leavesWhatArrivedAfterTheReadyTimeWaitingAndUntouched() {
+        runnerReadyAt(readyAt = 500)
+        add(1, mtime = 500)
+        add(2, mtime = 501)
+        checkSays()
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertTrue(runner.run(info))
+        assertEquals(BackupState.UPLOADED, state(1))
+        assertEquals(BackupState.PENDING, state(2))
+        assertNull(store.find(2)!!.contentHash)
+        assertFalse(
+            server
+                .takeRequest()
+                .body!!
+                .utf8()
+                .contains(hashOf(2)),
+        )
+    }
+
+    @Test
+    fun aRunWithNothingReadySendsNothing() {
+        runnerReadyAt(readyAt = 0)
+        add(1, mtime = 1)
+        assertTrue(runner.run(info))
+        assertEquals(0, server.requestCount)
+        assertEquals(BackupState.PENDING, state(1))
+    }
+
+    @Test
+    fun whatTheUserPickedOrAlreadyStartedDoesNotWait() {
+        runnerReadyAt(readyAt = 0)
+        add(1, mtime = 9)
+        add(2, mtime = 9)
+        add(3, mtime = 9)
+        store.setPick(listOf(1L), Pick.ALWAYS)
+        store.records[2] = store.records[2]!!.copy(sessionId = "s")
+        store.records[3] = store.records[3]!!.copy(contentHash = hashOf(3), size = 7)
+        assertTrue(store.find(1)!!.isReady(0))
+        assertTrue(store.find(2)!!.isReady(0))
+        assertTrue(store.find(3)!!.isReady(0))
+    }
+
+    @Test
+    fun progressCountsOnlyWhatIsReady() {
+        val seen = mutableListOf<BackupRunner.Progress>()
+        runnerReadyAt(readyAt = 5, onProgress = { seen += it })
+        add(1, mtime = 5)
+        add(2, mtime = 6)
+        checkSays()
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertTrue(runner.run(info))
+        assertEquals(listOf(BackupRunner.Progress(0, 1), BackupRunner.Progress(1, 1)), seen)
     }
 
     @Test

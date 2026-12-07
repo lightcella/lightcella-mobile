@@ -117,6 +117,22 @@ class BackupDatabase(
             .rawQuery("SELECT COUNT(*) FROM records WHERE state = ?", arrayOf(state.code.toString()))
             .use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
+    override fun countReady(readyAt: Long): Int =
+        readableDatabase
+            .rawQuery(
+                """SELECT COUNT(*) FROM records WHERE state = ? AND (mtime <= ? OR content_hash IS NOT NULL
+                   OR session_id IS NOT NULL OR pick IS NOT NULL)""",
+                arrayOf(BackupState.PENDING.code.toString(), readyAt.toString()),
+            ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    override fun firstToRipen(readyAt: Long): Long? =
+        readableDatabase
+            .rawQuery(
+                """SELECT MIN(mtime) FROM records WHERE state = ? AND mtime > ? AND content_hash IS NULL
+                   AND session_id IS NULL AND pick IS NULL""",
+                arrayOf(BackupState.PENDING.code.toString(), readyAt.toString()),
+            ).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+
     override fun all(): Map<Long, BackupRecord> = query(null, null).associateBy { it.mediaId }
 
     override fun saveScan(

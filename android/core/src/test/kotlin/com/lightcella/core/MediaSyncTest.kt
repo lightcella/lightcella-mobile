@@ -1,6 +1,7 @@
 package com.lightcella.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,6 +57,15 @@ class MediaSyncTest {
         assertEquals(BackupState.PENDING, store.find(1)!!.state)
         assertEquals(BackupState.EXCLUDED, store.find(2)!!.state)
         assertEquals(100_000L, store.find(1)!!.firstSeenAt)
+    }
+
+    @Test
+    fun aPhotoEditedInPlaceWaitsAgainBecauseItsModificationTimeMoved() {
+        sync(item(1, mtime = 50_000))
+        assertTrue(store.find(1)!!.isReady(60_000))
+        sync(item(1, generation = 5, size = 200, mtime = 99_950), now = 100_100)
+        assertFalse(store.find(1)!!.isReady(60_000))
+        assertTrue(store.find(1)!!.isReady(99_950))
     }
 
     @Test
