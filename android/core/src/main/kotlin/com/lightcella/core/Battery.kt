@@ -9,7 +9,7 @@ object Battery {
     const val LOWEST = 15
     const val HIGHEST = 90
 
-    /** Whether a phone at [level] percent (-1 when unknown), [charging] or not, is too low for a run with [minimum]; 0 is none. */
+    /** Whether a phone at [level] percent (-1 when unknown), [charging] or not, is too low for a run with [minimum]. */
     fun holdsBack(
         level: Int,
         charging: Boolean,
