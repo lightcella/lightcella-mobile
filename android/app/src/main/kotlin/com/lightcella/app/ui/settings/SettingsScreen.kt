@@ -66,6 +66,7 @@ fun SettingsScreen(
         onWait = model::setWait,
         onMobileData = model::setUseMobileData,
         onCharging = model::setOnlyWhileCharging,
+        onBackUpMissing = model::backUpWhatIsMissing,
         onDisconnect = { model.disconnect(onDisconnected) },
         onWebApp = { state.connection?.let { openWebApp(context, it.server) } },
         version = appVersion(context),
@@ -80,11 +81,13 @@ fun SettingsContent(
     onWait: (Long) -> Unit,
     onMobileData: (Boolean) -> Unit,
     onCharging: (Boolean) -> Unit,
+    onBackUpMissing: () -> Unit,
     onDisconnect: () -> Unit,
     version: String,
     onWebApp: () -> Unit = {},
 ) {
     var confirm by rememberSaveable { mutableStateOf(false) }
+    var comparing by rememberSaveable { mutableStateOf(false) }
     var licences by rememberSaveable { mutableStateOf(false) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     Page(stringResource(R.string.common_settings), onBack = onBack) {
@@ -127,6 +130,16 @@ fun SettingsContent(
             },
         )
         state.connection?.let { ServerCard(it, onWebApp) }
+        Rows(
+            {
+                ChoiceRow(
+                    stringResource(R.string.settings_missing),
+                    stringResource(R.string.settings_missing_line),
+                    "",
+                    null,
+                ) { comparing = true }
+            },
+        )
         Column {
             LinkButton(stringResource(R.string.settings_disconnect), color = MaterialTheme.colorScheme.error) {
                 confirm =
@@ -150,6 +163,20 @@ fun SettingsContent(
                 }
             }
         }
+    }
+    if (comparing) {
+        AlertDialog(
+            onDismissRequest = { comparing = false },
+            title = { Text(stringResource(R.string.settings_missing_title)) },
+            text = { Text(stringResource(R.string.settings_missing_text)) },
+            confirmButton = {
+                DialogButton(stringResource(R.string.settings_missing_confirm)) {
+                    comparing = false
+                    onBackUpMissing()
+                }
+            },
+            dismissButton = { DialogButton(stringResource(R.string.common_cancel)) { comparing = false } },
+        )
     }
     if (confirm) {
         AlertDialog(

@@ -222,6 +222,11 @@
     </plurals>
     <string name="settings_charging">Only while charging</string>
     <string name="settings_charging_line">Saves battery</string>
+    <string name="settings_missing">Back up what\'s missing</string>
+    <string name="settings_missing_line">Compares this phone with the server</string>
+    <string name="settings_missing_title">Back up what\'s missing?</string>
+    <string name="settings_missing_text">The phone asks the server about every photo it sent, and sends again only what is missing. Photos you blocked stay blocked, and your folder choices stay.</string>
+    <string name="settings_missing_confirm">Back up</string>
     <string name="settings_disconnect">Disconnect this phone</string>
     <string name="settings_version">Lightcella %1$s</string>
     <string name="settings_versions">App %1$s · server %2$s</string>

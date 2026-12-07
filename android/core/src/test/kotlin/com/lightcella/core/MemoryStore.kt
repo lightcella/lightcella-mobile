@@ -125,5 +125,13 @@ class MemoryStore : BackupStore {
         }
     }
 
+    override fun requeueSent() {
+        for (record in records.values.toList()) {
+            if (record.state != BackupState.UPLOADED) continue
+            val again = ruledByNow(record.copy(state = BackupState.PENDING))
+            if (again.state == BackupState.PENDING) records[record.mediaId] = again
+        }
+    }
+
     override var blockedCheckedAt: Long? = null
 }

@@ -353,6 +353,34 @@ class BackupDatabase(
         )
     }
 
+    override fun requeueSent() {
+        val rules = rules()
+        val default = defaultRule()
+        val sent =
+            readableDatabase
+                .query("records", null, "state = ?", arrayOf(BackupState.UPLOADED.code.toString()), null, null, null)
+                .use { c -> buildList { while (c.moveToNext()) add(record(c)) } }
+        // What the rules now leave out stays as it is: the server has it, and nothing asks about it.
+        val again =
+            sent.filter {
+                it.copy(state = BackupState.PENDING).ruledBy(rules[it.media.folderId] ?: default).state ==
+                    BackupState.PENDING
+            }
+        writableDatabase.transaction {
+            for (chunk in again.chunked(IDS_PER_STATEMENT)) {
+                execSQL(
+                    "UPDATE records SET state = ? WHERE state = ? AND media_id IN (${chunk.joinToString { "?" }})",
+                    (
+                        listOf<Any>(
+                            BackupState.PENDING.code,
+                            BackupState.UPLOADED.code,
+                        ) + chunk.map { it.mediaId }
+                    ).toTypedArray(),
+                )
+            }
+        }
+    }
+
     override var blockedCheckedAt: Long?
         get() = setting("blocked_checked_at")?.toLong()
         set(value) = put(writableDatabase, "blocked_checked_at", value?.toString())

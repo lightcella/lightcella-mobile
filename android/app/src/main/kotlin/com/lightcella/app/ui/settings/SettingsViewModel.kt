@@ -17,6 +17,8 @@ class SettingsViewModel(
 
     fun setOnlyWhileCharging(on: Boolean) = repository.setOnlyWhileCharging(on)
 
+    fun backUpWhatIsMissing() = repository.backUpWhatIsMissing()
+
     /** Forgets the server on this phone; [onDone] after. */
     fun disconnect(onDone: () -> Unit) = repository.disconnect(onDone)
 }

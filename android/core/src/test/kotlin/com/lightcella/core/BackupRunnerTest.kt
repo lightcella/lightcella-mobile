@@ -283,6 +283,41 @@ class BackupRunnerTest {
         assertEquals(BackupState.UPLOADED, state(1))
     }
 
+    @Test
+    fun whatWasSentIsAskedAboutAgainWhenTheUserSendsWhatIsMissing() {
+        add(1)
+        add(2)
+        add(3)
+        store.save(store.find(1)!!.copy(state = BackupState.UPLOADED, contentHash = hashOf(1), size = 7))
+        store.save(store.find(2)!!.copy(state = BackupState.UPLOADED, contentHash = hashOf(2), size = 7))
+        store.save(store.find(3)!!.copy(state = BackupState.BLOCKED, contentHash = hashOf(3), size = 7))
+        store.requeueSent()
+        assertEquals(BackupState.PENDING, state(1))
+        assertEquals(BackupState.BLOCKED, state(3))
+        assertEquals(hashOf(1), store.find(1)!!.contentHash)
+
+        // The server still refuses the third, has the first and lost the second.
+        checkSays(3L to "blocked")
+        checkSays(1L to "complete", 2L to "missing")
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertTrue(runner.run(info))
+
+        assertEquals(BackupState.UPLOADED, state(1))
+        assertEquals(BackupState.UPLOADED, state(2))
+        assertEquals(9L, store.find(2)!!.photoId)
+        assertEquals(BackupState.BLOCKED, state(3))
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun whatWasSentInAFolderTurnedOffStaysSent() {
+        add(1)
+        store.save(store.find(1)!!.copy(state = BackupState.UPLOADED, contentHash = hashOf(1), size = 7))
+        store.setRule(1, FolderRule.Off)
+        store.requeueSent()
+        assertEquals(BackupState.UPLOADED, state(1))
+    }
+
     private fun deletedInTheWebApp(id: Long) {
         add(id)
         store.save(store.find(id)!!.copy(state = BackupState.BLOCKED, contentHash = hashOf(id), size = 7))

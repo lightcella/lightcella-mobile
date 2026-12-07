@@ -97,6 +97,12 @@ interface BackupStore {
     /** FAILED records become PENDING again, from their first try, except those whose [BackupRecord.failedAt] is in [recent]. */
     fun retryFailed(recent: LongRange)
 
+    /**
+     * UPLOADED records become PENDING again, with the hash they had, so the next run asks the server about each and
+     * sends only what it lacks. What the rules and picks now leave out, BLOCKED records, picks and rules stay as they are.
+     */
+    fun requeueSent()
+
     /** When the BLOCKED records were last asked about, in seconds since the epoch; null before the first time. */
     var blockedCheckedAt: Long?
 }

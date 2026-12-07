@@ -251,6 +251,14 @@ class BackupRepository(
             Scheduler.schedule(app, ExistingWorkPolicy.REPLACE)
         }
 
+    /** The user asked to send what the server lacks: every photo sent is asked about again, then a run starts. */
+    fun backUpWhatIsMissing() =
+        change {
+            // After any run in progress, which would write the old answers back.
+            Backup.exclusive { app.store.requeueSent() }
+            startNow()
+        }
+
     fun setOnlyWhileCharging(on: Boolean) =
         change {
             app.status.onlyWhileCharging = on

@@ -62,6 +62,35 @@ class DatabaseRulesTest {
         db.close()
     }
 
+    @Test
+    fun requeuingWhatWasSentKeepsTheHashesThePicksAndTheBlocked() {
+        val db = BackupDatabase(context)
+        for (id in 1L..3L) db.add(BackupRecord(media(id, 2), 0))
+        db.setRule(2, FolderRule.Everything)
+        val sent = db.find(1)!!.copy(state = BackupState.UPLOADED, contentHash = "h1", size = 7, photoId = 5)
+        db.save(sent)
+        db.save(db.find(2)!!.copy(state = BackupState.BLOCKED, contentHash = "h2", size = 7))
+        db.save(db.find(3)!!.copy(state = BackupState.UPLOADED, contentHash = "h3", size = 7))
+        db.setPick(listOf(3L), Pick.ALWAYS)
+        db.requeueSent()
+        assertEquals(sent.copy(state = BackupState.PENDING), db.find(1))
+        assertEquals(BackupState.BLOCKED, db.find(2)!!.state)
+        assertEquals(Pick.ALWAYS, db.find(3)!!.pick)
+        assertEquals(BackupState.PENDING, db.find(3)!!.state)
+        db.close()
+    }
+
+    @Test
+    fun requeuingWhatWasSentLeavesWhatTheRulesLeaveOutSent() {
+        val db = BackupDatabase(context)
+        db.add(BackupRecord(media(1, 2), 0))
+        db.save(db.find(1)!!.copy(state = BackupState.UPLOADED, contentHash = "h1", size = 7))
+        db.setRule(2, FolderRule.Off)
+        db.requeueSent()
+        assertEquals(BackupState.UPLOADED, db.find(1)!!.state)
+        db.close()
+    }
+
     /** The schema of [version], as an install of that version has it. */
     private fun asVersion(
         raw: SQLiteDatabase,
