@@ -165,8 +165,9 @@ class SchedulerTest {
         Scheduler.backupNow(app)
         pending(2, nowSeconds + 5)
         val waiting = app.status.waiting
-        assertEquals(1, app.store.countReady(waiting.readyAt(nowSeconds)))
-        assertTrue(app.store.firstToRipen(waiting.readyAt(nowSeconds)) != null)
+        val pending = app.store.pending(waiting.readyAt(nowSeconds))
+        assertEquals(1, pending.ready)
+        assertTrue(pending.firstToRipen != null)
     }
 
     @Test

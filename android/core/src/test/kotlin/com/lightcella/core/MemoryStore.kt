@@ -13,18 +13,19 @@ class MemoryStore : BackupStore {
 
     override fun count(state: BackupState) = records.values.count { it.state == state }
 
-    override fun countReady(readyAt: Long) =
-        records.values.count { it.state == BackupState.PENDING && it.isReady(readyAt) }
-
-    override fun firstToRipen(
+    override fun pending(
         readyAt: Long,
         seenAfter: Long,
-    ) = records.values
-        .filter {
-            it.state == BackupState.PENDING &&
-                it.contentHash == null && it.sessionId == null && it.pick == null &&
-                (!it.isReady(readyAt) || it.firstSeenAt > seenAfter)
-        }.minOfOrNull { minOf(it.media.mtimeSeconds, it.firstSeenAt) }
+    ): Pending {
+        val pending = records.values.filter { it.state == BackupState.PENDING }
+        val first =
+            pending
+                .filter {
+                    it.contentHash == null && it.sessionId == null && it.pick == null &&
+                        (!it.isReady(readyAt) || it.firstSeenAt > seenAfter)
+                }.minOfOrNull { minOf(it.media.mtimeSeconds, it.firstSeenAt) }
+        return Pending(pending.size, pending.count { it.isReady(readyAt) }, first)
+    }
 
     override fun all(): Map<Long, BackupRecord> = HashMap(records)
 

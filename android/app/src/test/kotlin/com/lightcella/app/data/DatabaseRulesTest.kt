@@ -235,7 +235,7 @@ class DatabaseRulesTest {
     }
 
     @Test
-    fun countReadyCountsWhatWaitedWhatWasStartedAndWhatWasPicked() {
+    fun pendingCountsReadyWhatWaitedWhatWasStartedAndWhatWasPicked() {
         val db = BackupDatabase(context)
         db.setRule(2, FolderRule.Everything)
         db.add(BackupRecord(media(1, 2).copy(mtimeSeconds = 10), firstSeenAt = 10))
@@ -248,13 +248,14 @@ class DatabaseRulesTest {
         db.setPick(listOf(6L), Pick.NEVER)
         db.save(db.find(1)!!.copy(state = BackupState.UPLOADED))
         // 2 (not yet), 6 (never) are not ready; 1 is no longer pending.
-        assertEquals(3, db.countReady(10))
-        assertEquals(4, db.countReady(11))
+        assertEquals(3, db.pending(10).ready)
+        assertEquals(4, db.pending(11).ready)
+        assertEquals(4, db.pending(11).total)
         db.close()
     }
 
     @Test
-    fun firstToRipenIsTheEarliestModificationTimeOfWhatMustStillWait() {
+    fun pendingFirstToRipenIsTheEarliestModificationTimeOfWhatMustStillWait() {
         val db = BackupDatabase(context)
         db.setRule(2, FolderRule.Everything)
         db.add(BackupRecord(media(1, 2).copy(mtimeSeconds = 10), firstSeenAt = 10))
@@ -262,21 +263,21 @@ class DatabaseRulesTest {
         db.add(BackupRecord(media(3, 2).copy(mtimeSeconds = 20), firstSeenAt = 20, contentHash = "h", size = 1))
         db.add(BackupRecord(media(4, 2).copy(mtimeSeconds = 25), firstSeenAt = 25))
         db.setPick(listOf(4L), Pick.ALWAYS)
-        assertEquals(30L, db.firstToRipen(10))
-        assertEquals(30L, db.firstToRipen(29))
-        assertEquals(null, db.firstToRipen(30))
+        assertEquals(30L, db.pending(10).firstToRipen)
+        assertEquals(30L, db.pending(29).firstToRipen)
+        assertEquals(null, db.pending(30).firstToRipen)
         db.close()
     }
 
     @Test
-    fun firstToRipenAlsoCountsWhatWasFirstSeenAfterTheLastRunWhateverItsDate() {
+    fun pendingFirstToRipenAlsoCountsWhatWasFirstSeenAfterTheLastRunWhateverItsDate() {
         val db = BackupDatabase(context)
         db.setRule(2, FolderRule.Everything)
         // Ready, dated long ago: seen before the run at 50 it is left over, after it is new.
         db.add(BackupRecord(media(1, 2).copy(mtimeSeconds = 10), firstSeenAt = 40))
         db.add(BackupRecord(media(2, 2).copy(mtimeSeconds = 20), firstSeenAt = 60))
-        assertEquals(null, db.firstToRipen(30))
-        assertEquals(20L, db.firstToRipen(30, seenAfter = 50))
+        assertEquals(null, db.pending(30).firstToRipen)
+        assertEquals(20L, db.pending(30, seenAfter = 50).firstToRipen)
         db.close()
     }
 

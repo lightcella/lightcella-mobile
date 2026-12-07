@@ -157,10 +157,8 @@ object Scheduler {
     fun sendingAt(app: LightcellaApp): Long? {
         val waiting = app.status.waiting
         val readyAt = waiting.readyAt(System.currentTimeMillis() / 1000)
-        return app.store
-            .firstToRipen(readyAt)
-            ?.takeIf { app.store.countReady(readyAt) == 0 }
-            ?.let(waiting::readyOf)
+        val pending = app.store.pending(readyAt)
+        return pending.firstToRipen?.takeIf { pending.ready == 0 }?.let(waiting::readyOf)
     }
 
     /** Cancels the queued run when it has nothing to send. Not from a [BackupWorker], which it would cancel. */

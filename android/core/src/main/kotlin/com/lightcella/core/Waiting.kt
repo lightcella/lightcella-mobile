@@ -38,7 +38,7 @@ class Waiting(
     ): Duration? {
         val readyAt = readyAt(now)
         val ripening =
-            store.firstToRipen(minOf(lastReadyAt, readyAt), lastRunAt)?.let {
+            store.pending(minOf(lastReadyAt, readyAt), lastRunAt).firstToRipen?.let {
                 if (it <= readyAt) Duration.ZERO else (readyOf(it) - now).seconds
             }
         val retry = retryDueAt.takeIf { it > 0 }?.let { maxOf(it - now, 0L).seconds }

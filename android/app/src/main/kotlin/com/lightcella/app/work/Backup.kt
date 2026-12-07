@@ -85,7 +85,7 @@ object Backup {
             // that screen is set up already.
             if (!MediaScanner.canRead(app) || !(app.status.foldersOffered || app.status.setupDone)) return
             val readyAt = app.status.waiting.readyAt(System.currentTimeMillis() / 1000)
-            val before = app.store.count(BackupState.PENDING) to app.store.firstToRipen(readyAt)
+            val before = app.store.pending(readyAt)
             MediaScanner(app).sync(app.store, System.currentTimeMillis() / 1000)
             // New photos it found (taken while the phone kept the app from running), or one edited, need a run, set for when they have
             // waited enough. Not when Back up now is on its way, nor when the server already said no. Nothing new: a
@@ -93,7 +93,7 @@ object Backup {
             // hourly retry would else be brought forward by every refresh.
             val status = app.status
             if (schedule && !status.startRequested && status.problem?.fixedOnPhone != true) {
-                val after = app.store.count(BackupState.PENDING) to app.store.firstToRipen(readyAt)
+                val after = app.store.pending(readyAt)
                 Scheduler.schedule(app, if (after != before) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP)
             }
         } finally {
@@ -195,7 +195,7 @@ object Backup {
                 }
 
                 // Photos still waiting their turn are not left over: the next run is set for when they have waited.
-                store.countReady(readyAt) > 0 -> {
+                store.pending(readyAt).ready > 0 -> {
                     RunOutcome.RETRY_LATER
                 }
 

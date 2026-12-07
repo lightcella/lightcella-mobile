@@ -77,7 +77,7 @@ class Scheduling(
         wakeIn(now, retryDueAt)?.let { return Plan(it, null) }
         return when {
             !keep -> Plan(null, null, cancel = nothingToDo(reason))
-            store.countReady(waiting.readyAt(now)) > 0 -> Plan(RETRY, now + RETRY.inWholeSeconds)
+            store.pending(waiting.readyAt(now)).ready > 0 -> Plan(RETRY, now + RETRY.inWholeSeconds)
             else -> Plan(null, null)
         }
     }

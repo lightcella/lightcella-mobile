@@ -11,6 +11,7 @@ import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupState
 import com.lightcella.core.BackupStore
 import com.lightcella.core.FolderRule
+import com.lightcella.core.Pending
 import com.lightcella.core.Pick
 import com.lightcella.core.RecordCursor
 import com.lightcella.core.ScanPosition
@@ -117,26 +118,24 @@ class BackupDatabase(
             .rawQuery("SELECT COUNT(*) FROM records WHERE state = ?", arrayOf(state.code.toString()))
             .use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
-    // The cutoff is bound as text, which an expression (unlike a column) does not turn into a number to compare.
-    override fun countReady(readyAt: Long): Int =
-        readableDatabase
-            .rawQuery(
-                """SELECT COUNT(*) FROM records WHERE state = ? AND (MIN(mtime, first_seen) <= CAST(? AS INTEGER) OR content_hash IS NOT NULL
-                   OR session_id IS NOT NULL OR pick IS NOT NULL)""",
-                arrayOf(BackupState.PENDING.code.toString(), readyAt.toString()),
-            ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
-
-    override fun firstToRipen(
+    // The cutoffs are bound as text, which an expression (unlike a column) does not turn into a number to compare.
+    override fun pending(
         readyAt: Long,
         seenAfter: Long,
-    ): Long? =
+    ): Pending =
         readableDatabase
             .rawQuery(
-                """SELECT MIN(waits_from) FROM (SELECT MIN(mtime, first_seen) AS waits_from, first_seen FROM records
-                   WHERE state = ? AND content_hash IS NULL AND session_id IS NULL AND pick IS NULL)
-                   WHERE waits_from > CAST(? AS INTEGER) OR first_seen > CAST(? AS INTEGER)""",
-                arrayOf(BackupState.PENDING.code.toString(), readyAt.toString(), seenAfter.toString()),
-            ).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+                """SELECT COUNT(*), SUM(CASE WHEN waitable AND waits_from > CAST(?1 AS INTEGER) THEN 0 ELSE 1 END),
+                   MIN(CASE WHEN waitable AND (waits_from > CAST(?1 AS INTEGER) OR first_seen > CAST(?2 AS INTEGER))
+                       THEN waits_from END)
+                   FROM (SELECT MIN(mtime, first_seen) AS waits_from, first_seen,
+                       content_hash IS NULL AND session_id IS NULL AND pick IS NULL AS waitable
+                       FROM records WHERE state = ?3)""",
+                arrayOf(readyAt.toString(), seenAfter.toString(), BackupState.PENDING.code.toString()),
+            ).use { c ->
+                c.moveToFirst()
+                Pending(c.getInt(0), c.getInt(1), if (c.isNull(2)) null else c.getLong(2))
+            }
 
     override fun all(): Map<Long, BackupRecord> = query(null, null).associateBy { it.mediaId }
 

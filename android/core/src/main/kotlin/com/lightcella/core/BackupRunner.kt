@@ -95,7 +95,7 @@ class BackupRunner(
     }
 
     private fun sendPending(info: ServerInfo): Boolean {
-        progress = Progress(0, store.countReady(readyAt)).also(onProgress)
+        progress = Progress(0, store.pending(readyAt).ready).also(onProgress)
         val rules = store.rules()
         val default = store.defaultRule()
         var after: RecordCursor? = null
