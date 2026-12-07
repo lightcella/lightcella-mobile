@@ -38,6 +38,9 @@ interface BackupStore {
         readFrom: Map<Long, Long>,
     )
 
+    /** Drops the records of [mediaIds], whatever their state: their items are gone. */
+    fun remove(mediaIds: Collection<Long>)
+
     /** Up to [limit] records in [state] after [after] (from the start when null), newest taken first. */
     fun inState(
         state: BackupState,

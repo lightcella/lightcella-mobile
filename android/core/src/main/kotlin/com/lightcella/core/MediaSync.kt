@@ -98,6 +98,22 @@ class MediaSync(
         )
     }
 
+    /**
+     * Drops the waiting records of items [media] says are deleted for good, which only a full listing shows, once a
+     * day: a file that waits for its turn may be deleted before it, and trying it would only fail and count against it.
+     * A record with a pick is left to the user's own choice.
+     */
+    fun forgetGone(media: MediaReader) {
+        var after: RecordCursor? = null
+        while (true) {
+            val batch = store.inState(BackupState.PENDING, after, BATCH)
+            if (batch.isEmpty()) return
+            after = batch.last().let { RecordCursor(it.media.takenMillis, it.mediaId) }
+            val gone = media.gone(batch.filter { it.pick == null }.map { it.media })
+            if (gone.isNotEmpty()) store.remove(gone)
+        }
+    }
+
     private fun ScannedMedia.fileKey() = Triple(name, scannedSize, mtimeSeconds)
 
     private fun ScannedMedia.sameBytes(other: ScannedMedia) =
@@ -105,5 +121,6 @@ class MediaSync(
 
     private companion object {
         const val FULL_SCAN_SECONDS = 24 * 3600L
+        const val BATCH = 500
     }
 }

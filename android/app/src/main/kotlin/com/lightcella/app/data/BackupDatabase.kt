@@ -163,6 +163,18 @@ class BackupDatabase(
         }
     }
 
+    override fun remove(mediaIds: Collection<Long>) {
+        writableDatabase.transaction {
+            mediaIds.chunked(IDS_PER_STATEMENT).forEach { chunk ->
+                delete(
+                    "records",
+                    "media_id IN (${chunk.joinToString { "?" }})",
+                    chunk.map { it.toString() }.toTypedArray(),
+                )
+            }
+        }
+    }
+
     override fun inState(
         state: BackupState,
         after: RecordCursor?,
@@ -243,7 +255,7 @@ class BackupDatabase(
             val rules = rules(db)
             val default = defaultRule(db)
             // In chunks: SQLite takes up to 999 parameters before 3.32 (Android 10 and below).
-            for (chunk in mediaIds.chunked(500)) {
+            for (chunk in mediaIds.chunked(IDS_PER_STATEMENT)) {
                 val marks = chunk.joinToString(",") { "?" }
                 val records =
                     db
@@ -548,6 +560,9 @@ class BackupDatabase(
         }
 
     private companion object {
+        /** SQLite takes 999 variables in a statement. */
+        const val IDS_PER_STATEMENT = 500
+
         /** Failed, deleted in the web app, or waiting after a try that did not get it there. */
         const val NOT_BACKED_UP = "state IN (?, ?) OR (state = ? AND error IS NOT NULL)"
         val notBackedUpArgs =

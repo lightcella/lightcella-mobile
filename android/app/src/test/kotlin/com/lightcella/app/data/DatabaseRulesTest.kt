@@ -194,6 +194,18 @@ class DatabaseRulesTest {
     }
 
     @Test
+    fun removeDropsTheRecordsOfManyIdsAndKeepsTheOthers() {
+        val db = BackupDatabase(context)
+        db.saveScan((1L..3L).map { BackupRecord(media(it, 2), 0) }, emptyList(), ScanPosition("v", 1, 0), emptyMap())
+        // More ids than one statement takes, most of them not there.
+        db.remove((1L..1200L).filter { it != 3L })
+        assertEquals(null, db.find(1))
+        assertEquals(null, db.find(2))
+        assertEquals(3L, db.find(3)!!.mediaId)
+        db.close()
+    }
+
+    @Test
     fun countReadyCountsWhatWaitedWhatWasStartedAndWhatWasPicked() {
         val db = BackupDatabase(context)
         db.setRule(2, FolderRule.Everything)

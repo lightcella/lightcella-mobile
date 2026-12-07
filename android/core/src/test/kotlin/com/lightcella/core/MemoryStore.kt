@@ -36,6 +36,10 @@ class MemoryStore : BackupStore {
         this.position = position
     }
 
+    override fun remove(mediaIds: Collection<Long>) {
+        mediaIds.forEach(records::remove)
+    }
+
     override fun inState(
         state: BackupState,
         after: RecordCursor?,
