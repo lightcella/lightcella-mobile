@@ -24,7 +24,6 @@ import com.lightcella.app.LightcellaApp
 import com.lightcella.app.WaitingFor
 import com.lightcella.app.data.Status
 import com.lightcella.app.data.StopReason
-import com.lightcella.core.Battery
 import com.lightcella.core.Plan
 import com.lightcella.core.RunOutcome
 import com.lightcella.core.Scheduling
@@ -346,10 +345,11 @@ object Scheduler {
 
             app.status.onlyWhileCharging && !battery.isCharging -> WaitingFor.CHARGING
 
+            // The user's own minimum, before Android's: it is what they can change.
+            BatteryState.now(app)?.holdsBack(app.status.minBattery) == true -> WaitingFor.MINIMUM_BATTERY
+
             // WorkManager's "battery not low" is Android's own low-battery state, near 15 %.
             level in 0..15 && !battery.isCharging -> WaitingFor.BATTERY
-
-            Battery.holdsBack(level, battery.isCharging, app.status.minBattery) -> WaitingFor.BATTERY
 
             else -> WaitingFor.NOTHING
         }
@@ -362,12 +362,7 @@ object Scheduler {
     internal fun belowMinimum(context: Context): Boolean {
         val status = (context.applicationContext as LightcellaApp).status
         if (status.minBattery == 0) return false
-        val battery = context.getSystemService(BatteryManager::class.java)
-        return Battery.holdsBack(
-            battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
-            battery.isCharging,
-            status.minBattery,
-        )
+        return BatteryState.now(context)?.holdsBack(status.minBattery) == true
     }
 
     /** Queues the run again for when the phone charges, behind the one that found the battery too low. */

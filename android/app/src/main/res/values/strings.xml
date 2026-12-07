@@ -95,6 +95,7 @@
     <string name="home_goes_charging">Backs up when charging</string>
     <string name="home_goes_charging_details">Only while charging is on in Settings.</string>
     <string name="home_goes_battery">Backs up once the battery is charged</string>
+    <string name="home_goes_minimum_details">Backups wait for the charger while the battery is under the minimum set in Settings.</string>
     <string name="home_goes_battery_details">Android holds back backups while the battery is low.</string>
     <string name="home_goes_soon">Backs up in a few minutes</string>
     <string name="home_goes_unreachable">Server out of reach</string>

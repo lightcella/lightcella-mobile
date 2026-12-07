@@ -621,6 +621,10 @@ private fun whenItGoes(state: AppState): Pair<String, String?> {
                 R.string.home_goes_battery to R.string.home_goes_battery_details
             }
 
+            WaitingFor.MINIMUM_BATTERY -> {
+                R.string.home_goes_battery to R.string.home_goes_minimum_details
+            }
+
             WaitingFor.NOTHING -> {
                 when (state.stopReason) {
                     // A condition that holds again now: the run goes on by itself.

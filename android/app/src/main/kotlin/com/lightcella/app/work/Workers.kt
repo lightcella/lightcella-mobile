@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.Network
-import android.os.BatteryManager
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
@@ -19,7 +18,6 @@ import androidx.work.WorkerParameters
 import com.lightcella.app.LightcellaApp
 import com.lightcella.app.data.Problem
 import com.lightcella.app.data.StopReason
-import com.lightcella.core.Battery
 import com.lightcella.core.RunOutcome
 
 /** Woken by MediaStore: starts a backup, then waits for the next change. */
@@ -72,7 +70,8 @@ class BackupWorker(
             } finally {
                 watcher?.let(app::unregisterReceiver)
             }
-        if (batteryStopped) {
+        // Only a run it cut short: one that finished, or ended for another reason, is scheduled as usual.
+        if (batteryStopped && outcome == RunOutcome.STOPPED) {
             app.status.lastStopReason = StopReason.BATTERY
             Scheduler.waitForCharger(app)
             return Result.success()
@@ -92,11 +91,8 @@ class BackupWorker(
                     context: Context,
                     intent: Intent,
                 ) {
-                    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-                    val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-                    val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
-                    if (scale <= 0 || level < 0) return
-                    if (Battery.holdsBack(level * 100 / scale, plugged, app.status.minBattery)) {
+                    val state = BatteryState.of(intent) ?: return
+                    if (state.holdsBack(app.status.minBattery)) {
                         batteryStopped = true
                         signal.stop()
                     }

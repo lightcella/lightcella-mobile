@@ -32,7 +32,7 @@ sealed class FolderRule {
  */
 fun BackupRecord.ruledBy(
     rule: FolderRule,
-    videos: Boolean = true,
+    videos: Boolean,
 ): BackupRecord {
     val taken =
         when (pick) {

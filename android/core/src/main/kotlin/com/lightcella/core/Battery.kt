@@ -2,7 +2,10 @@ package com.lightcella.core
 
 /** The minimum battery level a run needs, which WorkManager has no constraint for. */
 object Battery {
-    /** The lowest level that can be chosen, and the highest. Android's own "battery not low" holds runs back near 15 %. */
+    /**
+     * The ends of the setting. At [LOWEST] there is no minimum of the user's (Android's own "battery not low" still
+     * holds runs back near 15 %): the lowest real one is the step above it.
+     */
     const val LOWEST = 15
     const val HIGHEST = 90
 
