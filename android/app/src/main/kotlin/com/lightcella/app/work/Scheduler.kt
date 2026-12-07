@@ -144,11 +144,12 @@ object Scheduler {
 
     /** When the photos that must still wait are sent (seconds since the epoch); null when something is ready or none. */
     fun sendingAt(app: LightcellaApp): Long? {
-        val now = System.currentTimeMillis() / 1000
-        return app.status.waiting
-            .ripeningIn(app.store, now)
-            ?.takeIf { app.store.countReady(app.status.waiting.readyAt(now)) == 0 }
-            ?.let { now + it.inWholeSeconds }
+        val waiting = app.status.waiting
+        val readyAt = waiting.readyAt(System.currentTimeMillis() / 1000)
+        return app.store
+            .firstToRipen(readyAt)
+            ?.takeIf { app.store.countReady(readyAt) == 0 }
+            ?.let(waiting::readyOf)
     }
 
     private fun wakeIn(app: LightcellaApp) =
@@ -230,19 +231,17 @@ object Scheduler {
         val app = context.applicationContext as LightcellaApp
         val changed = app.status.changedDuringRun
         app.status.changedDuringRun = false
-        val now = System.currentTimeMillis() / 1000
-        val waiting = app.status.waiting
         val ripening =
             when {
                 (outcome != RunOutcome.DONE && outcome != RunOutcome.RETRY_LATER) || app.status.paused -> {
                     null
                 }
 
-                // Photos that waited enough while it ran, or arrived meanwhile, are due; the rest of the files left
+                // Photos that waited enough while it ran, or changed meanwhile, are due; the rest of the files left
                 // are for the hourly retry, and only a photo still waiting can come sooner.
                 else -> {
                     if (changed) runCatching { Backup.scanIfIdle(app, schedule = false) }
-                    if (outcome == RunOutcome.DONE || changed) wakeIn(app) else waiting.ripeningIn(app.store, now)
+                    wakeIn(app)
                 }
             }
         nextRun(outcome, ripening)?.let { enqueueBackup(context, it, ExistingWorkPolicy.APPEND_OR_REPLACE) }

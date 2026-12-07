@@ -103,7 +103,7 @@ class SchedulerTest {
     fun everythingIsBackedUpFromNow() = app.store.setRule(null, FolderRule.Everything)
 
     @Test
-    fun aPhotoThatArrivedJustNowIsQueuedForWhenItHasWaited() {
+    fun aPhotoModifiedJustNowIsQueuedForWhenItHasWaited() {
         pending(1, nowSeconds)
         Scheduler.backupSoon(app)
         val delay = queued().initialDelayMillis
@@ -169,13 +169,26 @@ class SchedulerTest {
 
     @Test
     fun leftoversAreRetriedInAnHourNotAtOnce() {
+        // The run that left it took what was ready at its start.
+        app.status.lastRunReadyAt = nowSeconds - 900
         pending(1, nowSeconds - 3600)
         Scheduler.next(app, RunOutcome.RETRY_LATER)
         assertEquals(TimeUnit.MINUTES.toMillis(60), queued().initialDelayMillis)
     }
 
     @Test
+    fun aPhotoThatBecameReadyDuringARunThatMustBeRetriedIsNotHeldForTheHour() {
+        // Left over: ready when the run began. The other was still waiting then and has waited enough since.
+        app.status.lastRunReadyAt = nowSeconds - 1500
+        pending(1, nowSeconds - 3600)
+        pending(2, nowSeconds - 1000)
+        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        assertEquals(0L, queued().initialDelayMillis)
+    }
+
+    @Test
     fun aPhotoStillWaitingComesBeforeTheHourlyRetry() {
+        app.status.lastRunReadyAt = nowSeconds - 900
         pending(1, nowSeconds - 3600)
         pending(2, nowSeconds - 14 * 60)
         Scheduler.next(app, RunOutcome.RETRY_LATER)
@@ -183,7 +196,7 @@ class SchedulerTest {
     }
 
     @Test
-    fun aPhotoThatArrivedDuringARunWaitsLikeAnyOther() {
+    fun aPhotoThatChangedDuringARunWaitsLikeAnyOther() {
         pending(1, nowSeconds)
         app.status.changedDuringRun = true
         Scheduler.next(app, RunOutcome.DONE)

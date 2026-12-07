@@ -59,7 +59,7 @@ class WaitingTest {
     }
 
     @Test
-    fun whatArrivedBeforeBackUpNowDoesNotWaitButWhatComesAfterDoes() {
+    fun whatWasModifiedBeforeBackUpNowDoesNotWaitButWhatComesAfterDoes() {
         val forced = Waiting(100, sentAnyway = 990)
         pending(1, mtime = 985)
         assertEquals(Duration.ZERO, forced.wakeIn(store, now = 1000, lastReadyAt = 0))
@@ -69,11 +69,11 @@ class WaitingTest {
     }
 
     @Test
-    fun ripeningIgnoresWhatHasWaitedEnough() {
+    fun aLeftoverDoesNotWakeButAPhotoStillWaitingDoes() {
         pending(1, mtime = 900)
-        assertEquals(null, waiting.ripeningIn(store, now = 1000))
+        assertEquals(null, waiting.wakeIn(store, now = 1000, lastReadyAt = 900))
         pending(2, mtime = 950)
-        assertEquals(50.seconds, waiting.ripeningIn(store, now = 1000))
+        assertEquals(50.seconds, waiting.wakeIn(store, now = 1000, lastReadyAt = 900))
     }
 
     @Test
@@ -86,7 +86,7 @@ class WaitingTest {
     @Test
     fun whatARunLeftOverIsNotNewButWhatBecameReadySinceIs() {
         pending(1, mtime = 800)
-        // The last run took what had arrived up to 850; the photo was ready then and was left.
+        // The last run took what was modified up to 850; the photo was ready then and was left.
         assertEquals(null, waiting.wakeIn(store, now = 1000, lastReadyAt = 850))
         pending(2, mtime = 920)
         assertEquals(Duration.ZERO, waiting.wakeIn(store, now = 1020, lastReadyAt = 850))
