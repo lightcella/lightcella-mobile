@@ -71,6 +71,7 @@ class BackupDatabase(
     ) {
         val rules = rules(db)
         val default = defaultRule(db)
+        val videos = videos(db)
         val states =
             listOf(BackupState.PENDING, BackupState.EXCLUDED, BackupState.FAILED).map { it.code.toString() }
         val records =
@@ -85,7 +86,7 @@ class BackupDatabase(
                     null,
                 ).use { c -> buildList { while (c.moveToNext()) add(record(c)) } }
         for (record in records) {
-            val ruled = record.ruledBy(rules[record.media.folderId] ?: default)
+            val ruled = record.ruledBy(rules[record.media.folderId] ?: default, videos)
             if (ruled.state != record.state) {
                 db.update(
                     "records",
@@ -156,6 +157,7 @@ class BackupDatabase(
             // The rules and picks as they are now, in the same transaction: one changed since the scan read is kept.
             val rules = rules(db)
             val default = defaultRule(db)
+            val videos = videos(db)
             // Read before anything is written: a record may move to an id another one leaves.
             val picks = items.map { item -> readFrom[item.mediaId]?.let { pickOf(db, it, item.pick) } ?: item.pick }
             for (id in gone) delete("records", "media_id = ?", arrayOf(id.toString()))
@@ -163,7 +165,7 @@ class BackupDatabase(
                 insertWithOnConflict(
                     "records",
                     null,
-                    values(item.copy(pick = picks[i]).ruledBy(rules[item.media.folderId] ?: default)),
+                    values(item.copy(pick = picks[i]).ruledBy(rules[item.media.folderId] ?: default, videos)),
                     SQLiteDatabase.CONFLICT_REPLACE,
                 )
             }
@@ -206,7 +208,10 @@ class BackupDatabase(
         // Reading the rule and writing in one transaction: a rule set in between cannot be undone.
         db.transaction {
             val stored = readFrom(db, record) ?: return@transaction
-            val ruled = record.copy(pick = stored.pick).ruledBy(rules(db)[record.media.folderId] ?: defaultRule(db))
+            val ruled =
+                record
+                    .copy(pick = stored.pick)
+                    .ruledBy(rules(db)[record.media.folderId] ?: defaultRule(db), videos(db))
             insertWithOnConflict("records", null, values(ruled), SQLiteDatabase.CONFLICT_REPLACE)
         }
     }
@@ -251,7 +256,8 @@ class BackupDatabase(
         db.transaction {
             val stored = readFrom(db, record) ?: return@transaction
             val pick = if (record.pick == Pick.ANYWAY && stored.pick == Pick.ANYWAY) Pick.ALWAYS else stored.pick
-            val ruled = record.copy(pick = pick).ruledBy(rules(db)[record.media.folderId] ?: defaultRule(db))
+            val ruled =
+                record.copy(pick = pick).ruledBy(rules(db)[record.media.folderId] ?: defaultRule(db), videos(db))
             insertWithOnConflict("records", null, values(ruled), SQLiteDatabase.CONFLICT_REPLACE)
         }
     }
@@ -264,6 +270,7 @@ class BackupDatabase(
         db.transaction {
             val rules = rules(db)
             val default = defaultRule(db)
+            val videos = videos(db)
             // In chunks: SQLite takes up to 999 parameters before 3.32 (Android 10 and below).
             for (chunk in mediaIds.chunked(IDS_PER_STATEMENT)) {
                 val marks = chunk.joinToString(",") { "?" }
@@ -279,7 +286,7 @@ class BackupDatabase(
                             null,
                         ).use { c -> buildList { while (c.moveToNext()) add(record(c)) } }
                 for (record in records) {
-                    val ruled = record.copy(pick = pick).ruledBy(rules[record.media.folderId] ?: default)
+                    val ruled = record.copy(pick = pick).ruledBy(rules[record.media.folderId] ?: default, videos)
                     insertWithOnConflict("records", null, values(ruled), SQLiteDatabase.CONFLICT_REPLACE)
                 }
             }
@@ -301,6 +308,21 @@ class BackupDatabase(
             .use { c -> if (c.moveToFirst()) c.getString(0) else null }
             ?.split(' ')
             ?.let { rule(it[0].toInt(), it[1].toLong()) } ?: FolderRule.Off
+
+    override fun videos(): Boolean = videos(readableDatabase)
+
+    private fun videos(db: SQLiteDatabase): Boolean =
+        db.rawQuery("SELECT value FROM settings WHERE key = 'videos'", null).use { c ->
+            !c.moveToFirst() || c.getString(0) != "0"
+        }
+
+    override fun setVideos(on: Boolean) {
+        val db = writableDatabase
+        db.transaction {
+            put(db, "videos", if (on) "1" else "0")
+            applyRules(db)
+        }
+    }
 
     private fun saveRule(
         folderId: Long?,
@@ -369,6 +391,7 @@ class BackupDatabase(
         db.transaction {
             val rules = rules(db)
             val default = defaultRule(db)
+            val videos = videos(db)
             var after = 0L
             while (true) {
                 val sent =
@@ -388,7 +411,11 @@ class BackupDatabase(
                 // What the rules now leave out stays as it is: the server has it, and nothing asks about it.
                 val again =
                     sent.filter {
-                        it.copy(state = BackupState.PENDING).ruledBy(rules[it.media.folderId] ?: default).state ==
+                        it
+                            .copy(
+                                state = BackupState.PENDING,
+                            ).ruledBy(rules[it.media.folderId] ?: default, videos)
+                            .state ==
                             BackupState.PENDING
                     }
                 if (again.isEmpty()) continue

@@ -222,6 +222,14 @@
     </plurals>
     <string name="settings_charging">Only while charging</string>
     <string name="settings_charging_line">Saves battery</string>
+    <string name="settings_battery">Minimum battery</string>
+    <string name="settings_battery_line">No backup below this level unless charging</string>
+    <string name="settings_battery_off">Off</string>
+    <string name="settings_battery_value">%1$d %%</string>
+    <string name="settings_battery_details">Backups wait for the charger when the battery is under this level, and one going stops. Back up now ignores it.</string>
+    <string name="settings_battery_dialog_text">Off leaves it to Android, which holds backups back near 15 %.</string>
+    <string name="settings_videos">Back up videos</string>
+    <string name="settings_videos_line">Off sends photos only</string>
     <string name="settings_missing">Back up what\'s missing</string>
     <string name="settings_missing_line">Compares this phone with the server</string>
     <string name="settings_missing_title">Back up what\'s missing?</string>

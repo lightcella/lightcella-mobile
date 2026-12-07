@@ -336,4 +336,21 @@ class DatabaseRulesTest {
         assertEquals(Pick.NEVER, db.find(1)!!.pick)
         db.close()
     }
+
+    @Test
+    fun videosOffLeavesThemOutUntilTurnedBackOn() {
+        val db = BackupDatabase(context)
+        db.setRule(null, FolderRule.Everything)
+        db.add(BackupRecord(media(1, 2).copy(video = true), 0))
+        db.add(BackupRecord(media(2, 2), 0))
+        db.setVideos(false)
+        assertEquals(BackupState.EXCLUDED, db.find(1)!!.state)
+        assertEquals(BackupState.PENDING, db.find(2)!!.state)
+        // A scan or a run writing it back leaves it out too.
+        db.save(db.find(1)!!.copy(state = BackupState.PENDING))
+        assertEquals(BackupState.EXCLUDED, db.find(1)!!.state)
+        db.setVideos(true)
+        assertEquals(BackupState.PENDING, db.find(1)!!.state)
+        db.close()
+    }
 }

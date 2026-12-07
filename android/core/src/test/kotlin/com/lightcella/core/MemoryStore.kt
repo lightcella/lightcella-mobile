@@ -97,6 +97,15 @@ class MemoryStore : BackupStore {
 
     override fun defaultRule() = default
 
+    private var videos = true
+
+    override fun videos() = videos
+
+    override fun setVideos(on: Boolean) {
+        videos = on
+        for (record in records.values.toList()) records[record.mediaId] = ruledByNow(record)
+    }
+
     /** Sets a rule and leaves the records as they are, as one set before they were stored would have. */
     fun saveRule(
         folderId: Long?,

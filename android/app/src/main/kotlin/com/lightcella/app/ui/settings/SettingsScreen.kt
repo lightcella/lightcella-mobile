@@ -13,9 +13,11 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,9 +49,11 @@ import com.lightcella.app.ui.common.Words
 import com.lightcella.app.ui.common.appVersion
 import com.lightcella.app.ui.common.openWebApp
 import com.lightcella.app.ui.common.waitText
+import com.lightcella.core.Battery
 import com.lightcella.core.ServerAddress
 import com.lightcella.core.Waiting
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
@@ -66,6 +70,8 @@ fun SettingsScreen(
         onWait = model::setWait,
         onMobileData = model::setUseMobileData,
         onCharging = model::setOnlyWhileCharging,
+        onMinBattery = model::setMinBattery,
+        onVideos = model::setVideos,
         onBackUpMissing = model::backUpWhatIsMissing,
         onDisconnect = { model.disconnect(onDisconnected) },
         onWebApp = { state.connection?.let { openWebApp(context, it.server) } },
@@ -81,6 +87,8 @@ fun SettingsContent(
     onWait: (Long) -> Unit,
     onMobileData: (Boolean) -> Unit,
     onCharging: (Boolean) -> Unit,
+    onMinBattery: (Int) -> Unit,
+    onVideos: (Boolean) -> Unit,
     onBackUpMissing: () -> Unit,
     onDisconnect: () -> Unit,
     version: String,
@@ -90,6 +98,7 @@ fun SettingsContent(
     var comparing by rememberSaveable { mutableStateOf(false) }
     var licences by rememberSaveable { mutableStateOf(false) }
     var choosing by rememberSaveable { mutableStateOf(false) }
+    var choosingBattery by rememberSaveable { mutableStateOf(false) }
     Page(stringResource(R.string.common_settings), onBack = onBack) {
         Rows(
             {
@@ -126,6 +135,26 @@ fun SettingsContent(
                     stringResource(R.string.settings_charging_line),
                     state.onlyWhileCharging,
                     onCharging,
+                )
+            },
+            {
+                ChoiceRow(
+                    stringResource(R.string.settings_battery),
+                    stringResource(R.string.settings_battery_line),
+                    if (state.minBattery == 0) {
+                        stringResource(R.string.settings_battery_off)
+                    } else {
+                        stringResource(R.string.settings_battery_value, state.minBattery)
+                    },
+                    stringResource(R.string.settings_battery_details),
+                ) { choosingBattery = true }
+            },
+            {
+                SwitchRow(
+                    stringResource(R.string.settings_videos),
+                    stringResource(R.string.settings_videos_line),
+                    state.videos,
+                    onVideos,
                 )
             },
         )
@@ -200,6 +229,9 @@ fun SettingsContent(
     if (choosing) {
         WaitDialog(state.waitSeconds, onChosen = onWait, onDismiss = { choosing = false })
     }
+    if (choosingBattery) {
+        BatteryDialog(state.minBattery, onChosen = onMinBattery, onDismiss = { choosingBattery = false })
+    }
     if (licences) {
         AlertDialog(
             onDismissRequest = { licences = false },
@@ -243,6 +275,49 @@ private fun ServerCard(
         }
         SecondaryButton(stringResource(R.string.settings_open_web_app), onWebApp)
     }
+}
+
+/** A slider from the lowest level Android already holds runs back at (the end that means none) to [Battery.HIGHEST]. */
+@Composable
+private fun BatteryDialog(
+    current: Int,
+    onChosen: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var level by rememberSaveable {
+        mutableFloatStateOf(if (current == 0) Battery.LOWEST.toFloat() else current.toFloat())
+    }
+    val percent = level.roundToInt()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.settings_battery)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (percent <= Battery.LOWEST) {
+                        stringResource(R.string.settings_battery_off)
+                    } else {
+                        stringResource(R.string.settings_battery_value, percent)
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Slider(
+                    value = level,
+                    onValueChange = { level = it },
+                    valueRange = Battery.LOWEST.toFloat()..Battery.HIGHEST.toFloat(),
+                    steps = (Battery.HIGHEST - Battery.LOWEST) / 5 - 1,
+                )
+                Muted(stringResource(R.string.settings_battery_dialog_text))
+            }
+        },
+        confirmButton = {
+            DialogButton(stringResource(R.string.settings_wait_save)) {
+                onChosen(if (percent <= Battery.LOWEST) 0 else percent)
+                onDismiss()
+            }
+        },
+        dismissButton = { DialogButton(stringResource(R.string.common_cancel), onClick = onDismiss) },
+    )
 }
 
 private val PRESETS = listOf(0L, MINUTE, 5 * MINUTE, 15 * MINUTE, HOUR)

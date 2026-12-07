@@ -17,6 +17,10 @@ class SettingsViewModel(
 
     fun setOnlyWhileCharging(on: Boolean) = repository.setOnlyWhileCharging(on)
 
+    fun setMinBattery(percent: Int) = repository.setMinBattery(percent)
+
+    fun setVideos(on: Boolean) = repository.setVideos(on)
+
     fun backUpWhatIsMissing() = repository.backUpWhatIsMissing()
 
     /** Forgets the server on this phone; [onDone] after. */

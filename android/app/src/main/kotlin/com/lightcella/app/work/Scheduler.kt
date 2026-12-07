@@ -24,6 +24,7 @@ import com.lightcella.app.LightcellaApp
 import com.lightcella.app.WaitingFor
 import com.lightcella.app.data.Status
 import com.lightcella.app.data.StopReason
+import com.lightcella.core.Battery
 import com.lightcella.core.Plan
 import com.lightcella.core.RunOutcome
 import com.lightcella.core.Scheduling
@@ -259,6 +260,7 @@ object Scheduler {
         context: Context,
         delay: Duration,
         policy: ExistingWorkPolicy,
+        mustCharge: Boolean = belowMinimum(context),
     ) {
         val status = (context.applicationContext as LightcellaApp).status
         // Until the user has answered the first screen, a folder or network choice must not start a backup.
@@ -267,7 +269,7 @@ object Scheduler {
         val manual = status.startRequested && !status.startByJob
         val request =
             OneTimeWorkRequestBuilder<BackupWorker>()
-                .setConstraints(constraints(status, manual))
+                .setConstraints(constraints(status, manual, mustCharge))
                 .apply {
                     if (manual) {
                         setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
@@ -347,18 +349,43 @@ object Scheduler {
             // WorkManager's "battery not low" is Android's own low-battery state, near 15 %.
             level in 0..15 && !battery.isCharging -> WaitingFor.BATTERY
 
+            Battery.holdsBack(level, battery.isCharging, app.status.minBattery) -> WaitingFor.BATTERY
+
             else -> WaitingFor.NOTHING
         }
+    }
+
+    /**
+     * Whether the battery is under the minimum the user set, and not charging: a level cannot be a constraint, so the
+     * run waits for the charger instead, the one thing that raises it.
+     */
+    internal fun belowMinimum(context: Context): Boolean {
+        val status = (context.applicationContext as LightcellaApp).status
+        if (status.minBattery == 0) return false
+        val battery = context.getSystemService(BatteryManager::class.java)
+        return Battery.holdsBack(
+            battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
+            battery.isCharging,
+            status.minBattery,
+        )
+    }
+
+    /** Queues the run again for when the phone charges, behind the one that found the battery too low. */
+    internal fun waitForCharger(context: Context) {
+        val status = (context.applicationContext as LightcellaApp).status
+        if (status.paused) return
+        enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.APPEND_OR_REPLACE, mustCharge = true)
     }
 
     private fun constraints(
         status: Status,
         manual: Boolean,
+        mustCharge: Boolean,
     ) = Constraints
         .Builder()
         .setRequiredNetworkType(if (status.useMobileData) NetworkType.CONNECTED else NetworkType.UNMETERED)
         // A low battery waits, except for a run the user asked for.
         .setRequiresBatteryNotLow(!manual)
-        .setRequiresCharging(status.onlyWhileCharging && !manual)
+        .setRequiresCharging((status.onlyWhileCharging || mustCharge) && !manual)
         .build()
 }
