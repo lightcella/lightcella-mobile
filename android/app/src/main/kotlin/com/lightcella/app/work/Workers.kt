@@ -20,7 +20,7 @@ class TriggerWorker(
 ) : Worker(context, params) {
     override fun doWork(): Result {
         // Scanned here, not by a run: a run connects to the server first, and a photo that must still wait is no reason.
-        Backup.scanIfIdle(applicationContext)
+        Backup.scanIfIdle(applicationContext, schedule = false)
         Scheduler.backupSoon(applicationContext)
         Scheduler.armTrigger(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
         return Result.success()
