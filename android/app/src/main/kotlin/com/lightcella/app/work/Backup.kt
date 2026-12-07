@@ -11,6 +11,7 @@ import com.lightcella.app.data.Problem
 import com.lightcella.app.data.StopReason
 import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
+import com.lightcella.core.RunOutcome
 import com.lightcella.core.RunRetries
 import com.lightcella.core.StoppableCalls
 import com.lightcella.core.UploadClient
@@ -25,24 +26,6 @@ import java.net.InetAddress
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
-
-/** How a run ended, for the scheduler. */
-enum class RunOutcome {
-    /** Nothing left to send now. */
-    DONE,
-
-    /** Files are waiting: try again in an hour. */
-    RETRY_LATER,
-
-    /** Stopped by the system: WorkManager's own retry applies. */
-    STOPPED,
-
-    /** Another run held the files for over a minute. */
-    BUSY,
-
-    /** Waiting for the user (paused, disconnected, a problem only they can fix); a run would only meet the same answer. */
-    NEEDS_USER,
-}
 
 /**
  * One backup run: reach the server, scan MediaStore, send what is pending. Runs of the WorkManager worker and of the

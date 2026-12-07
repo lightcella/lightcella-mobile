@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import com.lightcella.app.LightcellaApp
 import com.lightcella.app.data.StopReason
+import com.lightcella.core.RunOutcome
 import kotlin.concurrent.thread
 
 /** *Back up now* on Android 14+: a user-initiated data transfer job, which shows its own notification while it runs. */

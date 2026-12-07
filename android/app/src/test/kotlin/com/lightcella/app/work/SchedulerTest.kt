@@ -11,6 +11,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.lightcella.app.LightcellaApp
 import com.lightcella.core.BackupRecord
 import com.lightcella.core.FolderRule
+import com.lightcella.core.RunOutcome
 import com.lightcella.core.ScanPosition
 import com.lightcella.core.ScannedMedia
 import org.junit.Assert.assertEquals

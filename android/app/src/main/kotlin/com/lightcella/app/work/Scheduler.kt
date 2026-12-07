@@ -24,10 +24,11 @@ import com.lightcella.app.LightcellaApp
 import com.lightcella.app.WaitingFor
 import com.lightcella.app.data.Status
 import com.lightcella.app.data.StopReason
-import com.lightcella.core.BackupState
+import com.lightcella.core.Plan
+import com.lightcella.core.RunOutcome
+import com.lightcella.core.Scheduling
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 
@@ -46,9 +47,6 @@ object Scheduler {
     private const val TRIGGER = "media-trigger"
     private const val KEEP_ALIVE = "keep-alive"
     internal const val JOB_ID = 1
-
-    /** How long after a run the files it could not send are tried again. */
-    private val RETRY = 60.minutes
 
     /** Arms everything after connecting and at each start of the app. */
     fun arm(context: Context) {
@@ -134,16 +132,25 @@ object Scheduler {
             app.status.changedDuringRun = true
             return
         }
-        val wake = wakeIn(app)
-        if (wake != null) {
-            enqueueBackup(context, wake, policy)
-        } else if (policy == ExistingWorkPolicy.REPLACE) {
-            dropIfNothingToDo(context)
-        } else if (app.store.countReady(app.status.waiting.readyAt(System.currentTimeMillis() / 1000)) > 0) {
-            // Files left over with no retry queued (the app was stopped): the hourly one.
-            app.status.retryDueAt = System.currentTimeMillis() / 1000 + RETRY.inWholeSeconds
-            enqueueBackup(context, RETRY, policy)
-        }
+        val plan =
+            scheduling(app).now(
+                System.currentTimeMillis() / 1000,
+                app.status.retryDueAt,
+                keep = policy == ExistingWorkPolicy.KEEP,
+                reason = keepsARun(app),
+            )
+        apply(context, plan, policy)
+    }
+
+    /** Stores what [plan] says is owed, then queues its run or drops the one queued. */
+    private fun apply(
+        context: Context,
+        plan: Plan,
+        policy: ExistingWorkPolicy,
+    ) {
+        plan.retryDueAt?.let { (context.applicationContext as LightcellaApp).status.retryDueAt = it }
+        plan.runIn?.let { enqueueBackup(context, it, policy) }
+        if (plan.cancel) WorkManager.getInstance(context).cancelUniqueWork(BACKUP)
     }
 
     /** When the photos that must still wait are sent (seconds since the epoch); null when something is ready or none. */
@@ -156,26 +163,22 @@ object Scheduler {
             ?.let(waiting::readyOf)
     }
 
-    private fun wakeIn(app: LightcellaApp) =
-        app.status.waiting.wakeIn(
-            app.store,
-            System.currentTimeMillis() / 1000,
-            app.status.lastRunReadyAt,
-            app.status.retryDueAt,
-        )
-
-    /**
-     * Cancels the queued run when nothing is waiting and no retry is owed (a problem, a failing Keystore, a server that
-     * could not be reached): what it was queued for is gone, say a photo deleted while it waited. Not from a
-     * [BackupWorker], which it would cancel.
-     */
+    /** Cancels the queued run when it has nothing to send. Not from a [BackupWorker], which it would cancel. */
     internal fun dropIfNothingToDo(context: Context) {
         val app = context.applicationContext as LightcellaApp
+        if (scheduling(app).nothingToDo(keepsARun(app))) WorkManager.getInstance(context).cancelUniqueWork(BACKUP)
+    }
+
+    private fun scheduling(app: LightcellaApp) = Scheduling(app.store, app.status.waiting, app.status.lastRunReadyAt)
+
+    /**
+     * Whether a queued run is still owed with nothing waiting (a problem, a failing Keystore, a server that could not be
+     * reached): what it was queued for may be gone, say a photo deleted while it waited, but the run is what finds out.
+     */
+    private fun keepsARun(app: LightcellaApp): Boolean {
         val status = app.status
-        val owed =
-            status.problem != null || status.keystoreFailures > 0 || status.lastStopReason == StopReason.UNREACHABLE
-        if (Backup.active.value || status.startRequested || owed || app.store.count(BackupState.PENDING) > 0) return
-        WorkManager.getInstance(context).cancelUniqueWork(BACKUP)
+        return Backup.active.value || status.startRequested || status.problem != null ||
+            status.keystoreFailures > 0 || status.lastStopReason == StopReason.UNREACHABLE
     }
 
     /** Stops the run in progress and anything waiting; MediaStore triggers still come, and find backups paused. */
@@ -221,8 +224,8 @@ object Scheduler {
         val status = (context.applicationContext as LightcellaApp).status
         if (status.paused) return
         if (byUser) {
-            status.retryDueAt = System.currentTimeMillis() / 1000 + RETRY.inWholeSeconds
-            enqueueBackup(context, delay = RETRY, ExistingWorkPolicy.APPEND_OR_REPLACE)
+            status.retryDueAt = System.currentTimeMillis() / 1000 + Scheduling.RETRY.inWholeSeconds
+            enqueueBackup(context, delay = Scheduling.RETRY, ExistingWorkPolicy.APPEND_OR_REPLACE)
         } else {
             // In place of a run waiting for its hour, which would otherwise hold this one back.
             enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
@@ -242,28 +245,16 @@ object Scheduler {
         val status = app.status
         val changed = status.changedDuringRun
         status.changedDuringRun = false
-        val goesOn =
-            !status.paused &&
-                (outcome == RunOutcome.DONE || outcome == RunOutcome.RETRY_LATER || outcome == RunOutcome.BUSY)
-        val now = System.currentTimeMillis() / 1000
-        status.retryDueAt = if (goesOn) retryIn(outcome)?.let { now + it.inWholeSeconds } ?: 0 else 0
-        if (!goesOn) return
+        // Owed before anything else reads it: the scan below may take a while.
+        status.retryDueAt = Scheduling.retryDueAt(outcome, System.currentTimeMillis() / 1000, status.paused)
         // Photos that waited enough while it ran, or changed meanwhile, are due; the rest of the files left are for the
         // retry, and only a photo still waiting can come sooner.
-        if (changed && outcome != RunOutcome.BUSY) runCatching { Backup.scanIfIdle(app, schedule = false) }
-        wakeIn(app)?.let { enqueueBackup(context, it, ExistingWorkPolicy.APPEND_OR_REPLACE) }
-    }
-
-    /** How long after a run that ended with [outcome] the files it left are tried again; null when none are owed. */
-    internal fun retryIn(outcome: RunOutcome): Duration? =
-        when (outcome) {
-            // Busy: another run holds the files; look again in a while.
-            RunOutcome.BUSY -> 15.minutes
-
-            RunOutcome.RETRY_LATER -> RETRY
-
-            else -> null
+        if (changed && !status.paused && (outcome == RunOutcome.DONE || outcome == RunOutcome.RETRY_LATER)) {
+            runCatching { Backup.scanIfIdle(app, schedule = false) }
         }
+        val plan = scheduling(app).afterRun(outcome, System.currentTimeMillis() / 1000, status.paused)
+        apply(context, plan.copy(retryDueAt = null), ExistingWorkPolicy.APPEND_OR_REPLACE)
+    }
 
     private fun enqueueBackup(
         context: Context,

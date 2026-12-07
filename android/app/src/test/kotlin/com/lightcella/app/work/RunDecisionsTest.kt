@@ -1,6 +1,7 @@
 package com.lightcella.app.work
 
 import com.lightcella.app.data.Problem
+import com.lightcella.core.RunOutcome
 import com.lightcella.core.UploadException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,7 +9,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.minutes
 
 /** What a run's end means: which problem to tell about, when the next run goes, what the phone's state says. */
 class RunDecisionsTest {
@@ -46,15 +46,6 @@ class RunDecisionsTest {
                 UploadException.ServerError(500, "oops"),
             )
         for (refusal in passing) assertEquals(refusal.message, null, problemOf(refusal, expired = true))
-    }
-
-    @Test
-    fun theNextRun() {
-        assertEquals(15.minutes, Scheduler.retryIn(RunOutcome.BUSY))
-        assertEquals(60.minutes, Scheduler.retryIn(RunOutcome.RETRY_LATER))
-        assertEquals(null, Scheduler.retryIn(RunOutcome.DONE))
-        assertEquals(null, Scheduler.retryIn(RunOutcome.STOPPED))
-        assertEquals(null, Scheduler.retryIn(RunOutcome.NEEDS_USER))
     }
 
     private val day = 24 * 3600 * 1000L

@@ -12,6 +12,7 @@ import androidx.work.WorkerParameters
 import com.lightcella.app.LightcellaApp
 import com.lightcella.app.data.Problem
 import com.lightcella.app.data.StopReason
+import com.lightcella.core.RunOutcome
 
 /** Woken by MediaStore: starts a backup, then waits for the next change. */
 class TriggerWorker(
