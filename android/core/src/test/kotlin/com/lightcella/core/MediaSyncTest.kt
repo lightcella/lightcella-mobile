@@ -257,6 +257,16 @@ class MediaSyncTest {
     }
 
     @Test
+    fun forgetsNoItemThatIsAlreadyUnderWay() {
+        sync(item(1), item(2))
+        store.save(store.find(1)!!.copy(contentHash = "h", size = 100))
+        store.save(store.find(2)!!.copy(sessionId = "s"))
+        MediaSync(store, "v1", true, 100_000).forgetGone(reader(1, 2))
+        assertNotNull(store.find(1))
+        assertNotNull(store.find(2))
+    }
+
+    @Test
     fun forgetsNoItemTheUserPickedOrThatWasSentAlready() {
         sync(item(1), item(2))
         store.setPick(listOf(1L), Pick.ALWAYS)
