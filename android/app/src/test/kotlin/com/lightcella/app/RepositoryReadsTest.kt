@@ -7,12 +7,17 @@ import android.provider.MediaStore
 import androidx.core.content.edit
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
+import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.lightcella.app.data.FakeMediaStore
 import com.lightcella.app.data.Problem
 import com.lightcella.app.data.mountVolume
+import com.lightcella.core.BackupRecord
+import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
+import com.lightcella.core.ScanPosition
+import com.lightcella.core.ScannedMedia
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -118,6 +123,41 @@ class RepositoryReadsTest {
         // Its own scan is over, though its read did not show.
         assertFalse(state.refreshing)
         assertEquals(emptyList<Throwable>(), crashes)
+    }
+
+    @Test
+    fun whatIsMissingIsAskedAboutAgainOnAConnectedPhone() {
+        addSent()
+        repository.backUpWhatIsMissing()
+        settle()
+        assertEquals(BackupState.PENDING, app.store.find(1)!!.state)
+    }
+
+    private fun addSent() {
+        app.store.setRule(1, FolderRule.Everything)
+        app.store.saveScan(
+            listOf(
+                BackupRecord(
+                    ScannedMedia(1, "external_primary", 1, "Camera", false, "IMG_1.jpg", 1, 1, 1, 10),
+                    firstSeenAt = 1,
+                    state = BackupState.UPLOADED,
+                ),
+            ),
+            emptyList(),
+            ScanPosition("v", 1, 0),
+            emptyMap(),
+        )
+    }
+
+    @Test
+    fun whatIsMissingIsNotBackedUpForAPhoneThatWasDisconnectedMeanwhile() {
+        addSent()
+        app.getSharedPreferences("credentials", Context.MODE_PRIVATE).edit { clear() }
+        repository.backUpWhatIsMissing()
+        settle()
+        assertEquals(BackupState.UPLOADED, app.store.find(1)!!.state)
+        val runs = WorkManager.getInstance(app).getWorkInfosForUniqueWork("backup").get()
+        assertTrue(runs.none { !it.state.isFinished })
     }
 
     @Test

@@ -255,8 +255,9 @@ class BackupRepository(
     fun backUpWhatIsMissing() =
         change {
             // After any run in progress, which would write the old answers back.
-            Backup.exclusive { app.store.requeueSent() }
-            startNow()
+            // Not for a phone disconnected while this waited: it has nothing to ask.
+            val connected = Backup.exclusive { app.credentials.exists().also { if (it) app.store.requeueSent() } }
+            if (connected) startNow()
         }
 
     fun setOnlyWhileCharging(on: Boolean) =
