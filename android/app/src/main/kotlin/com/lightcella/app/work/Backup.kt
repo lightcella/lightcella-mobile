@@ -4,12 +4,14 @@ import android.content.Context
 import android.net.Network
 import android.os.Build
 import android.os.SystemClock
+import androidx.work.ExistingWorkPolicy
 import com.lightcella.app.LightcellaApp
 import com.lightcella.app.data.MediaScanner
 import com.lightcella.app.data.Problem
 import com.lightcella.app.data.StopReason
 import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
+import com.lightcella.core.RunOutcome
 import com.lightcella.core.RunRetries
 import com.lightcella.core.StoppableCalls
 import com.lightcella.core.UploadClient
@@ -24,24 +26,6 @@ import java.net.InetAddress
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
-
-/** How a run ended, for the scheduler. */
-enum class RunOutcome {
-    /** Nothing left to send now. */
-    DONE,
-
-    /** Files are waiting: try again in an hour. */
-    RETRY_LATER,
-
-    /** Stopped by the system: WorkManager's own retry applies. */
-    STOPPED,
-
-    /** Another run held the files for over a minute. */
-    BUSY,
-
-    /** Waiting for the user (paused, disconnected, a problem only they can fix); a run would only meet the same answer. */
-    NEEDS_USER,
-}
 
 /**
  * One backup run: reach the server, scan MediaStore, send what is pending. Runs of the WorkManager worker and of the
@@ -87,25 +71,30 @@ object Backup {
     }
 
     /**
-     * Lists what changed in MediaStore, so the screens count new photos before a run does. Skipped while a run is
-     * going: it is listing them itself.
+     * Lists what changed in MediaStore, so the screens count new photos before a run does, and with [schedule] queues
+     * the run they need. Skipped while a run is going: it is listing them itself.
      */
-    fun scanIfIdle(context: Context) {
+    fun scanIfIdle(
+        context: Context,
+        schedule: Boolean = true,
+    ) {
         if (!running.tryLock()) return
         val app = context.applicationContext as LightcellaApp
         try {
             // Also while the user is choosing the first folders, which a pull down lists again; an install from before
             // that screen is set up already.
             if (!MediaScanner.canRead(app) || !(app.status.foldersOffered || app.status.setupDone)) return
-            val before = app.store.count(BackupState.PENDING)
+            val readyAt = app.status.waiting.readyAt(System.currentTimeMillis() / 1000)
+            val before = app.store.pending(readyAt)
             MediaScanner(app).sync(app.store, System.currentTimeMillis() / 1000)
-            // New photos it found (taken while the phone kept the app from running) need a run. Not when Back up
-            // now is on its way, nor when the server already said no; and never in place of a run already queued.
+            // New photos it found (taken while the phone kept the app from running), or one edited, need a run, set for when they have
+            // waited enough. Not when Back up now is on its way, nor when the server already said no. Nothing new: a
+            // run lost with the app's stop is queued again, but one already queued stays, as the failed files'
+            // hourly retry would else be brought forward by every refresh.
             val status = app.status
-            if (app.store.count(BackupState.PENDING) > before && !status.startRequested &&
-                status.problem?.fixedOnPhone != true
-            ) {
-                Scheduler.ensureScheduled(app)
+            if (schedule && !status.startRequested && status.problem?.fixedOnPhone != true) {
+                val after = app.store.pending(readyAt)
+                Scheduler.schedule(app, if (after != before) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP)
             }
         } finally {
             running.unlock()
@@ -176,10 +165,22 @@ object Backup {
             )
         val scanner = MediaScanner(context)
         val store = app.store
+        val readyAt = status.waiting.readyAt(now / 1000)
+        status.lastRunReadyAt = readyAt
+        status.lastRunAt = now / 1000
+        // This run takes up what was owed; it says again at its end what it leaves.
+        status.retryDueAt = 0
         val runner =
-            BackupRunner(store, scanner, client, connection.id, clock = {
-                System.currentTimeMillis() / 1000
-            }, shouldStop = { stop.stopped }, onProgress = { _progress.value = it })
+            BackupRunner(
+                store,
+                scanner,
+                client,
+                connection.id,
+                clock = { System.currentTimeMillis() / 1000 },
+                shouldStop = { stop.stopped },
+                readyAt = readyAt,
+                onProgress = { _progress.value = it },
+            )
 
         return try {
             // The server first: a run where it cannot be reached costs one request, not a scan.
@@ -193,7 +194,8 @@ object Backup {
                     RunOutcome.STOPPED
                 }
 
-                (store.counts()[BackupState.PENDING] ?: 0) > 0 -> {
+                // Photos still waiting their turn are not left over: the next run is set for when they have waited.
+                store.pending(readyAt).ready > 0 -> {
                     RunOutcome.RETRY_LATER
                 }
 
@@ -256,7 +258,7 @@ object Backup {
             val since = if (checked.problem == Problem.STOPPED_BY_SYSTEM) now - DAY_MILLIS else now
             status.setProblem(checked.problem, now, since)
         }
-        if (checked.backUp) Scheduler.backupSoon(app)
+        if (checked.backUp) Scheduler.backupSoon(app, unscanned = true)
         if (status.aliveAt == 0L) status.aliveAt = now
     }
 }

@@ -54,10 +54,13 @@ import com.lightcella.app.WaitingFor
 import com.lightcella.app.data.Problem
 import com.lightcella.app.data.StopReason
 import com.lightcella.app.ui.common.Chevron
+import com.lightcella.app.ui.common.DAY
 import com.lightcella.app.ui.common.DialogButton
 import com.lightcella.app.ui.common.Glyphs
+import com.lightcella.app.ui.common.HOUR
 import com.lightcella.app.ui.common.LinkButton
 import com.lightcella.app.ui.common.ListRow
+import com.lightcella.app.ui.common.MINUTE
 import com.lightcella.app.ui.common.Page
 import com.lightcella.app.ui.common.PrimaryButton
 import com.lightcella.app.ui.common.Rows
@@ -71,6 +74,7 @@ import com.lightcella.app.ui.common.appSettings
 import com.lightcella.app.ui.common.appVersion
 import com.lightcella.app.ui.common.openAppSettings
 import com.lightcella.app.ui.common.openWebApp
+import com.lightcella.app.ui.common.waitText
 import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
 import kotlinx.coroutines.delay
@@ -496,7 +500,12 @@ private fun homeStatus(
         }
 
         waiting > 0 -> {
-            val (line, details) = whenItGoes(state)
+            val (goes, details) = whenItGoes(state)
+            // Photos that must still wait: nothing else holds them, so the time is what is worth saying.
+            val line =
+                state.sendingAt
+                    ?.takeIf { state.waitingFor == WaitingFor.NOTHING }
+                    ?.let { sendingIn(it - now / 1000) } ?: goes
             HomeStatus(
                 if (state.waitingFor == WaitingFor.WIFI) Glyphs.Wifi else Glyphs.Clock,
                 Tone.WAITING,
@@ -702,4 +711,19 @@ private fun openHint(
         // Some makers leave these screens out.
         openAppSettings(context)
     }
+}
+
+/** "Sending in 12 minutes", rounded up to the unit it is said in so that it never says a moment too early. */
+@Composable
+private fun sendingIn(seconds: Long): String {
+    if (seconds < MINUTE) return stringResource(R.string.home_sending_in_a_moment)
+    val unit =
+        if (seconds < HOUR) {
+            MINUTE
+        } else if (seconds < DAY) {
+            HOUR
+        } else {
+            DAY
+        }
+    return stringResource(R.string.home_sending_in, waitText(-Math.floorDiv(-seconds, unit) * unit))
 }

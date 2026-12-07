@@ -8,6 +8,7 @@ import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupRunner
 import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
+import com.lightcella.core.Waiting
 
 /** The most records the not-backed-up list reads. */
 const val NOT_BACKED_UP_SHOWN = 200
@@ -39,6 +40,10 @@ data class AppState(
     val notBackedUpTotal: Int = 0,
     val useMobileData: Boolean = false,
     val onlyWhileCharging: Boolean = false,
+    /** Seconds a new photo waits before it is backed up. */
+    val waitSeconds: Long = Waiting.DEFAULT_SECONDS,
+    /** When the first photo that must still wait has waited enough, in seconds since the epoch; null if one is ready. */
+    val sendingAt: Long? = null,
     val paused: Boolean = false,
     /** Back up now was tapped and its run has not started. */
     val starting: Boolean = false,

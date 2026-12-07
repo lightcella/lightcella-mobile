@@ -13,6 +13,20 @@ class MemoryStore : BackupStore {
 
     override fun count(state: BackupState) = records.values.count { it.state == state }
 
+    override fun pending(
+        readyAt: Long,
+        seenAfter: Long,
+    ): Pending {
+        val pending = records.values.filter { it.state == BackupState.PENDING }
+        val first =
+            pending
+                .filter {
+                    it.contentHash == null && it.sessionId == null && it.pick == null &&
+                        (!it.isReady(readyAt) || it.firstSeenAt > seenAfter)
+                }.minOfOrNull { minOf(it.media.mtimeSeconds, it.firstSeenAt) }
+        return Pending(pending.size, pending.count { it.isReady(readyAt) }, first)
+    }
+
     override fun all(): Map<Long, BackupRecord> = HashMap(records)
 
     override fun saveScan(
@@ -26,6 +40,10 @@ class MemoryStore : BackupStore {
         gone.forEach(records::remove)
         items.forEachIndexed { i, item -> records[item.mediaId] = ruledByNow(item.copy(pick = picks[i])) }
         this.position = position
+    }
+
+    override fun remove(mediaIds: Collection<Long>) {
+        mediaIds.forEach(records::remove)
     }
 
     override fun inState(
@@ -110,6 +128,14 @@ class MemoryStore : BackupStore {
             if (record.state == BackupState.FAILED && record.failedAt !in recent) {
                 save(record.copy(state = BackupState.PENDING, attempts = 0, failedAt = null))
             }
+        }
+    }
+
+    override fun requeueSent() {
+        for (record in records.values.toList()) {
+            if (record.state != BackupState.UPLOADED) continue
+            val again = ruledByNow(record.copy(state = BackupState.PENDING))
+            if (again.state == BackupState.PENDING) records[record.mediaId] = again
         }
     }
 

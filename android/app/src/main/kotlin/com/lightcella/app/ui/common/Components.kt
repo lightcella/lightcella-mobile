@@ -443,6 +443,39 @@ fun SwitchRow(
     }
 }
 
+/** A setting with a value to choose: the row opens the choice. [details] go behind an (i). */
+@Composable
+fun ChoiceRow(
+    text: String,
+    line: String?,
+    value: String,
+    details: String?,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(text, style = MaterialTheme.typography.bodyLarge)
+            if (line != null) {
+                Text(
+                    line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        if (details != null) InfoTip(details)
+    }
+}
+
 /** A small heading over a group of rows. */
 @Composable
 fun SectionLabel(text: String) {

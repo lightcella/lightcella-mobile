@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import androidx.work.WorkInfo
+import com.lightcella.core.Waiting
 
 /** Why a run stopped before its end, for the home screen. */
 enum class StopReason {
@@ -173,6 +174,37 @@ class Status(
     var withoutLocation: Boolean
         get() = prefs.getBoolean("without_location", false)
         set(value) = prefs.edit { putBoolean("without_location", value) }
+
+    /** Seconds a photo waits after it was last modified before it is backed up: the same for every folder. */
+    var waitSeconds: Long
+        get() = prefs.getLong("wait_seconds", Waiting.DEFAULT_SECONDS)
+        set(value) = prefs.edit { putLong("wait_seconds", value) }
+
+    /** What the last run took: what was modified up to this time (seconds since the epoch). What is ready past it is new. */
+    var lastRunReadyAt: Long
+        get() = prefs.getLong("last_run_ready_at", 0)
+        set(value) = prefs.edit { putLong("last_run_ready_at", value) }
+
+    /** When the last run began (seconds since the epoch): a photo first seen after it is new, whatever its date. */
+    var lastRunAt: Long
+        get() = prefs.getLong("last_run_at", 0)
+        set(value) = prefs.edit { putLong("last_run_at", value) }
+
+    /**
+     * When the next run is owed for what a run left over or could not get to (seconds since the epoch); 0 when none is.
+     * Kept here, not only in the delay of the queued run, so that whatever queues a run next can take the sooner of
+     * this and the time a waiting photo is ready.
+     */
+    var retryDueAt: Long
+        get() = prefs.getLong("retry_due_at", 0)
+        set(value) = prefs.edit { putLong("retry_due_at", value) }
+
+    /** Seconds since the epoch of the last *Back up now*: what was modified before it does not wait. */
+    var sentAnywayAt: Long
+        get() = prefs.getLong("sent_anyway_at", 0)
+        set(value) = prefs.edit { putLong("sent_anyway_at", value) }
+
+    val waiting get() = Waiting(waitSeconds, sentAnywayAt)
 
     var useMobileData: Boolean
         get() = prefs.getBoolean("mobile_data", false)

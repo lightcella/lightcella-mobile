@@ -11,6 +11,7 @@ import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupState
 import com.lightcella.core.BackupStore
 import com.lightcella.core.FolderRule
+import com.lightcella.core.Pending
 import com.lightcella.core.Pick
 import com.lightcella.core.RecordCursor
 import com.lightcella.core.ScanPosition
@@ -117,6 +118,25 @@ class BackupDatabase(
             .rawQuery("SELECT COUNT(*) FROM records WHERE state = ?", arrayOf(state.code.toString()))
             .use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
+    // The cutoffs are bound as text, which an expression (unlike a column) does not turn into a number to compare.
+    override fun pending(
+        readyAt: Long,
+        seenAfter: Long,
+    ): Pending =
+        readableDatabase
+            .rawQuery(
+                """SELECT COUNT(*), SUM(CASE WHEN waitable AND waits_from > CAST(?1 AS INTEGER) THEN 0 ELSE 1 END),
+                   MIN(CASE WHEN waitable AND (waits_from > CAST(?1 AS INTEGER) OR first_seen > CAST(?2 AS INTEGER))
+                       THEN waits_from END)
+                   FROM (SELECT MIN(mtime, first_seen) AS waits_from, first_seen,
+                       content_hash IS NULL AND session_id IS NULL AND pick IS NULL AS waitable
+                       FROM records WHERE state = ?3)""",
+                arrayOf(readyAt.toString(), seenAfter.toString(), BackupState.PENDING.code.toString()),
+            ).use { c ->
+                c.moveToFirst()
+                Pending(c.getInt(0), c.getInt(1), if (c.isNull(2)) null else c.getLong(2))
+            }
+
     override fun all(): Map<Long, BackupRecord> = query(null, null).associateBy { it.mediaId }
 
     override fun saveScan(
@@ -144,6 +164,18 @@ class BackupDatabase(
             put(db, "scan_index", position.indexVersion)
             put(db, "scan_generation", position.generation.toString())
             put(db, "scan_full_at", position.fullScanAt.toString())
+        }
+    }
+
+    override fun remove(mediaIds: Collection<Long>) {
+        writableDatabase.transaction {
+            mediaIds.chunked(IDS_PER_STATEMENT).forEach { chunk ->
+                delete(
+                    "records",
+                    "media_id IN (${chunk.joinToString { "?" }})",
+                    chunk.map { it.toString() }.toTypedArray(),
+                )
+            }
         }
     }
 
@@ -227,7 +259,7 @@ class BackupDatabase(
             val rules = rules(db)
             val default = defaultRule(db)
             // In chunks: SQLite takes up to 999 parameters before 3.32 (Android 10 and below).
-            for (chunk in mediaIds.chunked(500)) {
+            for (chunk in mediaIds.chunked(IDS_PER_STATEMENT)) {
                 val marks = chunk.joinToString(",") { "?" }
                 val records =
                     db
@@ -321,6 +353,34 @@ class BackupDatabase(
             "state = ? AND (failed_at IS NULL OR failed_at < ? OR failed_at > ?)",
             arrayOf(BackupState.FAILED.code.toString(), recent.first.toString(), recent.last.toString()),
         )
+    }
+
+    override fun requeueSent() {
+        val rules = rules()
+        val default = defaultRule()
+        val sent =
+            readableDatabase
+                .query("records", null, "state = ?", arrayOf(BackupState.UPLOADED.code.toString()), null, null, null)
+                .use { c -> buildList { while (c.moveToNext()) add(record(c)) } }
+        // What the rules now leave out stays as it is: the server has it, and nothing asks about it.
+        val again =
+            sent.filter {
+                it.copy(state = BackupState.PENDING).ruledBy(rules[it.media.folderId] ?: default).state ==
+                    BackupState.PENDING
+            }
+        writableDatabase.transaction {
+            for (chunk in again.chunked(IDS_PER_STATEMENT)) {
+                execSQL(
+                    "UPDATE records SET state = ? WHERE state = ? AND media_id IN (${chunk.joinToString { "?" }})",
+                    (
+                        listOf<Any>(
+                            BackupState.PENDING.code,
+                            BackupState.UPLOADED.code,
+                        ) + chunk.map { it.mediaId }
+                    ).toTypedArray(),
+                )
+            }
+        }
     }
 
     override var blockedCheckedAt: Long?
@@ -532,6 +592,9 @@ class BackupDatabase(
         }
 
     private companion object {
+        /** SQLite takes 999 variables in a statement. */
+        const val IDS_PER_STATEMENT = 500
+
         /** Failed, deleted in the web app, or waiting after a try that did not get it there. */
         const val NOT_BACKED_UP = "state IN (?, ?) OR (state = ? AND error IS NOT NULL)"
         val notBackedUpArgs =

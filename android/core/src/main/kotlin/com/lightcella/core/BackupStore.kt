@@ -17,6 +17,7 @@ data class RecordCursor(
 )
 
 /** The app's records. One instance per process; calls may come from several threads. */
+
 interface BackupStore {
     fun scanPosition(): ScanPosition?
 
@@ -37,6 +38,9 @@ interface BackupStore {
         position: ScanPosition,
         readFrom: Map<Long, Long>,
     )
+
+    /** Drops the records of [mediaIds], whatever their state: their items are gone. */
+    fun remove(mediaIds: Collection<Long>)
 
     /** Up to [limit] records in [state] after [after] (from the start when null), newest taken first. */
     fun inState(
@@ -65,6 +69,16 @@ interface BackupStore {
      */
     fun saveAnswered(record: BackupRecord)
 
+    /**
+     * What the PENDING records are for a run taking what was modified up to [readyAt], in one pass: see [Pending]. Those
+     * a scan first saw after [seenAfter] count as not yet sent in [Pending.firstToRipen], ready or not: they are new,
+     * whatever their date.
+     */
+    fun pending(
+        readyAt: Long,
+        seenAfter: Long = Long.MAX_VALUE,
+    ): Pending
+
     /** How many records are in [state]. */
     fun count(state: BackupState): Int
 
@@ -88,9 +102,24 @@ interface BackupStore {
     /** FAILED records become PENDING again, from their first try, except those whose [BackupRecord.failedAt] is in [recent]. */
     fun retryFailed(recent: LongRange)
 
+    /**
+     * UPLOADED records become PENDING again, with the hash they had, so the next run asks the server about each and
+     * sends only what it lacks. What the rules and picks now leave out, BLOCKED records, picks and rules stay as they are.
+     */
+    fun requeueSent()
+
     /** When the BLOCKED records were last asked about, in seconds since the epoch; null before the first time. */
     var blockedCheckedAt: Long?
 }
+
+/** How many records are PENDING, how many of those are ready, and when the first one still to come is. */
+data class Pending(
+    val total: Int,
+    /** How many a run takes now: see [BackupRecord.isReady]. */
+    val ready: Int,
+    /** The earliest time the records not ready wait from, or first seen after the last run; null when none. */
+    val firstToRipen: Long?,
+)
 
 /** [record] under the rule its folder has now. What [BackupStore.save] and [BackupStore.saveScan] store. */
 fun BackupStore.ruledByNow(record: BackupRecord): BackupRecord =

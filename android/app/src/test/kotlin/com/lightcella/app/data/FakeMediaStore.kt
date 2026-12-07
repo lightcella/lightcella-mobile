@@ -23,6 +23,9 @@ class FakeMediaStore : ContentProvider() {
 
     /** Thrown by every query while set, as MediaStore does for a volume that went away mid-scan. */
     var failure: RuntimeException? = null
+
+    /** Answers every query with null, as a provider that is not ready does. */
+    var unanswered = false
     private lateinit var db: SQLiteDatabase
 
     override fun onCreate(): Boolean {
@@ -57,8 +60,9 @@ class FakeMediaStore : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
         sortOrder: String?,
-    ): Cursor {
+    ): Cursor? {
         failure?.let { throw it }
+        if (unanswered) return null
         return db.query(
             "files",
             projection,

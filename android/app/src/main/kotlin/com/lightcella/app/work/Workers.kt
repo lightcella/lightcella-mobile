@@ -12,6 +12,7 @@ import androidx.work.WorkerParameters
 import com.lightcella.app.LightcellaApp
 import com.lightcella.app.data.Problem
 import com.lightcella.app.data.StopReason
+import com.lightcella.core.RunOutcome
 
 /** Woken by MediaStore: starts a backup, then waits for the next change. */
 class TriggerWorker(
@@ -19,8 +20,14 @@ class TriggerWorker(
     params: WorkerParameters,
 ) : Worker(context, params) {
     override fun doWork(): Result {
-        Scheduler.backupSoon(applicationContext)
-        Scheduler.armTrigger(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        // Scanned here, not by a run: a run connects to the server first, and a photo that must still wait is no reason.
+        try {
+            Backup.scanIfIdle(applicationContext, schedule = false)
+        } finally {
+            // Whatever the scan did: the run scans again, and the next change must still wake the app.
+            Scheduler.backupSoon(applicationContext)
+            Scheduler.armTrigger(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        }
         return Result.success()
     }
 }
@@ -33,7 +40,14 @@ class BackupWorker(
 
     override fun doWork(): Result {
         val network = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) network else null
-        val outcome = Backup.run(applicationContext, network, signal)
+        val outcome =
+            try {
+                Backup.run(applicationContext, network, signal)
+            } catch (e: Exception) {
+                // A bug must not leave nothing queued: the failure is still thrown, and the hourly retry is set.
+                Scheduler.next(applicationContext, RunOutcome.RETRY_LATER)
+                throw e
+            }
         // A run the system stopped is retried by WorkManager once its constraints hold again.
         if (outcome == RunOutcome.STOPPED && signal.stopped) return Result.retry()
         Scheduler.next(applicationContext, outcome)
@@ -74,6 +88,10 @@ class KeepAliveWorker(
             app.status.setProblem(null, System.currentTimeMillis())
         }
         Scheduler.armTrigger(app, ExistingWorkPolicy.KEEP)
+        // A run lost when the app was stopped by force would otherwise wait for the next photo.
+        if (app.status.setupDone && app.status.problem?.fixedOnPhone != true) {
+            Scheduler.schedule(app, ExistingWorkPolicy.KEEP)
+        }
         return Result.success()
     }
 }

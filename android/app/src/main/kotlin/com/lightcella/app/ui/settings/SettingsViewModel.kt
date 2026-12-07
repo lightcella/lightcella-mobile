@@ -13,7 +13,11 @@ class SettingsViewModel(
 
     fun setUseMobileData(on: Boolean) = repository.setUseMobileData(on)
 
+    fun setWait(seconds: Long) = repository.setWait(seconds)
+
     fun setOnlyWhileCharging(on: Boolean) = repository.setOnlyWhileCharging(on)
+
+    fun backUpWhatIsMissing() = repository.backUpWhatIsMissing()
 
     /** Forgets the server on this phone; [onDone] after. */
     fun disconnect(onDone: () -> Unit) = repository.disconnect(onDone)

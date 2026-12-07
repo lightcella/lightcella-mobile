@@ -7,12 +7,14 @@ import androidx.test.core.app.ApplicationProvider
 import com.lightcella.app.LightcellaApp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.IOException
 
 /** What a scan finds in the media index: on Android 11+ by generation, before by dates and full paths. */
 @RunWith(RobolectricTestRunner::class)
@@ -56,6 +58,14 @@ class MediaScannerTest {
             put("is_trashed", if (trashed) 1 else 0)
         },
     )
+
+    @Test
+    fun aMediaStoreThatAnswersNothingIsNotTakenForAnEmptyOne() {
+        mount(primary = true, uuid = null)
+        item(MediaStore.VOLUME_EXTERNAL_PRIMARY, 1)
+        index.unanswered = true
+        assertThrows(IOException::class.java) { MediaScanner(app).scan(0) }
+    }
 
     @Test
     fun theVolumesAreThePhonesAndItsSdCardsByMediaStoreName() {
@@ -115,6 +125,25 @@ class MediaScannerTest {
     }
 
     @Test
+    fun anItemTheIndexNoLongerListsIsGoneUnlessItsVolumeIsNotMounted() {
+        mount(primary = true, uuid = null)
+        item(MediaStore.VOLUME_EXTERNAL_PRIMARY, 1)
+        val listed = MediaScanner(app).scan(0).single()
+        val missing = listed.copy(mediaId = 9)
+        val onAnSdCardThatIsOut = listed.copy(mediaId = 8, volume = "1a2b-3c4d")
+        assertEquals(setOf(9L), MediaScanner(app).gone(listOf(listed, missing, onAnSdCardThatIsOut)))
+    }
+
+    @Test
+    fun anIndexThatCannotBeReadSaysNothingIsGone() {
+        mount(primary = true, uuid = null)
+        item(MediaStore.VOLUME_EXTERNAL_PRIMARY, 1)
+        val missing = MediaScanner(app).scan(0).single().copy(mediaId = 9)
+        index.failure = IllegalArgumentException("volume went away")
+        assertEquals(emptySet<Long>(), MediaScanner(app).gone(listOf(missing)))
+    }
+
+    @Test
     fun trashedItemsAreListedAsTrashedAndNamelessOnesNot() {
         mount(primary = true, uuid = null)
         item(MediaStore.VOLUME_EXTERNAL_PRIMARY, 1, trashed = true)
@@ -149,6 +178,19 @@ class MediaScannerTest {
             },
         )
         assertFalse(found[0].trashed)
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun belowAndroid10AnSdCardItemIsAskedAboutInTheOneIndexAndAnUnmountedCardIsKept() {
+        mount(primary = true, uuid = null)
+        mount(primary = false, uuid = "1A2B-3C4D")
+        item(MediaScanner.LEGACY_VOLUME, 1, path = "/storage/1A2B-3C4D/Pictures/Trip/IMG_1.jpg")
+        val onTheCard = MediaScanner(app).scan(0).single()
+        assertEquals(emptySet<Long>(), MediaScanner(app).gone(listOf(onTheCard)))
+        assertEquals(setOf(9L), MediaScanner(app).gone(listOf(onTheCard, onTheCard.copy(mediaId = 9))))
+        val onAnotherCard = onTheCard.copy(mediaId = 8, volume = "5e6f-7a8b")
+        assertEquals(emptySet<Long>(), MediaScanner(app).gone(listOf(onAnotherCard)))
     }
 
     @Test

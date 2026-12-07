@@ -18,6 +18,7 @@ class BackupRunnerTest {
     private val server = MockWebServer()
     private val store = MemoryStore()
     private val files = mutableMapOf<Long, ByteArray>()
+    private val unmounted = mutableSetOf<String>()
     private var now = 1_000_000L
     private lateinit var runner: BackupRunner
 
@@ -29,7 +30,13 @@ class BackupRunnerTest {
         server.start()
         val client =
             UploadClient(server.url("/"), "lcdav_x", lightcellaHttpClient().build(), RunRetries(sleep = {}))
-        val reader = MediaReader { files[it.mediaId]?.let(::ByteArrayInputStream) ?: throw IOException("gone") }
+        val reader =
+            object : MediaReader {
+                override fun open(media: ScannedMedia) =
+                    files[media.mediaId]?.let(::ByteArrayInputStream) ?: throw IOException("gone")
+
+                override fun mounted(volume: String) = volume !in unmounted
+            }
         runner = BackupRunner(store, reader, client, "server-1", clock = { now }, shouldStop = { false })
     }
 
@@ -41,22 +48,24 @@ class BackupRunnerTest {
         bytes: String = "photo $id",
         name: String = "IMG_$id.jpg",
         folder: Long = 1,
+        mtime: Long = 0,
+        volume: String = "external_primary",
     ) {
         files[id] = bytes.toByteArray()
         val media =
             ScannedMedia(
                 id,
-                "external_primary",
+                volume,
                 folder,
                 "Camera",
                 false,
                 name,
-                1000,
+                mtime,
                 id * 1000,
                 id,
                 bytes.length.toLong(),
             )
-        store.records[id] = BackupRecord(media, firstSeenAt = 0)
+        store.records[id] = BackupRecord(media, firstSeenAt = mtime)
     }
 
     private fun hashOf(id: Long) = ContentHash.of(ByteArrayInputStream(files[id]))
@@ -135,6 +144,81 @@ class BackupRunnerTest {
         assertEquals((0..3).map { BackupRunner.Progress(it, 3) }, seen)
     }
 
+    private fun runnerReadyAt(
+        readyAt: Long,
+        onProgress: (BackupRunner.Progress) -> Unit = {},
+    ) {
+        val client =
+            UploadClient(server.url("/"), "lcdav_x", lightcellaHttpClient().build(), RunRetries(sleep = {}))
+        val reader = MediaReader { files[it.mediaId]?.let(::ByteArrayInputStream) ?: throw IOException("gone") }
+        runner =
+            BackupRunner(
+                store,
+                reader,
+                client,
+                "server-1",
+                clock = { now },
+                shouldStop = { false },
+                readyAt = readyAt,
+                onProgress = onProgress,
+            )
+    }
+
+    @Test
+    fun leavesWhatWasModifiedAfterTheReadyTimeWaitingAndUntouched() {
+        runnerReadyAt(readyAt = 500)
+        add(1, mtime = 500)
+        add(2, mtime = 501)
+        checkSays()
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertTrue(runner.run(info))
+        assertEquals(BackupState.UPLOADED, state(1))
+        assertEquals(BackupState.PENDING, state(2))
+        assertNull(store.find(2)!!.contentHash)
+        assertFalse(
+            server
+                .takeRequest()
+                .body!!
+                .utf8()
+                .contains(hashOf(2)),
+        )
+    }
+
+    @Test
+    fun aRunWithNothingReadySendsNothing() {
+        runnerReadyAt(readyAt = 0)
+        add(1, mtime = 1)
+        assertTrue(runner.run(info))
+        assertEquals(0, server.requestCount)
+        assertEquals(BackupState.PENDING, state(1))
+    }
+
+    @Test
+    fun whatTheUserPickedOrAlreadyStartedDoesNotWait() {
+        runnerReadyAt(readyAt = 0)
+        add(1, mtime = 9)
+        add(2, mtime = 9)
+        add(3, mtime = 9)
+        store.setPick(listOf(1L), Pick.ALWAYS)
+        store.records[2] = store.records[2]!!.copy(sessionId = "s")
+        store.records[3] = store.records[3]!!.copy(contentHash = hashOf(3), size = 7)
+        assertTrue(store.find(1)!!.isReady(0))
+        assertTrue(store.find(2)!!.isReady(0))
+        assertTrue(store.find(3)!!.isReady(0))
+    }
+
+    @Test
+    fun progressCountsOnlyWhatIsReady() {
+        val seen = mutableListOf<BackupRunner.Progress>()
+        runnerReadyAt(readyAt = 5, onProgress = { seen += it })
+        add(1, mtime = 5)
+        add(2, mtime = 6)
+        checkSays()
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertTrue(runner.run(info))
+        assertEquals(listOf(BackupRunner.Progress(0, 1), BackupRunner.Progress(1, 1)), seen)
+    }
+
     @Test
     fun leavesOutWhatTheRulesLeaveOut() {
         add(1, folder = 2)
@@ -204,6 +288,41 @@ class BackupRunnerTest {
         add(1)
         store.save(store.find(1)!!.copy(state = BackupState.UPLOADED))
         store.setPick(listOf(1), Pick.NEVER)
+        assertEquals(BackupState.UPLOADED, state(1))
+    }
+
+    @Test
+    fun whatWasSentIsAskedAboutAgainWhenTheUserSendsWhatIsMissing() {
+        add(1)
+        add(2)
+        add(3)
+        store.save(store.find(1)!!.copy(state = BackupState.UPLOADED, contentHash = hashOf(1), size = 7))
+        store.save(store.find(2)!!.copy(state = BackupState.UPLOADED, contentHash = hashOf(2), size = 7))
+        store.save(store.find(3)!!.copy(state = BackupState.BLOCKED, contentHash = hashOf(3), size = 7))
+        store.requeueSent()
+        assertEquals(BackupState.PENDING, state(1))
+        assertEquals(BackupState.BLOCKED, state(3))
+        assertEquals(hashOf(1), store.find(1)!!.contentHash)
+
+        // The server still refuses the third, has the first and lost the second.
+        checkSays(3L to "blocked")
+        checkSays(1L to "complete", 2L to "missing")
+        respond(201, """{"success":true,"duplicate":false,"photo_id":9}""")
+        assertTrue(runner.run(info))
+
+        assertEquals(BackupState.UPLOADED, state(1))
+        assertEquals(BackupState.UPLOADED, state(2))
+        assertEquals(9L, store.find(2)!!.photoId)
+        assertEquals(BackupState.BLOCKED, state(3))
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun whatWasSentInAFolderTurnedOffStaysSent() {
+        add(1)
+        store.save(store.find(1)!!.copy(state = BackupState.UPLOADED, contentHash = hashOf(1), size = 7))
+        store.setRule(1, FolderRule.Off)
+        store.requeueSent()
         assertEquals(BackupState.UPLOADED, state(1))
     }
 
@@ -318,6 +437,16 @@ class BackupRunnerTest {
         assertEquals(BackupState.FAILED, state(2))
         assertEquals("Empty file", store.find(2)!!.error)
         assertEquals(BackupState.FAILED, state(3))
+    }
+
+    @Test
+    fun filesOnAVolumeThatIsNotMountedAreLeftWaitingNotFailed() {
+        add(1, volume = "1a2b-3c4d")
+        unmounted += "1a2b-3c4d"
+        repeat(BackupRunner.MAX_ATTEMPTS + 1) { assertTrue(runner.run(info)) }
+        assertEquals(BackupState.PENDING, state(1))
+        assertEquals(0, store.find(1)!!.attempts)
+        assertEquals(0, server.requestCount)
     }
 
     @Test

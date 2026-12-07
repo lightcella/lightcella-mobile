@@ -1,6 +1,8 @@
 package com.lightcella.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,6 +58,20 @@ class MediaSyncTest {
         assertEquals(BackupState.PENDING, store.find(1)!!.state)
         assertEquals(BackupState.EXCLUDED, store.find(2)!!.state)
         assertEquals(100_000L, store.find(1)!!.firstSeenAt)
+    }
+
+    /** A camera with the wrong clock: its photo must not wait until a date that is still to come. */
+    @Test
+    fun aPhotoDatedAheadOfTheClockWaitsFromWhenItWasSeen() {
+        sync(item(1, mtime = 200_000), now = 100_000)
+        assertFalse(store.find(1)!!.isReady(99_999))
+        assertTrue(store.find(1)!!.isReady(100_000))
+    }
+
+    @Test
+    fun aFileFoundWithAnOldDateDoesNotWait() {
+        sync(item(1, mtime = 50_000), now = 100_000)
+        assertTrue(store.find(1)!!.isReady(50_000))
     }
 
     @Test
@@ -227,5 +243,41 @@ class MediaSyncTest {
         // An update to Android 11: the dates kept so far mean nothing as generations.
         sync(item(1, generation = 1_700_000_000), generations = false)
         assertEquals(0L, sync(item(1, generation = 3), now = 100_100))
+    }
+
+    private fun reader(vararg gone: Long) =
+        object : MediaReader {
+            override fun open(media: ScannedMedia) = throw java.io.IOException("not read here")
+
+            override fun gone(items: List<ScannedMedia>) = items.map { it.mediaId }.filter { it in gone }.toSet()
+        }
+
+    /** Deleted for good while it waited: the index no longer lists it, and reading it would only fail. */
+    @Test
+    fun forgetsAWaitingItemTheDeviceNoLongerLists() {
+        sync(item(1), item(2))
+        MediaSync(store, "v1", true, 100_000).forgetGone(reader(2))
+        assertNull(store.find(2))
+        assertEquals(BackupState.PENDING, store.find(1)!!.state)
+    }
+
+    @Test
+    fun forgetsNoItemThatIsAlreadyUnderWay() {
+        sync(item(1), item(2))
+        store.save(store.find(1)!!.copy(contentHash = "h", size = 100))
+        store.save(store.find(2)!!.copy(sessionId = "s"))
+        MediaSync(store, "v1", true, 100_000).forgetGone(reader(1, 2))
+        assertNotNull(store.find(1))
+        assertNotNull(store.find(2))
+    }
+
+    @Test
+    fun forgetsNoItemTheUserPickedOrThatWasSentAlready() {
+        sync(item(1), item(2))
+        store.setPick(listOf(1L), Pick.ALWAYS)
+        store.save(store.find(2)!!.copy(state = BackupState.UPLOADED))
+        MediaSync(store, "v1", true, 100_000).forgetGone(reader(1, 2))
+        assertNotNull(store.find(1))
+        assertNotNull(store.find(2))
     }
 }

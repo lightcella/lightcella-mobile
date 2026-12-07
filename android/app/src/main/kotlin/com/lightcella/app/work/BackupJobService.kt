@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import com.lightcella.app.LightcellaApp
 import com.lightcella.app.data.StopReason
+import com.lightcella.core.RunOutcome
 import kotlin.concurrent.thread
 
 /** *Back up now* on Android 14+: a user-initiated data transfer job, which shows its own notification while it runs. */
@@ -24,7 +25,11 @@ class BackupJobService : JobService() {
         val stop = StopSignal(manual = true).also { signal = it }
         thread(name = "backup-now") {
             val outcome = Backup.run(applicationContext, params.network, stop)
-            if (!stop.stopped) Scheduler.next(applicationContext, outcome)
+            if (!stop.stopped) {
+                Scheduler.next(applicationContext, outcome)
+                // A run queued for photos this one sent would only connect for nothing.
+                if (outcome == RunOutcome.DONE) Scheduler.dropIfNothingToDo(applicationContext)
+            }
             jobFinished(params, false)
         }
         return true

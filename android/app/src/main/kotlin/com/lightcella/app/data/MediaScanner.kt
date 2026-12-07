@@ -15,6 +15,7 @@ import com.lightcella.core.BackupStore
 import com.lightcella.core.MediaReader
 import com.lightcella.core.MediaSync
 import com.lightcella.core.ScannedMedia
+import java.io.IOException
 import java.io.InputStream
 
 /**
@@ -43,7 +44,11 @@ class MediaScanner(
     fun sync(
         store: BackupStore,
         nowSeconds: Long,
-    ) = MediaSync(store, indexVersion(), generations, nowSeconds).sync(mountedVolumes(), ::scan)
+    ) {
+        val sync = MediaSync(store, indexVersion(), generations, nowSeconds)
+        sync.sync(mountedVolumes(), ::scan)
+        sync.forgetGone(this)
+    }
 
     /** Below Android 10, the phone's own storage and the SD cards in, named as [legacyVolume] names them. */
     fun mountedVolumes(): Set<String> =
@@ -132,7 +137,9 @@ class MediaScanner(
             } else {
                 context.contentResolver.query(uri, columns, selection, args, null)
             }
-        cursor?.use { c ->
+        // Not an empty listing: a full one would take every record of the volume for deleted.
+        if (cursor == null) throw IOException("MediaStore did not answer for $volume")
+        cursor.use { c ->
             while (c.moveToNext()) {
                 val name = c.getString(1) ?: continue
                 val path = c.getString(10)
@@ -170,6 +177,38 @@ class MediaScanner(
         return context.contentResolver.openInputStream(uri) ?: throw java.io.FileNotFoundException(uri.toString())
     }
 
+    override fun mounted(volume: String) = volume in mountedVolumes()
+
+    override fun gone(items: List<ScannedMedia>): Set<Long> {
+        val mounted = mountedVolumes()
+        val gone = HashSet<Long>()
+        for ((volume, onVolume) in items.filter { it.volume in mounted }.groupBy { it.volume }) {
+            val volumeName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) volume else LEGACY_VOLUME
+            val uri = MediaStore.Files.getContentUri(volumeName)
+            for (chunk in onVolume.chunked(IDS_PER_QUERY)) {
+                val ids = chunk.map { it.mediaId }
+                val listed = listed(uri, ids) ?: continue
+                gone += ids.filter { it !in listed }
+            }
+        }
+        return gone
+    }
+
+    /** Which of [ids] the index lists; null when it cannot be read, which says nothing of them. */
+    private fun listed(
+        uri: Uri,
+        ids: List<Long>,
+    ): Set<Long>? =
+        try {
+            val selection = "${MediaStore.MediaColumns._ID} IN (${ids.joinToString { "?" }})"
+            val args = ids.map { it.toString() }.toTypedArray()
+            context.contentResolver
+                .query(uri, arrayOf(MediaStore.MediaColumns._ID), selection, args, null)
+                ?.use { c -> buildSet { while (c.moveToNext()) add(c.getLong(0)) } }
+        } catch (_: RuntimeException) {
+            null
+        }
+
     private fun uriOf(media: ScannedMedia): Uri = uriOf(media.volume, media.video, media.mediaId)
 
     companion object {
@@ -192,6 +231,9 @@ class MediaScanner(
             }
 
         const val LEGACY_VOLUME = "external"
+
+        /** Ids in one query: SQLite takes 999 variables. */
+        private const val IDS_PER_QUERY = 500
 
         /** The content URI of an item of the media index. */
         fun uriOf(
