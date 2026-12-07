@@ -68,7 +68,7 @@ interface BackupStore {
      */
     fun saveAnswered(record: BackupRecord)
 
-    /** How many PENDING records are ready for a run taking what arrived up to [readyAt]: see [BackupRecord.isReady]. */
+    /** How many PENDING records are ready for a run taking what was modified up to [readyAt]: see [BackupRecord.isReady]. */
     fun countReady(readyAt: Long): Int
 
     /** The earliest modification time of the PENDING records not ready at [readyAt]; null when all are. */

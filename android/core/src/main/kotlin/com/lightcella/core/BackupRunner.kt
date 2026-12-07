@@ -26,7 +26,7 @@ class BackupRunner(
     private val shouldStop: () -> Boolean,
     /** Files waiting to be sent are sent before the next one is hashed once they add up to this many bytes. */
     private val sendAfterBytes: Long = 256L shl 20,
-    /** What arrived up to this time, in seconds since the epoch, is sent; the rest still waits. */
+    /** What was modified up to this time, in seconds since the epoch, is sent; the rest still waits. */
     private val readyAt: Long = Long.MAX_VALUE,
     /** Told each time a file of this run is done with, sent or not. */
     private val onProgress: (Progress) -> Unit = {},

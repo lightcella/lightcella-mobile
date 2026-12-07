@@ -225,7 +225,7 @@ class DatabaseRulesTest {
     }
 
     @Test
-    fun firstToRipenIsTheEarliestArrivalOfWhatMustStillWait() {
+    fun firstToRipenIsTheEarliestModificationTimeOfWhatMustStillWait() {
         val db = BackupDatabase(context)
         db.setRule(2, FolderRule.Everything)
         db.add(BackupRecord(media(1, 2).copy(mtimeSeconds = 10), firstSeenAt = 0))

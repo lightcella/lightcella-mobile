@@ -157,7 +157,7 @@ class BackupRunnerTest {
     }
 
     @Test
-    fun leavesWhatArrivedAfterTheReadyTimeWaitingAndUntouched() {
+    fun leavesWhatWasModifiedAfterTheReadyTimeWaitingAndUntouched() {
         runnerReadyAt(readyAt = 500)
         add(1, mtime = 500)
         add(2, mtime = 501)
