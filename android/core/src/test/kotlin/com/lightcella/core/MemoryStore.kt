@@ -19,7 +19,7 @@ class MemoryStore : BackupStore {
     override fun firstToRipen(readyAt: Long) =
         records.values
             .filter { it.state == BackupState.PENDING && !it.isReady(readyAt) }
-            .minOfOrNull { it.media.mtimeSeconds }
+            .minOfOrNull { minOf(it.media.mtimeSeconds, it.firstSeenAt) }
 
     override fun all(): Map<Long, BackupRecord> = HashMap(records)
 

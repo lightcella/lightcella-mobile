@@ -14,7 +14,7 @@ class WaitingTest {
         mtime: Long,
     ) {
         val media = ScannedMedia(id, "external_primary", 1, "Camera", false, "IMG_$id.jpg", mtime, id, id, 10)
-        store.records[id] = BackupRecord(media, firstSeenAt = 0)
+        store.records[id] = BackupRecord(media, firstSeenAt = mtime)
     }
 
     @Test
@@ -74,6 +74,18 @@ class WaitingTest {
         assertEquals(null, waiting.wakeIn(store, now = 1000, lastReadyAt = 900))
         pending(2, mtime = 950)
         assertEquals(50.seconds, waiting.wakeIn(store, now = 1000, lastReadyAt = 900))
+    }
+
+    @Test
+    fun backUpNowSendsAPhotoDatedAheadOfTheClockToo() {
+        val forced = Waiting(100, sentAnyway = 990)
+        // First seen at 980, dated for later: not what comes after the tap.
+        store.records[1] =
+            BackupRecord(
+                ScannedMedia(1, "external_primary", 1, "Camera", false, "IMG_1.jpg", 5000, 1, 1, 10),
+                firstSeenAt = 980,
+            )
+        assertEquals(Duration.ZERO, forced.wakeIn(store, now = 1000, lastReadyAt = 0))
     }
 
     @Test

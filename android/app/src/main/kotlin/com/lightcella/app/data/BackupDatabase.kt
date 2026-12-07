@@ -117,10 +117,11 @@ class BackupDatabase(
             .rawQuery("SELECT COUNT(*) FROM records WHERE state = ?", arrayOf(state.code.toString()))
             .use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
+    // The cutoff is bound as text, which an expression (unlike a column) does not turn into a number to compare.
     override fun countReady(readyAt: Long): Int =
         readableDatabase
             .rawQuery(
-                """SELECT COUNT(*) FROM records WHERE state = ? AND (mtime <= ? OR content_hash IS NOT NULL
+                """SELECT COUNT(*) FROM records WHERE state = ? AND (MIN(mtime, first_seen) <= CAST(? AS INTEGER) OR content_hash IS NOT NULL
                    OR session_id IS NOT NULL OR pick IS NOT NULL)""",
                 arrayOf(BackupState.PENDING.code.toString(), readyAt.toString()),
             ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
@@ -128,8 +129,9 @@ class BackupDatabase(
     override fun firstToRipen(readyAt: Long): Long? =
         readableDatabase
             .rawQuery(
-                """SELECT MIN(mtime) FROM records WHERE state = ? AND mtime > ? AND content_hash IS NULL
-                   AND session_id IS NULL AND pick IS NULL""",
+                """SELECT MIN(waits_from) FROM (SELECT MIN(mtime, first_seen) AS waits_from FROM records
+                   WHERE state = ? AND content_hash IS NULL AND session_id IS NULL AND pick IS NULL)
+                   WHERE waits_from > CAST(? AS INTEGER)""",
                 arrayOf(BackupState.PENDING.code.toString(), readyAt.toString()),
             ).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
 

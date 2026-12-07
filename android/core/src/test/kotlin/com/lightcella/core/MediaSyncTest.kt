@@ -60,13 +60,18 @@ class MediaSyncTest {
         assertEquals(100_000L, store.find(1)!!.firstSeenAt)
     }
 
+    /** A camera with the wrong clock: its photo must not wait until a date that is still to come. */
     @Test
-    fun aPhotoEditedInPlaceWaitsAgainBecauseItsModificationTimeMoved() {
-        sync(item(1, mtime = 50_000))
-        assertTrue(store.find(1)!!.isReady(60_000))
-        sync(item(1, generation = 5, size = 200, mtime = 99_950), now = 100_100)
-        assertFalse(store.find(1)!!.isReady(60_000))
-        assertTrue(store.find(1)!!.isReady(99_950))
+    fun aPhotoDatedAheadOfTheClockWaitsFromWhenItWasSeen() {
+        sync(item(1, mtime = 200_000), now = 100_000)
+        assertFalse(store.find(1)!!.isReady(99_999))
+        assertTrue(store.find(1)!!.isReady(100_000))
+    }
+
+    @Test
+    fun aFileFoundWithAnOldDateDoesNotWait() {
+        sync(item(1, mtime = 50_000), now = 100_000)
+        assertTrue(store.find(1)!!.isReady(50_000))
     }
 
     @Test

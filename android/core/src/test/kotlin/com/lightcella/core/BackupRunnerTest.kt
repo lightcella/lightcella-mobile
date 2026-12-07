@@ -57,7 +57,7 @@ class BackupRunnerTest {
                 id,
                 bytes.length.toLong(),
             )
-        store.records[id] = BackupRecord(media, firstSeenAt = 0)
+        store.records[id] = BackupRecord(media, firstSeenAt = mtime)
     }
 
     private fun hashOf(id: Long) = ContentHash.of(ByteArrayInputStream(files[id]))

@@ -71,7 +71,7 @@ interface BackupStore {
     /** How many PENDING records are ready for a run taking what was modified up to [readyAt]: see [BackupRecord.isReady]. */
     fun countReady(readyAt: Long): Int
 
-    /** The earliest modification time of the PENDING records not ready at [readyAt]; null when all are. */
+    /** The earliest time the PENDING records not ready at [readyAt] wait from, see [BackupRecord.isReady]; null when all are. */
     fun firstToRipen(readyAt: Long): Long?
 
     /** How many records are in [state]. */

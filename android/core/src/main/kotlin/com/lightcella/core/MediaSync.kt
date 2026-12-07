@@ -64,7 +64,7 @@ class MediaSync(
                         record.copy(media = item)
                     }
 
-                    // Edited in place: the same photo with new bytes, sent again, and its new modification time makes it wait again.
+                    // Edited in place: the same photo with new bytes, sent again.
                     previous != null && record.media.name == item.name -> {
                         readFrom[item.mediaId] = record.mediaId
                         BackupRecord(item, firstSeenAt = record.firstSeenAt, pick = record.pick)

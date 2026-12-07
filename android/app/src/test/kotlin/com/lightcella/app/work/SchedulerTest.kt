@@ -89,7 +89,7 @@ class SchedulerTest {
         listOf(
             BackupRecord(
                 ScannedMedia(id, "external_primary", 1, "Camera", false, "IMG_$id.jpg", mtime, id, id, 10),
-                firstSeenAt = 0,
+                firstSeenAt = mtime,
             ),
         ),
         emptyList(),
