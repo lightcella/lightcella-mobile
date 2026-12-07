@@ -6,6 +6,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 
 /** What a run's end means: which problem to tell about, when the next run goes, what the phone's state says. */
 class RunDecisionsTest {
@@ -47,20 +50,20 @@ class RunDecisionsTest {
 
     @Test
     fun theNextRun() {
-        assertEquals(15L, Scheduler.nextRunMinutes(RunOutcome.BUSY, changed = false))
-        assertEquals(15L, Scheduler.nextRunMinutes(RunOutcome.BUSY, changed = true))
-        assertEquals(60L, Scheduler.nextRunMinutes(RunOutcome.RETRY_LATER, changed = false))
-        assertEquals(null, Scheduler.nextRunMinutes(RunOutcome.DONE, changed = false))
-        assertEquals(null, Scheduler.nextRunMinutes(RunOutcome.STOPPED, changed = false))
-        assertEquals(null, Scheduler.nextRunMinutes(RunOutcome.NEEDS_USER, changed = false))
+        assertEquals(15.minutes, Scheduler.nextRun(RunOutcome.BUSY))
+        assertEquals(60.minutes, Scheduler.nextRun(RunOutcome.RETRY_LATER))
+        assertEquals(null, Scheduler.nextRun(RunOutcome.DONE))
+        assertEquals(null, Scheduler.nextRun(RunOutcome.STOPPED))
+        assertEquals(null, Scheduler.nextRun(RunOutcome.NEEDS_USER))
     }
 
     @Test
-    fun photosChangedDuringARunAreSentAtOnceUnlessTheUserMustAct() {
-        assertEquals(0L, Scheduler.nextRunMinutes(RunOutcome.DONE, changed = true))
-        assertEquals(0L, Scheduler.nextRunMinutes(RunOutcome.RETRY_LATER, changed = true))
-        assertEquals(0L, Scheduler.nextRunMinutes(RunOutcome.STOPPED, changed = true))
-        assertEquals(null, Scheduler.nextRunMinutes(RunOutcome.NEEDS_USER, changed = true))
+    fun theNextRunIsTheSoonerOfTheHourlyRetryAndTheFirstPhotoToHaveWaitedEnough() {
+        val soon = 10.minutes
+        assertEquals(soon, Scheduler.nextRun(RunOutcome.DONE, ripening = soon))
+        assertEquals(soon, Scheduler.nextRun(RunOutcome.RETRY_LATER, ripening = soon))
+        assertEquals(60.minutes, Scheduler.nextRun(RunOutcome.RETRY_LATER, ripening = 2.hours))
+        assertEquals(15.minutes, Scheduler.nextRun(RunOutcome.BUSY, ripening = soon))
     }
 
     private val day = 24 * 3600 * 1000L

@@ -2,6 +2,7 @@ package com.lightcella.app
 
 import android.os.Build
 import android.os.PowerManager
+import androidx.work.ExistingWorkPolicy
 import com.lightcella.app.LightcellaApp
 import com.lightcella.app.data.Connection
 import com.lightcella.app.data.Folder
@@ -80,6 +81,7 @@ class BackupRepository(
                         app.store.notBackedUpCount(),
                         hints(),
                         Scheduler.waitingFor(app),
+                        Scheduler.sendingAt(app),
                     )
                 }
             // Reads overlap (a scan takes a while): one that started before the last shown is older than it. One that
@@ -106,6 +108,8 @@ class BackupRepository(
                     notBackedUpTotal = loaded.notBackedUpTotal,
                     useMobileData = app.status.useMobileData,
                     onlyWhileCharging = app.status.onlyWhileCharging,
+                    waitSeconds = app.status.waiting.seconds,
+                    sendingAt = loaded.sendingAt,
                     paused = app.status.paused,
                     starting = app.status.startRequested,
                     waitingFor = loaded.waitingFor,
@@ -172,6 +176,7 @@ class BackupRepository(
         val notBackedUpTotal: Int,
         val hints: List<Hint>,
         val waitingFor: WaitingFor,
+        val sendingAt: Long?,
     )
 
     /** Runs [change] off the main thread, then reads the state again. */
@@ -210,7 +215,7 @@ class BackupRepository(
         change {
             app.status.withoutLocation = true
             if (app.status.problem == Problem.NO_LOCATION) app.status.setProblem(null, System.currentTimeMillis())
-            Scheduler.backupSoon(app)
+            Scheduler.backupSoon(app, unscanned = true)
         }
 
     /** The Autostart setting was opened: Android cannot say whether it is on, so the hint goes. */
@@ -221,7 +226,7 @@ class BackupRepository(
         rule: FolderRule,
     ) = change {
         app.store.setRule(folderId, rule)
-        Scheduler.backupSoon(app)
+        Scheduler.backupSoon(app, unscanned = true)
     }
 
     /** Picks the items of [mediaIds] by hand, or lets them follow their folder again with null. */
@@ -230,13 +235,20 @@ class BackupRepository(
         pick: Pick?,
     ) = change {
         app.store.setPick(mediaIds, pick)
-        Scheduler.backupSoon(app)
+        Scheduler.backupSoon(app, unscanned = true)
     }
 
     fun setUseMobileData(on: Boolean) =
         change {
             app.status.useMobileData = on
             Scheduler.restart(app)
+        }
+
+    /** The wait before backing up, in seconds; the run queued for the old one is set again. */
+    fun setWait(seconds: Long) =
+        change {
+            app.status.waitSeconds = seconds
+            Scheduler.schedule(app, ExistingWorkPolicy.REPLACE)
         }
 
     fun setOnlyWhileCharging(on: Boolean) =

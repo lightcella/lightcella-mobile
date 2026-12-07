@@ -24,7 +24,11 @@ class BackupJobService : JobService() {
         val stop = StopSignal(manual = true).also { signal = it }
         thread(name = "backup-now") {
             val outcome = Backup.run(applicationContext, params.network, stop)
-            if (!stop.stopped) Scheduler.next(applicationContext, outcome)
+            if (!stop.stopped) {
+                Scheduler.next(applicationContext, outcome)
+                // A run queued for photos this one sent would only connect for nothing.
+                if (outcome == RunOutcome.DONE) Scheduler.dropIfNothingToDo(applicationContext)
+            }
             jobFinished(params, false)
         }
         return true

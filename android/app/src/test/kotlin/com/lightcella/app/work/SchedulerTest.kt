@@ -3,11 +3,16 @@ package com.lightcella.app.work
 import android.app.job.JobScheduler
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
+import androidx.work.ExistingWorkPolicy
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.lightcella.app.LightcellaApp
+import com.lightcella.core.BackupRecord
+import com.lightcella.core.FolderRule
+import com.lightcella.core.ScanPosition
+import com.lightcella.core.ScannedMedia
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -70,9 +75,156 @@ class SchedulerTest {
 
     @Test
     fun photosChangedDuringARunAreSentAtOnceAndTheFlagIsCleared() {
+        pending(1, nowSeconds - 3600)
         app.status.changedDuringRun = true
         Scheduler.next(app, RunOutcome.DONE)
         assertEquals(0L, queued().initialDelayMillis)
         assertFalse(app.status.changedDuringRun)
+    }
+
+    private fun pending(
+        id: Long,
+        mtime: Long,
+    ) = app.store.saveScan(
+        listOf(
+            BackupRecord(
+                ScannedMedia(id, "external_primary", 1, "Camera", false, "IMG_$id.jpg", mtime, id, id, 10),
+                firstSeenAt = 0,
+            ),
+        ),
+        emptyList(),
+        ScanPosition("v", 1, 0),
+        emptyMap(),
+    )
+
+    private val nowSeconds get() = System.currentTimeMillis() / 1000
+
+    @Before
+    fun everythingIsBackedUpFromNow() = app.store.setRule(null, FolderRule.Everything)
+
+    @Test
+    fun aPhotoThatArrivedJustNowIsQueuedForWhenItHasWaited() {
+        pending(1, nowSeconds)
+        Scheduler.backupSoon(app)
+        val delay = queued().initialDelayMillis
+        assertTrue(delay in TimeUnit.MINUTES.toMillis(14)..TimeUnit.MINUTES.toMillis(15))
+    }
+
+    @Test
+    fun aPhotoThatHasWaitedEnoughIsQueuedAtOnce() {
+        pending(1, nowSeconds - 3600)
+        Scheduler.backupSoon(app)
+        assertEquals(0L, queued().initialDelayMillis)
+    }
+
+    @Test
+    fun aReadyPhotoIsNotHeldBehindAFarOffRun() {
+        pending(1, nowSeconds)
+        Scheduler.backupSoon(app)
+        pending(2, nowSeconds - 3600)
+        Scheduler.backupSoon(app)
+        assertEquals(0L, queued().initialDelayMillis)
+    }
+
+    @Test
+    fun nothingIsQueuedWhenNothingIsWaiting() {
+        Scheduler.backupSoon(app)
+        val works = WorkManager.getInstance(app).getWorkInfosForUniqueWork("backup").get()
+        assertTrue(works.none { !it.state.isFinished })
+    }
+
+    @Test
+    fun aRunThatEndsWithPhotosStillWaitingIsFollowedWhenTheFirstHasWaited() {
+        pending(1, nowSeconds - 14 * 60)
+        Scheduler.next(app, RunOutcome.DONE)
+        val delay = queued().initialDelayMillis
+        assertTrue(delay in 0..TimeUnit.MINUTES.toMillis(1))
+    }
+
+    @Test
+    fun aKeepAliveQueuesTheRunALostStopTookButNeverReplacesOne() {
+        pending(1, nowSeconds - 3600)
+        Scheduler.schedule(app, ExistingWorkPolicy.KEEP)
+        assertEquals(0L, queued().initialDelayMillis)
+    }
+
+    @Test
+    fun aRunAlreadyQueuedStaysWhenAKeepAliveLooks() {
+        pending(1, nowSeconds)
+        Scheduler.backupSoon(app)
+        pending(2, nowSeconds - 3600)
+        Scheduler.schedule(app, ExistingWorkPolicy.KEEP)
+        assertTrue(queued().initialDelayMillis > TimeUnit.MINUTES.toMillis(14))
+    }
+
+    @Test
+    fun backUpNowSendsWhatIsOnThePhoneButNotWhatComesAfter() {
+        pending(1, nowSeconds - 60)
+        Scheduler.backupNow(app)
+        pending(2, nowSeconds + 5)
+        val waiting = app.status.waiting
+        assertEquals(1, app.store.countReady(waiting.readyAt(nowSeconds)))
+        assertTrue(app.store.firstToRipen(waiting.readyAt(nowSeconds)) != null)
+    }
+
+    @Test
+    fun leftoversAreRetriedInAnHourNotAtOnce() {
+        pending(1, nowSeconds - 3600)
+        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        assertEquals(TimeUnit.MINUTES.toMillis(60), queued().initialDelayMillis)
+    }
+
+    @Test
+    fun aPhotoStillWaitingComesBeforeTheHourlyRetry() {
+        pending(1, nowSeconds - 3600)
+        pending(2, nowSeconds - 14 * 60)
+        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        assertTrue(queued().initialDelayMillis <= TimeUnit.MINUTES.toMillis(1))
+    }
+
+    @Test
+    fun aPhotoThatArrivedDuringARunWaitsLikeAnyOther() {
+        pending(1, nowSeconds)
+        app.status.changedDuringRun = true
+        Scheduler.next(app, RunOutcome.DONE)
+        assertTrue(queued().initialDelayMillis > TimeUnit.MINUTES.toMillis(14))
+    }
+
+    @Test
+    fun theRunQueuedForAPhotoDeletedMeanwhileIsCancelled() {
+        pending(1, nowSeconds)
+        Scheduler.backupSoon(app)
+        app.store.remove(listOf(1L))
+        Scheduler.backupSoon(app)
+        val works = WorkManager.getInstance(app).getWorkInfosForUniqueWork("backup").get()
+        assertTrue(works.none { !it.state.isFinished })
+    }
+
+    @Test
+    fun aShorterWaitBringsTheQueuedRunForward() {
+        pending(1, nowSeconds)
+        Scheduler.backupSoon(app)
+        assertTrue(queued().initialDelayMillis > TimeUnit.MINUTES.toMillis(14))
+        app.status.waitSeconds = 60
+        Scheduler.schedule(app, ExistingWorkPolicy.REPLACE)
+        assertTrue(queued().initialDelayMillis <= TimeUnit.MINUTES.toMillis(1))
+    }
+
+    @Test
+    fun aNewPhotoThatMustWaitDoesNotBringAnOwedRetryToNow() {
+        pending(1, nowSeconds - 3600)
+        app.status.lastRunReadyAt = app.status.waiting.readyAt(nowSeconds)
+        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        pending(2, nowSeconds)
+        Scheduler.backupSoon(app)
+        assertTrue(queued().initialDelayMillis > TimeUnit.MINUTES.toMillis(14))
+    }
+
+    @Test
+    fun aRetryOwedForAProblemSurvivesATriggerWithNothingPending() {
+        app.status.keystoreFailures = 1
+        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        Scheduler.backupSoon(app)
+        assertEquals(TimeUnit.MINUTES.toMillis(60), queued().initialDelayMillis)
     }
 }

@@ -23,12 +23,19 @@ import androidx.work.workDataOf
 import com.lightcella.app.LightcellaApp
 import com.lightcella.app.WaitingFor
 import com.lightcella.app.data.Status
+import com.lightcella.app.data.StopReason
+import com.lightcella.core.BackupState
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.toJavaDuration
 
 /**
  * When backups run. Nothing runs while there is nothing to send:
  * - a new or changed photo or video wakes [TriggerWorker] through MediaStore, which starts a backup;
- * - while files are waiting, a backup follows an hour after the last one;
+ * - a photo waits the wait before backing up before it is sent: a run is queued for when the first of those waiting has waited enough;
+ * - while files that may be sent are waiting, a backup follows an hour after the last one;
  * - [KeepAliveWorker] runs weekly, re-arms the trigger and records that the app may still run.
  *
  * All backups go through one unique WorkManager queue, except *Back up now* on Android 14+ (a user-initiated job);
@@ -81,17 +88,84 @@ object Scheduler {
     }
 
     /**
-     * A backup as soon as the constraints allow. A run in progress scanned before the change: it is told to run once
-     * more when it ends, instead of a second request piling up behind it. One only waiting for its hour is replaced.
+     * A backup when something is to be sent: as soon as the constraints allow for what has waited enough, else when
+     * the first has. A run in progress scanned before the change: it is told to run once more when it ends, instead of
+     * a second request piling up behind it. One only waiting for its hour is replaced.
+     *
+     * With [unscanned], the store may lack what the phone has (photos came while a problem kept the app from looking):
+     * a run at once, which scans, rather than one for what is known.
      */
-    fun backupSoon(context: Context) {
+    fun backupSoon(
+        context: Context,
+        unscanned: Boolean = false,
+    ) {
         if ((context.applicationContext as LightcellaApp).status.paused) return
         if (Backup.active.value) {
             (context.applicationContext as LightcellaApp).status.changedDuringRun = true
             // A run that ended meanwhile has looked at the flag already: queue one instead.
             if (Backup.active.value) return
         }
-        enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.REPLACE)
+        if (unscanned) {
+            enqueueBackup(
+                context,
+                delay = Duration.ZERO,
+                ExistingWorkPolicy.REPLACE,
+            )
+        } else {
+            schedule(context, ExistingWorkPolicy.REPLACE)
+        }
+    }
+
+    /**
+     * Queues the next run for what the store has waiting: now if any of it has waited enough, else when the first has;
+     * none when nothing waits. With [ExistingWorkPolicy.KEEP] a run already queued stays, whatever its time.
+     */
+    internal fun schedule(
+        context: Context,
+        policy: ExistingWorkPolicy,
+    ) {
+        val app = context.applicationContext as LightcellaApp
+        if (app.status.paused) return
+        // Replacing would stop the run going; it is told to look again when it ends instead.
+        if (policy == ExistingWorkPolicy.REPLACE && Backup.active.value) {
+            app.status.changedDuringRun = true
+            return
+        }
+        val wake = wakeIn(app)
+        if (wake != null) {
+            enqueueBackup(context, wake, policy)
+        } else if (policy == ExistingWorkPolicy.REPLACE) {
+            dropIfNothingToDo(context)
+        } else if (app.store.countReady(app.status.waiting.readyAt(System.currentTimeMillis() / 1000)) > 0) {
+            // Files left over with no retry queued (the app was stopped): the hourly one.
+            enqueueBackup(context, 60.minutes, policy)
+        }
+    }
+
+    /** When the photos that must still wait are sent (seconds since the epoch); null when something is ready or none. */
+    fun sendingAt(app: LightcellaApp): Long? {
+        val now = System.currentTimeMillis() / 1000
+        return app.status.waiting
+            .ripeningIn(app.store, now)
+            ?.takeIf { app.store.countReady(app.status.waiting.readyAt(now)) == 0 }
+            ?.let { now + it.inWholeSeconds }
+    }
+
+    private fun wakeIn(app: LightcellaApp) =
+        app.status.waiting.wakeIn(app.store, System.currentTimeMillis() / 1000, app.status.lastRunReadyAt)
+
+    /**
+     * Cancels the queued run when nothing is waiting and no retry is owed (a problem, a failing Keystore, a server that
+     * could not be reached): what it was queued for is gone, say a photo deleted while it waited. Not from a
+     * [BackupWorker], which it would cancel.
+     */
+    internal fun dropIfNothingToDo(context: Context) {
+        val app = context.applicationContext as LightcellaApp
+        val status = app.status
+        val owed =
+            status.problem != null || status.keystoreFailures > 0 || status.lastStopReason == StopReason.UNREACHABLE
+        if (Backup.active.value || status.startRequested || owed || app.store.count(BackupState.PENDING) > 0) return
+        WorkManager.getInstance(context).cancelUniqueWork(BACKUP)
     }
 
     /** Stops the run in progress and anything waiting; MediaStore triggers still come, and find backups paused. */
@@ -110,7 +184,7 @@ object Scheduler {
         (context.applicationContext as LightcellaApp).status.paused = false
         // Queued now, rather than noted for a run that is still stopping: a stopped run starts no other. Replacing
         // also drops a run left waiting for its hour.
-        enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.REPLACE)
+        enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
         BackupTile.refresh(context)
     }
 
@@ -126,7 +200,7 @@ object Scheduler {
         }
         // A Back up now still waiting for its job stays one, with the new network.
         if (status.startRequested && status.startByJob) status.startByJob = scheduleUserJob(context, status)
-        enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.REPLACE)
+        enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
     }
 
     /** After the user-initiated job was stopped: the queue goes on as soon as its constraints allow, unless the user stopped it. */
@@ -136,50 +210,64 @@ object Scheduler {
     ) {
         if ((context.applicationContext as LightcellaApp).status.paused) return
         if (byUser) {
-            enqueueBackup(context, delayMinutes = 60, ExistingWorkPolicy.APPEND_OR_REPLACE)
+            enqueueBackup(context, delay = 60.minutes, ExistingWorkPolicy.APPEND_OR_REPLACE)
         } else {
             // In place of a run waiting for its hour, which would otherwise hold this one back.
-            enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.REPLACE)
+            enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
         }
     }
 
-    /** A run as soon as the constraints allow, unless one is already queued or going: that one will do. */
-    fun ensureScheduled(context: Context) {
-        if ((context.applicationContext as LightcellaApp).status.paused) return
-        enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.KEEP)
-    }
-
-    /** The next run after this one: at once when photos changed meanwhile, else in an hour for the files waiting. */
+    /**
+     * The next run after this one. Photos that changed meanwhile were not scanned (a run holds the scan): they are
+     * now, and what is due is what they and the others need, not a run at once for a photo that must still wait.
+     * Otherwise the sooner of an hour, for the files that may be sent and were left, and the time the first of those
+     * still waiting has waited enough. Called from the run itself: it queues behind it, never replaces it.
+     */
     internal fun next(
         context: Context,
         outcome: RunOutcome,
     ) {
-        val status = (context.applicationContext as LightcellaApp).status
-        val changed = status.changedDuringRun
-        status.changedDuringRun = false
-        nextRunMinutes(outcome, changed)?.let { enqueueBackup(context, it, ExistingWorkPolicy.APPEND_OR_REPLACE) }
+        val app = context.applicationContext as LightcellaApp
+        val changed = app.status.changedDuringRun
+        app.status.changedDuringRun = false
+        val now = System.currentTimeMillis() / 1000
+        val waiting = app.status.waiting
+        val ripening =
+            when {
+                (outcome != RunOutcome.DONE && outcome != RunOutcome.RETRY_LATER) || app.status.paused -> {
+                    null
+                }
+
+                // Photos that waited enough while it ran, or arrived meanwhile, are due; the rest of the files left
+                // are for the hourly retry, and only a photo still waiting can come sooner.
+                else -> {
+                    if (changed) runCatching { Backup.scanIfIdle(app, schedule = false) }
+                    if (outcome == RunOutcome.DONE || changed) wakeIn(app) else waiting.ripeningIn(app.store, now)
+                }
+            }
+        nextRun(outcome, ripening)?.let { enqueueBackup(context, it, ExistingWorkPolicy.APPEND_OR_REPLACE) }
     }
 
-    /** Minutes until the next run after one that ended with [outcome]; null for none. */
-    internal fun nextRunMinutes(
+    /**
+     * When the next run is after one that ended with [outcome]; null for none. [ripening] is when the first of the
+     * photos still waiting has waited enough, null when none waits.
+     */
+    internal fun nextRun(
         outcome: RunOutcome,
-        /** Photos changed while it ran. */
-        changed: Boolean,
-    ): Long? =
-        when {
+        ripening: Duration? = null,
+    ): Duration? =
+        when (outcome) {
             // Busy: another run holds the files; look again in a while.
-            outcome == RunOutcome.BUSY -> 15
+            RunOutcome.BUSY -> 15.minutes
 
-            changed && outcome != RunOutcome.NEEDS_USER -> 0
+            RunOutcome.RETRY_LATER -> listOfNotNull(60.minutes, ripening).min()
 
-            outcome == RunOutcome.RETRY_LATER -> 60
-
-            else -> null
+            else -> ripening
         }
 
     private fun enqueueBackup(
         context: Context,
-        delayMinutes: Long,
+        delay: Duration,
         policy: ExistingWorkPolicy,
     ) {
         val status = (context.applicationContext as LightcellaApp).status
@@ -195,7 +283,7 @@ object Scheduler {
                         setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                         setInputData(workDataOf(BackupWorker.MANUAL to true))
                     } else {
-                        setInitialDelay(delayMinutes, TimeUnit.MINUTES)
+                        setInitialDelay(delay.toJavaDuration())
                     }
                 }
                 // A run Android stops after its time limit goes on soon after, not after a growing wait.
@@ -212,9 +300,11 @@ object Scheduler {
     fun backupNow(context: Context) {
         val status = (context.applicationContext as LightcellaApp).status
         if (Backup.active.value || status.paused) return
+        // Every explicit "do it now" comes through here: what is on the phone now goes without waiting.
+        status.sentAnywayAt = System.currentTimeMillis() / 1000
         status.startRequested = true
         status.startByJob = scheduleUserJob(context, status)
-        if (!status.startByJob) enqueueBackup(context, delayMinutes = 0, ExistingWorkPolicy.REPLACE)
+        if (!status.startByJob) enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
     }
 
     /** False below Android 14, or when the system refused the job, as it does for an app no longer in front. */
