@@ -99,7 +99,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           echo "$KEYSTORE" | base64 -d > release.jks
-          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          BUILD_TOOLS=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BUILD_TOOLS/zipalign" -p -f 4 app-release-unsigned.apk aligned.apk
           "$BUILD_TOOLS/apksigner" sign --ks release.jks --ks-pass env:KEYSTORE_PASSWORD --ks-key-alias "$KEY_ALIAS" \
             --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
@@ -110,7 +110,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          APK=$(ls lightcella-*.apk)
+          APK="lightcella-${GITHUB_REF_NAME#android-}.apk"
           {
             echo
             echo "APK SHA-256: \`$(sha256sum "$APK" | cut -d' ' -f1)\`"

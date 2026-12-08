@@ -45,6 +45,7 @@ import com.lightcella.core.FolderRule
 @Composable
 fun SetupScreen(
     model: SetupViewModel,
+    modifier: Modifier = Modifier,
     onDone: () -> Unit,
 ) {
     val order by model.order.collectAsStateWithLifecycle()
@@ -52,7 +53,7 @@ fun SetupScreen(
     val finishing by model.finishing.collectAsStateWithLifecycle()
     val ids = order
     if (ids == null) {
-        Page(stringResource(R.string.setup_title)) {
+        Page(stringResource(R.string.setup_title), modifier = modifier) {
             Muted(stringResource(R.string.setup_text))
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
@@ -66,6 +67,7 @@ fun SetupScreen(
             onMobileData = model::setUseMobileData,
             onStart = { model.finish(start = true, onDone) },
             onNotNow = { model.finish(start = false, onDone) },
+            modifier = modifier,
         )
     }
 }
@@ -81,6 +83,7 @@ fun FirstBackupContent(
     onMobileData: (Boolean) -> Unit,
     onStart: () -> Unit,
     onNotNow: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     // The folder whose choices are open; the New folders row has no folder.
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -90,6 +93,7 @@ fun FirstBackupContent(
     val folders = state.folders.matching(query).sortedBy { place[it.id] ?: Int.MAX_VALUE }
     Page(
         stringResource(R.string.setup_ready_title),
+        modifier = modifier,
         refreshing = state.refreshing,
         onRefresh = onRefresh,
         bottom = {
@@ -120,11 +124,12 @@ fun FirstBackupContent(
                         val rule = state.rules[folder.id] ?: state.defaultRule
                         ListRow(
                             folder.name.ifEmpty { stringResource(R.string.common_other_folder) },
-                            listOfNotNull(
-                                ruleName(rule),
-                                folderPlace(folder, state.folders),
-                                detail(folder, rule),
-                            ).joinToString(" · "),
+                            line =
+                                listOfNotNull(
+                                    ruleName(rule),
+                                    folderPlace(folder, state.folders),
+                                    detail(folder, rule),
+                                ).joinToString(" · "),
                             onClick = { editing = folder.id },
                             clickLabel = stringResource(R.string.common_change),
                             start = { Cover(folder) },
@@ -134,7 +139,7 @@ fun FirstBackupContent(
             {
                 ListRow(
                     stringResource(R.string.folders_new),
-                    stringResource(R.string.folders_new_line, ruleName(state.defaultRule)),
+                    line = stringResource(R.string.folders_new_line, ruleName(state.defaultRule)),
                     onClick = { editingNew = true },
                     clickLabel = stringResource(R.string.common_change),
                     start = { Cover(null) },

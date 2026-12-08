@@ -100,6 +100,8 @@ dependencies {
     implementation(libs.zxing.core)
     implementation(libs.coil.compose)
     implementation(libs.core.ktx)
+    // Compose rules for Android Lint: modifier parameters, state hoisting, stability, naming.
+    lintChecks(libs.compose.lint.checks)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)

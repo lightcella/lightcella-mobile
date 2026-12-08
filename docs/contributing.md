@@ -65,6 +65,8 @@ Types: `feat`, `fix`, `refactor`, `docs`, `chore`, `test`.
 ## Code style
 
 - ktlint, configured in `.editorconfig`. Lint and Kotlin warnings fail the build.
+- Android Lint runs Slack's Compose rules too: a public composable that draws takes a `modifier: Modifier = Modifier`,
+  the first optional parameter, and passes it to its root. Suppress a rule only where it is, with the reason.
 - A comment says why, not what, and stays true when the code around it changes.
 - Before building a screen or changing what users see, share a mockup or screenshot in the issue or pull request.
 - Architecture decisions go in `docs/adr/`.

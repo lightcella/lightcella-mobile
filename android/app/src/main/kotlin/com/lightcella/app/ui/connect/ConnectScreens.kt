@@ -75,6 +75,8 @@ import com.lightcella.core.DevicePassword
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** The connect flow, one screen per [Step]. [onDone] once the phone is connected and the permissions asked. */
+@Suppress("ComposeViewModelForwarding")
+// Each step's screen is a thin adapter that turns the model into callbacks for its stateless *Content.
 @Composable
 fun ConnectFlow(
     model: ConnectViewModel,
@@ -132,10 +134,12 @@ fun StartContent(
     @StringRes error: Int?,
     onScan: () -> Unit,
     onCode: () -> Unit,
+    modifier: Modifier = Modifier,
     onPassword: () -> Unit,
 ) {
     Page(
         "",
+        modifier = modifier,
         bottom = {
             PrimaryButton(stringResource(R.string.connect_scan), onScan)
             SecondaryButton(stringResource(R.string.connect_enter_code), onCode)
@@ -263,10 +267,12 @@ fun ConfirmContent(
     onName: (String) -> Unit,
     onConnect: () -> Unit,
     onHttp: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val server = state.server?.toHttpUrl()
     Page(
         stringResource(R.string.connect_confirm_title),
+        modifier = modifier,
         onBack = onBack,
         bottom = {
             PrimaryButton(
@@ -312,15 +318,13 @@ private fun WaitingScreen(
 @Composable
 fun WaitingContent(
     state: ConnectState,
+    modifier: Modifier = Modifier,
     onCancel: () -> Unit,
 ) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     BackHandler { confirm = true }
-    Page(stringResource(R.string.connect_waiting_title), bottom = {
-        SecondaryButton(stringResource(R.string.common_cancel)) {
-            confirm =
-                true
-        }
+    Page(stringResource(R.string.connect_waiting_title), modifier = modifier, bottom = {
+        SecondaryButton(stringResource(R.string.common_cancel), onClick = { confirm = true })
     }) {
         Muted(stringResource(R.string.connect_waiting_allow))
         Text(
@@ -452,10 +456,12 @@ fun PermissionsContent(
     /** Android no longer asks: only its settings can give access. */
     blocked: Boolean,
     onAllow: () -> Unit,
+    modifier: Modifier = Modifier,
     onSettings: () -> Unit,
 ) {
     Page(
         stringResource(R.string.connect_connected),
+        modifier = modifier,
         bottom = {
             when {
                 blocked -> PrimaryButton(stringResource(R.string.hint_phone_settings), onSettings)
@@ -502,7 +508,7 @@ private fun ClearClipboardOffer(text: String) {
         }
     }
     if (offered && !cleared) {
-        SecondaryButton(stringResource(R.string.connect_clear_clipboard)) {
+        SecondaryButton(stringResource(R.string.connect_clear_clipboard), onClick = {
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 clipboard.clearPrimaryClip()
@@ -510,11 +516,11 @@ private fun ClearClipboardOffer(text: String) {
                 clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
             }
             cleared = true
-        }
+        })
     }
 }
 
 /** The error of the last step, with its (i). */
 @Composable
 private fun StateError(state: ConnectState) =
-    ErrorLine(state.error?.let { stringResource(it) }, state.errorDetails?.let { stringResource(it) })
+    ErrorLine(state.error?.let { stringResource(it) }, details = state.errorDetails?.let { stringResource(it) })

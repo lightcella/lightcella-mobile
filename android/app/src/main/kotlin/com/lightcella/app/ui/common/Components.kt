@@ -63,6 +63,7 @@ import com.lightcella.app.R
 @Composable
 fun Page(
     title: String,
+    modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     bottom: (@Composable ColumnScope.() -> Unit)? = null,
@@ -78,7 +79,7 @@ fun Page(
     scroll: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             Modifier.safeDrawingPadding().imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -154,7 +155,7 @@ private fun TopBar(
                 TitleText(title, Modifier.weight(1f, fill = false))
             } else {
                 Column(Modifier.weight(1f, fill = false)) {
-                    TitleText(title, Modifier)
+                    TitleText(title)
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.bodySmall,
@@ -181,7 +182,7 @@ private fun TopBar(
 @Composable
 private fun TitleText(
     title: String,
-    modifier: Modifier,
+    modifier: Modifier = Modifier,
 ) {
     Text(
         title,
@@ -197,10 +198,11 @@ private fun TitleText(
 fun PrimaryButton(
     text: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     busy: Boolean = false,
 ) {
-    Button(onClick = onClick, enabled = enabled && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+    Button(onClick = onClick, enabled = enabled && !busy, modifier = modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text(text)
     }
 }
@@ -209,10 +211,11 @@ fun PrimaryButton(
 fun SecondaryButton(
     text: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     OutlinedButton(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) { Text(text, color = MaterialTheme.colorScheme.onSurface) }
 }
@@ -221,12 +224,13 @@ fun SecondaryButton(
 @Composable
 fun LinkButton(
     text: String,
+    modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit,
 ) {
     TextButton(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
     ) { Text(text, color = color) }
 }
 
@@ -234,10 +238,11 @@ fun LinkButton(
 @Composable
 fun ErrorLine(
     text: String?,
+    modifier: Modifier = Modifier,
     details: String? = null,
 ) {
     if (text == null) return
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Text(
             text,
             color = MaterialTheme.colorScheme.error,
@@ -250,9 +255,12 @@ fun ErrorLine(
 
 /** An (i) that shows [text] in a dialog: where details go, so screens keep one short line per message. */
 @Composable
-fun InfoTip(text: String) {
+fun InfoTip(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
     var open by rememberSaveable { mutableStateOf(false) }
-    IconButton(onClick = { open = true }) {
+    IconButton(onClick = { open = true }, modifier = modifier) {
         Icon(
             Glyphs.Info,
             contentDescription = stringResource(R.string.common_more_information),
@@ -273,10 +281,11 @@ fun InfoTip(text: String) {
 @Composable
 fun DialogButton(
     text: String,
+    modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit,
 ) {
-    TextButton(onClick = onClick) { Text(text, color = color) }
+    TextButton(onClick = onClick, modifier = modifier) { Text(text, color = color) }
 }
 
 @Composable
@@ -305,6 +314,7 @@ fun StatusCard(
     tone: Tone,
     title: String,
     line: String?,
+    modifier: Modifier = Modifier,
     details: String? = null,
     progress: Float? = null,
 ) {
@@ -317,7 +327,7 @@ fun StatusCard(
             Tone.BAD -> colors.errorContainer to colors.error
         }
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .background(colors.surfaceContainer, RoundedCornerShape(12.dp))
             .border(1.dp, colors.outlineVariant, RoundedCornerShape(12.dp))
@@ -357,6 +367,7 @@ fun StatusCard(
 @Composable
 fun ListRow(
     title: String,
+    modifier: Modifier = Modifier,
     line: String? = null,
     onClick: (() -> Unit)? = null,
     clickLabel: String? = null,
@@ -364,7 +375,7 @@ fun ListRow(
     end: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .then(
@@ -393,18 +404,21 @@ fun ListRow(
 }
 
 @Composable
-fun Chevron() =
+fun Chevron(modifier: Modifier = Modifier) =
     Icon(
         Glyphs.Chevron,
         contentDescription = null,
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.size(18.dp),
+        modifier = modifier.size(18.dp),
     )
 
 /** A list's rows with a thin line between them. */
 @Composable
-fun Rows(vararg rows: (@Composable () -> Unit)?) {
-    Column {
+fun Rows(
+    vararg rows: (@Composable () -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier) {
         rows.filterNotNull().forEachIndexed { i, row ->
             if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             row()
@@ -419,9 +433,10 @@ fun SwitchRow(
     line: String?,
     on: Boolean,
     onChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
@@ -450,10 +465,11 @@ fun ChoiceRow(
     line: String?,
     value: String,
     details: String?,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .clickable(role = Role.Button, onClick = onClick)
@@ -478,12 +494,15 @@ fun ChoiceRow(
 
 /** A small heading over a group of rows. */
 @Composable
-fun SectionLabel(text: String) {
+fun SectionLabel(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
     Text(
         text,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 8.dp).semantics { heading() },
+        modifier = modifier.padding(top = 8.dp).semantics { heading() },
     )
 }
 
@@ -494,9 +513,10 @@ fun TipCard(
     details: String,
     action: String,
     onAction: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
             .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
