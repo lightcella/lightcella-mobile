@@ -2,7 +2,6 @@ package com.lightcella.core
 
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * The minimum battery level a run needs, which WorkManager has no constraint for: a run that finds the battery under it
@@ -52,27 +51,22 @@ object Battery {
         /** Read the level again in [RECHECK]. */
         data object Again : Recheck
 
-        /** Queue the run again without the charger, due in [runIn], the time it had. */
-        data class Release(
-            val runIn: Duration,
-        ) : Recheck
+        /** Let the run go without the charger, at the time it had. */
+        data object Release : Recheck
     }
 
     /**
-     * A reading of the level while [run] waits for the charger, due at [runAt] (seconds since the epoch, as [now]):
-     * nothing else says when the level rose without it (charged where the run could not go, then unplugged). [holdsBack]
-     * is what [holdsBack] says of the battery now.
+     * A reading of the level while [run] waits for the charger: nothing else says when the level rose without it
+     * (charged where the run could not go, then unplugged). [holdsBack] is what [holdsBack] says of the battery now.
      */
     fun recheck(
         run: ChargerRun,
-        runAt: Long,
-        now: Long,
         holdsBack: Boolean,
         paused: Boolean,
     ): Recheck =
         when {
             paused || run == ChargerRun.NONE -> Recheck.Stop
             run == ChargerRun.BEHIND_RUN || holdsBack -> Recheck.Again
-            else -> Recheck.Release((runAt - now).coerceAtLeast(0).seconds)
+            else -> Recheck.Release
         }
 }

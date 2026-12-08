@@ -31,6 +31,7 @@ import com.lightcella.core.RunOutcome
 import com.lightcella.core.Scheduling
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 
@@ -274,24 +275,29 @@ object Scheduler {
         if (!status.setupDone) return
         // A Back up now still waiting in the queue stays one, whatever replaces it: at once, whatever the battery.
         val manual = status.startRequested && !status.startByJob
-        val request =
-            OneTimeWorkRequestBuilder<BackupWorker>()
-                .setConstraints(constraints(status, manual, mustCharge))
-                .apply {
-                    if (manual) {
-                        setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                        setInputData(workDataOf(BackupWorker.MANUAL to true))
-                    } else {
-                        setInitialDelay(delay.toJavaDuration())
-                        if (mustCharge) addTag(FOR_CHARGER)
-                    }
-                }
-                // A run Android stops after its time limit goes on soon after, not after a growing wait.
-                .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
-                .build()
+        val request = backupRequest(status, delay, manual, mustCharge).build()
         WorkManager.getInstance(context).enqueueUniqueWork(BACKUP, policy, request)
         if (mustCharge && !manual) recheckBattery(context)
     }
+
+    private fun backupRequest(
+        status: Status,
+        delay: Duration,
+        manual: Boolean,
+        mustCharge: Boolean,
+    ) = OneTimeWorkRequestBuilder<BackupWorker>()
+        .setConstraints(constraints(status, manual, mustCharge))
+        .apply {
+            if (manual) {
+                setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                setInputData(workDataOf(BackupWorker.MANUAL to true))
+            } else {
+                setInitialDelay(delay.toJavaDuration())
+                if (mustCharge) addTag(FOR_CHARGER)
+            }
+        }
+        // A run Android stops after its time limit goes on soon after, not after a growing wait.
+        .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
 
     /**
      * *Back up now*: on Android 14+ a user-initiated data transfer job, which the system lets run as long as it needs
@@ -438,17 +444,19 @@ object Scheduler {
 
                 else -> Battery.ChargerRun.NONE
             }
-        val runAt = (queued?.nextScheduleTimeMillis ?: 0) / 1000
-        val now = System.currentTimeMillis() / 1000
-        when (val then = Battery.recheck(run, runAt, now, belowMinimum(app), app.status.paused)) {
+        when (Battery.recheck(run, belowMinimum(app), app.status.paused)) {
             Battery.Recheck.Stop -> {}
 
             Battery.Recheck.Again -> {
                 recheckBattery(context, ExistingWorkPolicy.APPEND_OR_REPLACE)
             }
 
-            is Battery.Recheck.Release -> {
-                enqueueBackup(context, then.runIn, ExistingWorkPolicy.REPLACE, mustCharge = false)
+            // Updated, not replaced: it may have started since it was read, and replacing would stop it. An update keeps
+            // the time it was queued at, so the same delay keeps the time it had.
+            Battery.Recheck.Release -> {
+                val delay = queued!!.initialDelayMillis.milliseconds
+                val request = backupRequest(app.status, delay, manual = false, mustCharge = false).setId(queued.id)
+                WorkManager.getInstance(context).updateWork(request.build()).get()
             }
         }
     }

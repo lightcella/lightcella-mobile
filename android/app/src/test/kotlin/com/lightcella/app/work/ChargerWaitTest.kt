@@ -109,8 +109,11 @@ class ChargerWaitTest {
     fun aBatteryBackOverTheMinimumLetsTheRunGoWithoutTheCharger() {
         battery(50)
         Scheduler.next(app, RunOutcome.RETRY_LATER)
+        val waiting = queued().id
         battery(95)
         TestWorkerBuilder<BatteryRecheckWorker>(app, executor).build().doWork()
+        // Updated, not replaced: a run that started meanwhile is not stopped.
+        assertEquals(waiting, queued().id)
         assertFalse(queued().constraints.requiresCharging())
         assertFalse(Scheduler.FOR_CHARGER in queued().tags)
         val delay = queued().initialDelayMillis

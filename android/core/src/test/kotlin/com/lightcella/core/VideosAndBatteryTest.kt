@@ -5,7 +5,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.minutes
 
 class VideosAndBatteryTest {
     private fun media(
@@ -80,21 +79,13 @@ class VideosAndBatteryTest {
             run: Battery.ChargerRun,
             holdsBack: Boolean,
             paused: Boolean = false,
-        ) = Battery.recheck(run, runAt = 1_000 + 3_600, now = 1_000, holdsBack, paused)
+        ) = Battery.recheck(run, holdsBack, paused)
 
-        assertEquals(Battery.Recheck.Release(60.minutes), recheck(Battery.ChargerRun.QUEUED, holdsBack = false))
+        assertEquals(Battery.Recheck.Release, recheck(Battery.ChargerRun.QUEUED, holdsBack = false))
         assertEquals(Battery.Recheck.Again, recheck(Battery.ChargerRun.QUEUED, holdsBack = true))
         // Behind a run going on, replacing it would stop that one.
         assertEquals(Battery.Recheck.Again, recheck(Battery.ChargerRun.BEHIND_RUN, holdsBack = false))
         assertEquals(Battery.Recheck.Stop, recheck(Battery.ChargerRun.NONE, holdsBack = false))
         assertEquals(Battery.Recheck.Stop, recheck(Battery.ChargerRun.QUEUED, holdsBack = false, paused = true))
-    }
-
-    @Test
-    fun aRunReleasedPastItsTimeGoesAtOnce() {
-        assertEquals(
-            Battery.Recheck.Release(Duration.ZERO),
-            Battery.recheck(Battery.ChargerRun.QUEUED, runAt = 900, now = 1_000, holdsBack = false, paused = false),
-        )
     }
 }
