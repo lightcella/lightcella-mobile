@@ -1,10 +1,10 @@
 name: Android release
 
-# A tag android-v<version> publishes a signed APK on GitHub Releases. The APK is built twice from a clean checkout
-# and both must match, so anyone (F-Droid included) can rebuild it and get the same bytes before signing.
+# Run by hand on main, it publishes the versionName in app/build.gradle.kts as a signed APK on GitHub Releases, tagged
+# android-v<version>. The APK is built twice from a clean checkout and both must match, so anyone (F-Droid included)
+# can rebuild it and get the same bytes before signing.
 on:
-  push:
-    tags: ['android-v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,6 +12,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     defaults:
       run:
         working-directory: android
@@ -21,12 +23,18 @@ jobs:
           persist-credentials: false
           # The earlier tags, for the release notes.
           fetch-depth: 0
-      - name: Check the tag names the app's version
+      - name: Check the version is new
+        id: version
         run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "Releases are made from main, not $GITHUB_REF_NAME"
+            exit 1
+          fi
           VERSION=$(sed -nE 's/^ *versionName = "(.*)"$/\1/p' app/build.gradle.kts)
           CODE=$(sed -nE 's/^ *versionCode = ([0-9]+)$/\1/p' app/build.gradle.kts)
-          if [ "android-v$VERSION" != "$GITHUB_REF_NAME" ]; then
-            echo "The tag is $GITHUB_REF_NAME but versionName is $VERSION"
+          # The tag is made only once the release is published, so a run that fails or is not approved leaves none.
+          if git rev-parse -q --verify "refs/tags/android-v$VERSION" > /dev/null; then
+            echo "android-v$VERSION is already released: bump versionName first"
             exit 1
           fi
           # 1.2.3 is 10203: the code follows the name, so it goes up whenever the name does.
@@ -35,6 +43,7 @@ jobs:
             echo "versionCode is $CODE; for $VERSION it is $((MAJOR * 10000 + MINOR * 100 + PATCH))"
             exit 1
           fi
+          echo "tag=android-v$VERSION" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -42,7 +51,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-disabled: true
-      # What CI checks on a pull request: a tag on a commit that never went through one does not get published.
+      # What CI checks on a pull request: a commit that never went through one does not get published.
       - run: ./gradlew --no-build-cache :core:test :app:testDebugUnitTest :app:lintDebug ktlintCheck
       - run: ./gradlew --no-build-cache :app:assembleRelease
       - run: cp app/build/outputs/apk/release/app-release-unsigned.apk /tmp/first.apk
@@ -52,7 +61,7 @@ jobs:
       - name: Write the release notes
         run: |
           # The app's features and fixes since the last release, and the API contracts it speaks (core/Http.kt).
-          PREVIOUS=$(git describe --tags --abbrev=0 --match 'android-v*' HEAD^ 2>/dev/null || true)
+          PREVIOUS=$(git describe --tags --abbrev=0 --match 'android-v*' HEAD 2>/dev/null || true)
           CONTRACTS=$(sed -nE 's/^private val APP_CONTRACTS = ([0-9]+)\.\.([0-9]+)$/\1 \2/p' core/src/main/kotlin/com/lightcella/core/Http.kt)
           read -r FIRST LATEST <<< "$CONTRACTS"
           if [ -z "$LATEST" ]; then
@@ -88,6 +97,8 @@ jobs:
     environment: release
     permissions:
       contents: write
+    env:
+      TAG: ${{ needs.build.outputs.tag }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -103,7 +114,7 @@ jobs:
           "$BUILD_TOOLS/zipalign" -p -f 4 app-release-unsigned.apk aligned.apk
           "$BUILD_TOOLS/apksigner" sign --ks release.jks --ks-pass env:KEYSTORE_PASSWORD --ks-key-alias "$KEY_ALIAS" \
             --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
-            --out "lightcella-${GITHUB_REF_NAME#android-}.apk" aligned.apk
+            --out "lightcella-${TAG#android-}.apk" aligned.apk
           rm release.jks
           "$BUILD_TOOLS/apksigner" verify --print-certs lightcella-*.apk | tee certs.txt
       - name: Publish
@@ -117,4 +128,5 @@ jobs:
             echo
             echo "Signing certificate SHA-256: \`$(grep 'SHA-256 digest' certs.txt | head -1 | awk '{print $NF}')\`"
           } >> notes.md
-          gh release create "$GITHUB_REF_NAME" "$APK" --repo "$GITHUB_REPOSITORY" --title "Android ${GITHUB_REF_NAME#android-v}" --notes-file notes.md
+          gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Android ${TAG#android-v}" \
+            --notes-file notes.md
