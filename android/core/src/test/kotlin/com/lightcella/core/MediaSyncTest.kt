@@ -176,6 +176,21 @@ class MediaSyncTest {
         assertEquals(BackupState.PENDING, store.find(1)!!.state)
     }
 
+    /** More records than one batch: the merge of the index and the store must hold across the batches. */
+    @Test
+    fun aFullListingOfMoreThanOneBatchKeepsDropsAndAdds() {
+        val first = (1L..1200L).map { item(it) }
+        sync(*first.toTypedArray())
+        store.setPick(listOf(1, 600, 1200), Pick.NEVER)
+        val second = first.filter { it.mediaId !in setOf(3L, 501L, 1000L) } + item(1300)
+        sync(*second.toTypedArray(), now = 100_000 + 24 * 3600 + 1)
+        assertEquals(1198, store.records.size)
+        assertNull(store.find(501))
+        assertNotNull(store.find(1300))
+        assertEquals(Pick.NEVER, store.find(600)!!.pick)
+        assertEquals(100_000L, store.find(1200)!!.firstSeenAt)
+    }
+
     @Test
     fun aPickStaysWithItsFile() {
         sync(item(1), item(2))

@@ -137,7 +137,13 @@ class BackupDatabase(
                 Pending(c.getInt(0), c.getInt(1), if (c.isNull(2)) null else c.getLong(2))
             }
 
-    override fun all(): Map<Long, BackupRecord> = query(null, null).associateBy { it.mediaId }
+    override fun records(
+        after: Long,
+        limit: Int,
+    ): List<BackupRecord> =
+        readableDatabase
+            .query("records", null, "media_id > ?", arrayOf(after.toString()), null, null, "media_id", limit.toString())
+            .use { c -> buildList { while (c.moveToNext()) add(record(c)) } }
 
     override fun saveScan(
         items: List<BackupRecord>,
@@ -356,28 +362,40 @@ class BackupDatabase(
     }
 
     override fun requeueSent() {
-        val rules = rules()
-        val default = defaultRule()
-        val sent =
-            readableDatabase
-                .query("records", null, "state = ?", arrayOf(BackupState.UPLOADED.code.toString()), null, null, null)
-                .use { c -> buildList { while (c.moveToNext()) add(record(c)) } }
-        // What the rules now leave out stays as it is: the server has it, and nothing asks about it.
-        val again =
-            sent.filter {
-                it.copy(state = BackupState.PENDING).ruledBy(rules[it.media.folderId] ?: default).state ==
-                    BackupState.PENDING
-            }
-        writableDatabase.transaction {
-            for (chunk in again.chunked(IDS_PER_STATEMENT)) {
+        val db = writableDatabase
+        // One transaction, as when every row was read at once: either all of what the rules take in is requeued, or none.
+        // Only rows already read are updated, so the batches that follow are the same as without it. The rules are read
+        // inside it, as saveScan does: one changed meanwhile is not applied to rows it has not been read for.
+        db.transaction {
+            val rules = rules(db)
+            val default = defaultRule(db)
+            var after = 0L
+            while (true) {
+                val sent =
+                    db
+                        .query(
+                            "records",
+                            null,
+                            "state = ? AND media_id > ?",
+                            arrayOf(BackupState.UPLOADED.code.toString(), after.toString()),
+                            null,
+                            null,
+                            "media_id",
+                            IDS_PER_STATEMENT.toString(),
+                        ).use { c -> buildList { while (c.moveToNext()) add(record(c)) } }
+                if (sent.isEmpty()) break
+                after = sent.last().mediaId
+                // What the rules now leave out stays as it is: the server has it, and nothing asks about it.
+                val again =
+                    sent.filter {
+                        it.copy(state = BackupState.PENDING).ruledBy(rules[it.media.folderId] ?: default).state ==
+                            BackupState.PENDING
+                    }
+                if (again.isEmpty()) continue
                 execSQL(
-                    "UPDATE records SET state = ? WHERE state = ? AND media_id IN (${chunk.joinToString { "?" }})",
-                    (
-                        listOf<Any>(
-                            BackupState.PENDING.code,
-                            BackupState.UPLOADED.code,
-                        ) + chunk.map { it.mediaId }
-                    ).toTypedArray(),
+                    "UPDATE records SET state = ? WHERE state = ? AND media_id IN (${again.joinToString { "?" }})",
+                    (listOf<Any>(BackupState.PENDING.code, BackupState.UPLOADED.code) + again.map { it.mediaId })
+                        .toTypedArray(),
                 )
             }
         }

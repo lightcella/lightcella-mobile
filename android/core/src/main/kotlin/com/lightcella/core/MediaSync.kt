@@ -15,7 +15,7 @@ package com.lightcella.core
 class MediaSync(
     private val store: BackupStore,
     indexVersion: String,
-    generations: Boolean,
+    private val generations: Boolean,
     private val now: Long,
 ) {
     private val indexVersion = "$indexVersion ${if (generations) "generations" else "dates"}"
@@ -34,68 +34,103 @@ class MediaSync(
         val scanned = scan(if (full) 0 else previous.generation)
         val (trashed, items) = scanned.partition { it.trashed }
 
-        val known = if (full) store.all() else items.mapNotNull { store.find(it.mediaId) }.associateBy { it.mediaId }
-        // In another index (a new MediaStore, or below Android 10 a rebuilt one, which only a full listing can show)
-        // ids may have moved to other files: an item whose id holds another file takes the record of the same name,
-        // size and modification time, under whatever id it had.
-        val sameFile = if (full) known.values.groupBy { it.media.fileKey() } else emptyMap()
         val rules = store.rules()
         val default = store.defaultRule()
         val readFrom = HashMap<Long, Long>()
-        val changed =
-            items.mapNotNull { item ->
-                val byId = known[item.mediaId]
-                val record =
-                    byId?.takeIf { it.media.fileKey() == item.fileKey() }
-                        ?: sameFile[item.fileKey()]?.firstOrNull()
-                        ?: byId
-                when {
-                    record == null -> {
-                        BackupRecord(item, firstSeenAt = now).ruledBy(rules[item.folderId] ?: default)
-                    }
+        val ordered = items.sortedBy { it.mediaId }
+        // In another index (a new MediaStore, or below Android 10 a rebuilt one, which only a full listing can show)
+        // ids may have moved to other files: an item whose id holds another file takes the record of the same name,
+        // size and modification time, under whatever id it had. Only the key and the id are kept, not the records.
+        // Without generations (below Android 11) an index may be rebuilt unseen (below 10 it has no version), so it is looked for in each full listing.
+        val matching = full && (previous == null || !generations)
+        val sameFile = HashMap<Triple<String, Long, Long>, Long>()
+        if (matching) {
+            var after = 0L
+            while (true) {
+                val batch = store.records(after, BATCH)
+                if (batch.isEmpty()) break
+                after = batch.last().mediaId
+                for (record in batch) sameFile.putIfAbsent(record.media.fileKey(), record.mediaId)
+            }
+        }
 
-                    record.media == item -> {
-                        null
-                    }
+        fun changed(
+            item: ScannedMedia,
+            byId: BackupRecord?,
+        ): BackupRecord? {
+            val record =
+                byId?.takeIf { it.media.fileKey() == item.fileKey() }
+                    ?: sameFile[item.fileKey()]?.let { if (it == byId?.mediaId) byId else store.find(it) }
+                    ?: byId
+            return when {
+                record == null -> {
+                    BackupRecord(item, firstSeenAt = now).ruledBy(rules[item.folderId] ?: default)
+                }
 
-                    // A changed favourite or tag, or a column filled in by an update, leaves the bytes as they were.
-                    record.media.fileKey() == item.fileKey() || (previous != null && record.media.sameBytes(item)) -> {
-                        readFrom[item.mediaId] = record.mediaId
-                        record.copy(media = item)
-                    }
+                record.media == item -> {
+                    null
+                }
 
-                    // Edited in place: the same photo with new bytes, sent again.
-                    previous != null && record.media.name == item.name -> {
-                        readFrom[item.mediaId] = record.mediaId
-                        BackupRecord(item, firstSeenAt = record.firstSeenAt, pick = record.pick)
-                            .ruledBy(rules[item.folderId] ?: default)
-                    }
+                // A changed favourite or tag, or a column filled in by an update, leaves the bytes as they were.
+                record.media.fileKey() == item.fileKey() || (previous != null && record.media.sameBytes(item)) -> {
+                    readFrom[item.mediaId] = record.mediaId
+                    record.copy(media = item)
+                }
 
-                    // Another file that took the id: a new one.
-                    else -> {
-                        BackupRecord(item, firstSeenAt = now).ruledBy(rules[item.folderId] ?: default)
-                    }
+                // Edited in place: the same photo with new bytes, sent again.
+                previous != null && record.media.name == item.name -> {
+                    readFrom[item.mediaId] = record.mediaId
+                    BackupRecord(item, firstSeenAt = record.firstSeenAt, pick = record.pick)
+                        .ruledBy(rules[item.folderId] ?: default)
+                }
+
+                // Another file that took the id: a new one.
+                else -> {
+                    BackupRecord(item, firstSeenAt = now).ruledBy(rules[item.folderId] ?: default)
                 }
             }
-        // A record carried to another id leaves its old one, unless that id was listed again.
-        val listed = items.mapTo(HashSet()) { it.mediaId }
-        val gone =
-            trashed.map { it.mediaId } +
-                if (full) {
-                    known.values
-                        .filter {
-                            it.mediaId !in listed && it.media.volume in mountedVolumes
-                        }.map { it.mediaId }
-                } else {
-                    emptyList()
-                }
+        }
+
         val generation = maxOf(previous?.generation ?: 0, scanned.maxOfOrNull { it.generation } ?: 0)
-        store.saveScan(
-            changed,
-            gone,
-            ScanPosition(indexVersion, generation, if (full) now else previous.fullScanAt),
-            readFrom,
-        )
+        val position = ScanPosition(indexVersion, generation, if (full) now else previous.fullScanAt)
+        val gone = trashed.mapTo(ArrayList()) { it.mediaId }
+        if (!full) {
+            val known = items.mapNotNull { store.find(it.mediaId) }.associateBy { it.mediaId }
+            store.saveScan(ordered.mapNotNull { changed(it, known[it.mediaId]) }, gone, position, readFrom)
+            return
+        }
+        // A full listing merges the index and the store in id order, a batch of records at a time. Written as it goes,
+        // under the position it had (a first one that says no full listing was made), so that a run cut short leaves
+        // the next one to do it over; what is gone is dropped last, after every record has been looked at once.
+        // Where files are followed to other ids, nothing is written before every record has been read as it was: a
+        // record may be taken by an item of a lower id than its own, after that id was rewritten.
+        val deferred = ArrayList<BackupRecord>()
+        val interim = previous ?: ScanPosition(indexVersion, 0, 0)
+        var after = 0L
+        var next = 0
+        var last = false
+        while (!last) {
+            val batch = store.records(after, BATCH)
+            last = batch.size < BATCH
+            val upTo = if (last) Long.MAX_VALUE else batch.last().mediaId
+            val known = batch.associateBy { it.mediaId }
+            val start = next
+            while (next < ordered.size && ordered[next].mediaId <= upTo) next++
+            val range = ordered.subList(start, next)
+            val listed = range.mapTo(HashSet()) { it.mediaId }
+            for (record in batch) {
+                if (record.mediaId !in listed && record.media.volume in mountedVolumes) gone += record.mediaId
+            }
+            val saved = range.mapNotNull { changed(it, known[it.mediaId]) }
+            if (matching) {
+                deferred += saved
+            } else {
+                if (saved.isNotEmpty()) store.saveScan(saved, emptyList(), interim, readFrom)
+                readFrom.clear()
+            }
+            after = upTo
+        }
+        store.saveScan(deferred, gone, position, readFrom)
     }
 
     /**
