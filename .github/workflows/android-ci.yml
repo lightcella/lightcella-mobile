@@ -93,8 +93,10 @@ jobs:
         with:
           persist-credentials: false
       - run: pipx run --spec actionlint-py==1.7.12.25 actionlint -color
-      # The token lets zizmor look up the actions the workflows use, for known vulnerabilities and impostor commits.
+      # Also when actionlint fails, so that one run reports both. The token lets zizmor look up the actions the
+      # workflows use, for known vulnerabilities and impostor commits.
       - run: pipx run zizmor==1.33.1 --format github .github/workflows
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
 
