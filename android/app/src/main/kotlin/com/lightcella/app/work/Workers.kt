@@ -2,8 +2,10 @@ package com.lightcella.app.work
 
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.net.Network
 import android.os.Build
 import android.provider.MediaStore
+import androidx.annotation.VisibleForTesting
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.WorkManager
@@ -42,7 +44,7 @@ class BackupWorker(
         val network = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) network else null
         val outcome =
             try {
-                Backup.run(applicationContext, network, signal)
+                run(applicationContext, network, signal)
             } catch (e: Exception) {
                 // A bug must not leave nothing queued: the failure is still thrown, and the hourly retry is set.
                 Scheduler.next(applicationContext, RunOutcome.RETRY_LATER)
@@ -73,6 +75,10 @@ class BackupWorker(
 
     companion object {
         const val MANUAL = "manual"
+
+        /** The backup itself: [Backup.run], or in a test of the queue around it, a run that ends as the test says. */
+        @VisibleForTesting
+        internal var run: (Context, Network?, StopSignal) -> RunOutcome = Backup::run
     }
 }
 
