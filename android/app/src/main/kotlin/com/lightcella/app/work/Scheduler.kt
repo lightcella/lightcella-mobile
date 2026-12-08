@@ -439,16 +439,8 @@ object Scheduler {
                 else -> Battery.ChargerRun.NONE
             }
         val runAt = (queued?.nextScheduleTimeMillis ?: 0) / 1000
-        when (
-            val then =
-                Battery.recheck(
-                    run,
-                    runAt,
-                    System.currentTimeMillis() / 1000,
-                    belowMinimum(app),
-                    app.status.paused,
-                )
-        ) {
+        val now = System.currentTimeMillis() / 1000
+        when (val then = Battery.recheck(run, runAt, now, belowMinimum(app), app.status.paused)) {
             Battery.Recheck.Stop -> {}
 
             Battery.Recheck.Again -> {
