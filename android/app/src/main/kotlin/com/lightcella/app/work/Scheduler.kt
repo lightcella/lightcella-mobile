@@ -335,15 +335,21 @@ object Scheduler {
         val battery = app.getSystemService(BatteryManager::class.java)
         val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         return when {
-            caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> WaitingFor.NETWORK
+            caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> {
+                WaitingFor.NETWORK
+            }
 
             !app.status.useMobileData &&
                 !caps.hasCapability(
                     NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
                 )
-            -> WaitingFor.WIFI
+            -> {
+                WaitingFor.WIFI
+            }
 
-            app.status.onlyWhileCharging && !battery.isCharging -> WaitingFor.CHARGING
+            app.status.onlyWhileCharging && !battery.isCharging -> {
+                WaitingFor.CHARGING
+            }
 
             // The user's own minimum, before Android's: what they can change. Not for Back up now, which ignores it.
             !app.status.startRequested && BatteryState.now(app)?.holdsBack(app.status.minBattery) == true -> {
@@ -351,9 +357,13 @@ object Scheduler {
             }
 
             // WorkManager's "battery not low" is Android's own low-battery state, near 15 %.
-            level in 0..15 && !battery.isCharging -> WaitingFor.BATTERY
+            level in 0..15 && !battery.isCharging -> {
+                WaitingFor.BATTERY
+            }
 
-            else -> WaitingFor.NOTHING
+            else -> {
+                WaitingFor.NOTHING
+            }
         }
     }
 
