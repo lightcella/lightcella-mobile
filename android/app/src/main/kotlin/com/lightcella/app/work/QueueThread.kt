@@ -1,5 +1,8 @@
 package com.lightcella.app.work
 
+import android.os.Build
+import android.os.Looper
+import android.util.Log
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -25,17 +28,35 @@ internal object QueueThread {
             }
         }
 
-    /** Runs [change] after those posted before it, and returns at once: for the main thread, which must not wait. */
-    fun <T> post(change: () -> T): Future<T> = executor.submit(Callable(change))
+    private const val TAG = "QueueThread"
+
+    /**
+     * Runs [change] after those posted before it, and returns at once: for the main thread, which must not wait. What
+     * it throws is logged, as nobody reads the answer.
+     */
+    fun post(change: () -> Unit): Future<Unit> =
+        executor.submit(
+            Callable<Unit> {
+                try {
+                    change()
+                } catch (e: RuntimeException) {
+                    Log.e(TAG, "a posted change of the queue failed", e)
+                }
+            },
+        )
 
     /**
      * Runs [change] after those posted before it, and waits for it to end. On the thread already (a change that calls
-     * another), it runs where it is: waiting there would wait for itself.
+     * another), it runs where it is: waiting there would wait for itself. Never on the main thread, which [post]s.
      */
     fun <T> run(change: () -> T): T {
         if (Thread.currentThread() === thread) return change()
+        // Robolectric runs tests on the main thread, and has no other to drive the app from.
+        check(!Looper.getMainLooper().isCurrentThread || Build.FINGERPRINT == "robolectric") {
+            "the main thread waited for the backup queue"
+        }
         return try {
-            post(change).get()
+            executor.submit(Callable(change)).get()
         } catch (e: ExecutionException) {
             throw e.cause ?: e
         }

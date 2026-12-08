@@ -80,6 +80,8 @@ object Backup {
     ) {
         if (!running.tryLock()) return
         val app = context.applicationContext as LightcellaApp
+        // Queued once the lock is let go: a run starting meanwhile would else wait for the queue's thread too.
+        var policy: ExistingWorkPolicy? = null
         try {
             // Also while the user is choosing the first folders, which a pull down lists again; an install from before
             // that screen is set up already.
@@ -94,11 +96,12 @@ object Backup {
             val status = app.status
             if (schedule && !status.startRequested && status.problem?.fixedOnPhone != true) {
                 val after = app.store.pending(readyAt)
-                Scheduler.schedule(app, if (after != before) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP)
+                policy = if (after != before) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
             }
         } finally {
             running.unlock()
         }
+        policy?.let { Scheduler.schedule(app, it) }
     }
 
     /** Runs [block] with no backup run going, as forgetting the connection needs. */

@@ -10,12 +10,14 @@ import android.net.NetworkRequest
 import android.os.BatteryManager
 import android.os.Build
 import android.provider.MediaStore
+import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.Operation
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
@@ -30,6 +32,7 @@ import com.lightcella.core.Plan
 import com.lightcella.core.RunOutcome
 import com.lightcella.core.RunQueue
 import com.lightcella.core.Scheduling
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -52,6 +55,7 @@ object Scheduler {
     private const val TRIGGER = "media-trigger"
     private const val KEEP_ALIVE = "keep-alive"
     private const val BATTERY_RECHECK = "battery-recheck"
+    private const val TAG = "Scheduler"
 
     /** The tag of a run queued for the charger because the battery was under the user's minimum. */
     internal const val FOR_CHARGER = "for-charger"
@@ -71,14 +75,13 @@ object Scheduler {
                     KEEP_ALIVE,
                     ExistingPeriodicWorkPolicy.KEEP,
                     PeriodicWorkRequestBuilder<KeepAliveWorker>(7, TimeUnit.DAYS).build(),
-                ).result
-                .get()
+                ).await()
         }
 
     fun disarm(context: Context): Unit =
         QueueThread.run {
             val work = WorkManager.getInstance(context)
-            listOf(BACKUP, TRIGGER, KEEP_ALIVE, BATTERY_RECHECK).forEach { work.cancelUniqueWork(it).result.get() }
+            listOf(BACKUP, TRIGGER, KEEP_ALIVE, BATTERY_RECHECK).forEach { work.cancelUniqueWork(it).await() }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
             }
@@ -104,8 +107,7 @@ object Scheduler {
                     TRIGGER,
                     policy,
                     OneTimeWorkRequestBuilder<TriggerWorker>().setConstraints(constraints).build(),
-                ).result
-                .get()
+                ).await()
         }
 
     /**
@@ -176,8 +178,7 @@ object Scheduler {
             WorkManager
                 .getInstance(context)
                 .cancelUniqueWork(BACKUP)
-                .result
-                .get()
+                .await()
         }
     }
 
@@ -197,8 +198,7 @@ object Scheduler {
                 WorkManager
                     .getInstance(context)
                     .cancelUniqueWork(BACKUP)
-                    .result
-                    .get()
+                    .await()
             }
         }
 
@@ -224,8 +224,7 @@ object Scheduler {
             WorkManager
                 .getInstance(context)
                 .cancelUniqueWork(BACKUP)
-                .result
-                .get()
+                .await()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
             }
@@ -319,8 +318,7 @@ object Scheduler {
         WorkManager
             .getInstance(context)
             .enqueueUniqueWork(BACKUP, policy, request)
-            .result
-            .get()
+            .await()
         if (mustCharge && !manual) recheckBattery(context)
     }
 
@@ -475,8 +473,7 @@ object Scheduler {
                     OneTimeWorkRequestBuilder<BatteryRecheckWorker>()
                         .setInitialDelay(Battery.RECHECK.toJavaDuration())
                         .build(),
-                ).result
-                .get()
+                ).await()
         }
 
     /** The level read again while a run may wait for the charger: what [Battery.recheck] says, done. */
@@ -552,6 +549,19 @@ object Scheduler {
             FOR_CHARGER in work.tags -> RunQueue.Kind.FOR_CHARGER
             else -> RunQueue.Kind.PLAIN
         }
+
+    /**
+     * Waits for WorkManager to have taken [this], so the next read of the queue sees it. One it could not take (its
+     * database failing) is logged and passed over, as it was when nothing waited: the next change, or the weekly job,
+     * queues again.
+     */
+    private fun Operation.await() {
+        try {
+            result.get()
+        } catch (e: ExecutionException) {
+            Log.e(TAG, "WorkManager refused a change of the queue", e.cause)
+        }
+    }
 
     private fun constraints(
         status: Status,

@@ -10,24 +10,35 @@ import com.lightcella.app.LightcellaApp
 class BackupTile : TileService() {
     override fun onStartListening() = show()
 
-    // On the main thread: the change is posted, and the tile shows it when the change asks it to (BackupTile.refresh).
+    // On the main thread: the flag is written here, so the tile and a second tap read it at once, and the change of the
+    // queue is posted.
     override fun onClick() {
         val app = application as LightcellaApp
         if (!connected(app)) return
         when {
             app.status.paused -> {
-                QueueThread.post { Scheduler.resume(this) }
+                app.status.paused = false
+                QueueThread.post { Scheduler.resume(app) }
             }
 
             // Someone holding a locked phone, a thief say, must not stop its photos from leaving it.
             isLocked -> {
-                unlockAndRun { QueueThread.post { Scheduler.pause(this) } }
+                unlockAndRun {
+                    pause(app)
+                    show()
+                }
             }
 
             else -> {
-                QueueThread.post { Scheduler.pause(this) }
+                pause(app)
             }
         }
+        show()
+    }
+
+    private fun pause(app: LightcellaApp) {
+        app.status.paused = true
+        QueueThread.post { Scheduler.pause(app) }
     }
 
     private fun show() {

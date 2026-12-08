@@ -4,12 +4,14 @@ import android.content.ContentValues
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.lightcella.app.LightcellaApp
 import com.lightcella.app.data.FakeMediaStore
 import com.lightcella.app.data.MediaScanner
 import com.lightcella.app.data.mountVolume
 import com.lightcella.core.FolderRule
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -19,6 +21,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import java.util.concurrent.TimeUnit
 
 /** After connecting: the phone's folders are proposed, and nothing is backed up until the user answers. */
 @RunWith(RobolectricTestRunner::class)
@@ -65,12 +68,24 @@ class FirstSetupTest {
         app.status.clear()
     }
 
+    @After
+    fun tearDown() = RealQueue.stop()
+
     private fun backupQueued() =
         WorkManager
             .getInstance(app)
             .getWorkInfosForUniqueWork("backup")
             .get()
             .any { !it.state.isFinished }
+
+    /** Arming runs the weekly job at once: what it queues is part of what finishing the setup leaves. */
+    private fun weeklyJobRan() =
+        RealQueue.await(app, "keep-alive", "the weekly job ran once") { works ->
+            works.any {
+                it.state == WorkInfo.State.ENQUEUED &&
+                    it.nextScheduleTimeMillis > System.currentTimeMillis() + TimeUnit.DAYS.toMillis(1)
+            }
+        }
 
     private fun ruleOfBucket(bucket: Long) = app.store.rules()[bucket]
 
@@ -132,6 +147,7 @@ class FirstSetupTest {
     fun startBeginsTheFirstBackup() {
         Connections.offerFolders(app)
         Connections.finishSetup(app, start = true)
+        weeklyJobRan()
         assertTrue(app.status.setupDone)
         assertTrue(app.status.startRequested)
         assertFalse(app.status.paused)
@@ -141,6 +157,7 @@ class FirstSetupTest {
     fun notNowKeepsTheChoicesAndPausesWhenSomethingWasChosen() {
         Connections.offerFolders(app)
         Connections.finishSetup(app, start = false)
+        weeklyJobRan()
         assertTrue(app.status.setupDone)
         assertTrue(app.status.paused)
         assertFalse(app.status.startRequested)
@@ -153,6 +170,7 @@ class FirstSetupTest {
         Connections.offerFolders(app)
         app.store.setRule(7, FolderRule.Off)
         Connections.finishSetup(app, start = false)
+        weeklyJobRan()
         assertTrue(app.status.setupDone)
         assertFalse(app.status.paused)
         assertFalse(app.status.startRequested)

@@ -8,8 +8,10 @@ import androidx.work.WorkManager
 import com.lightcella.app.LightcellaApp
 import com.lightcella.core.FolderRule
 import com.lightcella.core.RunOutcome
+import com.lightcella.core.RunQueue
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -35,6 +37,7 @@ class QueueThreadTest {
     @After
     fun tearDown() {
         BackupWorker.run = Backup::run
+        RealQueue.stop()
     }
 
     @Test
@@ -49,7 +52,8 @@ class QueueThreadTest {
         val pool = Executors.newSingleThreadExecutor()
         // A caller that waits waits for those before it, however long they take.
         val third = pool.submit { QueueThread.run { seen += "third" } }
-        Thread.sleep(100)
+        // However long the first takes: nothing behind it has run, and the caller that waits is still waiting.
+        assertFalse(third.isDone)
         assertEquals(emptyList<String>(), seen.toList())
         first.countDown()
         third.get(10, TimeUnit.SECONDS)
@@ -62,6 +66,13 @@ class QueueThreadTest {
     fun aChangeInsideAChangeRunsAtOnce() {
         val inner = QueueThread.run { QueueThread.run { Thread.currentThread().name } }
         assertEquals("backup-queue", inner)
+    }
+
+    /** Nobody reads what a posted change returns: one that fails must not stop the next. */
+    @Test
+    fun aPostedChangeThatFailsLeavesTheThreadGoing() {
+        QueueThread.post { throw IllegalStateException("a bug") }.get(5, TimeUnit.SECONDS)
+        assertEquals(1, QueueThread.run { 1 })
     }
 
     @Test
@@ -89,7 +100,10 @@ class QueueThreadTest {
             .get()
         // WorkManager starts it from the main thread, which a Robolectric test has to let run.
         RealQueue.await(app, "backup", "the run starts") { going.count == 0L }
-        val change = QueueThread.post { Scheduler.observe(app) }
+        val change =
+            Executors.newSingleThreadExecutor().submit<RunQueue.Observed> {
+                QueueThread.run { Scheduler.observe(app) }
+            }
         val queue = change.get(5, TimeUnit.SECONDS)
         assertTrue("$queue", queue.head!!.running)
         release.countDown()

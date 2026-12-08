@@ -32,6 +32,7 @@ class RealQueueTest {
     @After
     fun tearDown() {
         BackupWorker.run = Backup::run
+        RealQueue.stop()
     }
 
     private fun startRun() =

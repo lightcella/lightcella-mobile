@@ -49,7 +49,10 @@ class ObserveTest {
     }
 
     @After
-    fun tearDown() = Holding.release.countDown()
+    fun tearDown() {
+        Holding.release.countDown()
+        RealQueue.stop()
+    }
 
     private fun queue(
         name: String,
