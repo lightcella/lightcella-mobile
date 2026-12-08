@@ -110,7 +110,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          APK=$(ls lightcella-*.apk)
+          APK="lightcella-${GITHUB_REF_NAME#android-}.apk"
           {
             echo
             echo "APK SHA-256: \`$(sha256sum "$APK" | cut -d' ' -f1)\`"
