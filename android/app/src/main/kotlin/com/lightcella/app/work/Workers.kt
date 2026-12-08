@@ -136,13 +136,13 @@ class BackupWorker(
     }
 }
 
-/** While a run waits for the charger, reads the level again: see [com.lightcella.core.Battery.recheck]. */
+/** While a run waits for the charger, reads the level again: see [com.lightcella.core.RunQueue.step]. */
 class BatteryRecheckWorker(
     context: Context,
     params: WorkerParameters,
 ) : Worker(context, params) {
     override fun doWork(): Result {
-        Scheduler.recheck(applicationContext)
+        Scheduler.recheckFired(applicationContext)
         return Result.success()
     }
 }

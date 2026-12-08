@@ -492,8 +492,8 @@ object Scheduler {
     }
 
     /**
-     * Has the level read again in [Battery.RECHECK], for [Battery.recheck]. [ExistingWorkPolicy.KEEP] leaves one already
-     * queued as it is, so that runs queued often do not put it off; [BatteryRecheckWorker] queues the next behind itself.
+     * Has the level read again in [Battery.RECHECK] ([RunQueue.Event.RecheckFired]). [ExistingWorkPolicy.KEEP] leaves
+     * one already queued as it is, so that runs queued often do not put it off; a reading queues the next behind itself.
      */
     internal fun recheckBattery(
         context: Context,
@@ -511,40 +511,9 @@ object Scheduler {
                 ).await()
         }
 
-    /** The level read again while a run may wait for the charger: what [Battery.recheck] says, done. */
-    internal fun recheck(context: Context): Unit = QueueThread.run { recheckNow(context) }
-
-    private fun recheckNow(context: Context) {
-        val app = context.applicationContext as LightcellaApp
-        val backup = works(context, BACKUP)
-        val queue = observed(backup, works(context, BATTERY_RECHECK))
-        val head = queue.head
-        val run =
-            when {
-                head?.kind == RunQueue.Kind.FOR_CHARGER && !head.running -> {
-                    Battery.ChargerRun.QUEUED
-                }
-
-                // Behind a run going on, or the run itself, which reads the level as it goes.
-                head?.kind == RunQueue.Kind.FOR_CHARGER || RunQueue.Kind.FOR_CHARGER in queue.tail -> {
-                    Battery.ChargerRun.BEHIND_RUN
-                }
-
-                else -> {
-                    Battery.ChargerRun.NONE
-                }
-            }
-        when (Battery.recheck(run, belowMinimum(app), app.status.paused)) {
-            Battery.Recheck.Stop -> {}
-
-            Battery.Recheck.Again -> {
-                recheckBattery(context, ExistingWorkPolicy.APPEND_OR_REPLACE)
-            }
-
-            Battery.Recheck.Release -> {
-                release(app, headOf(backup)!!)
-            }
-        }
+    /** The battery recheck's first act: what a reading of the level does with a run that waits for the charger. */
+    internal fun recheckFired(context: Context) {
+        QueueThread.run { decide(context, read(context), RunQueue.Event.RecheckFired) }
     }
 
     /** The backup queue and the battery recheck, as they stand. */
@@ -579,15 +548,21 @@ object Scheduler {
         )
     }
 
-    /** What [event] does to the queue as [read]: decided in [RunQueue.step], then done, in order. */
+    /**
+     * What [event] does to the queue as [read]: decided in [RunQueue.step], then done, in order. When WorkManager's
+     * answer says the queue was not as read (a run started, or ended, meanwhile), it is read and decided again, once.
+     */
     private fun decide(
         context: Context,
         read: Read,
         event: RunQueue.Event,
+        again: Boolean = false,
     ): List<RunQueue.Effect> {
         val app = context.applicationContext as LightcellaApp
         val effects = RunQueue.step(read.observed, phone(app), event)
-        effects.forEach { act(app, read, it) }
+        for (effect in effects) {
+            if (!act(app, read, effect) && !again) return decide(context, read(context), event, again = true)
+        }
         return effects
     }
 
@@ -595,11 +570,12 @@ object Scheduler {
     @VisibleForTesting
     internal var unreachable: (String) -> Unit = { Log.e(TAG, "unreachable: $it") }
 
+    /** Does [effect]; false when WorkManager's answer says the queue was not as [read]. */
     private fun act(
         app: LightcellaApp,
         read: Read,
         effect: RunQueue.Effect,
-    ) {
+    ): Boolean {
         val work = WorkManager.getInstance(app)
         when (effect) {
             is RunQueue.Effect.Enqueue -> {
@@ -614,7 +590,7 @@ object Scheduler {
             }
 
             RunQueue.Effect.Release -> {
-                read.head?.let { release(app, it) }
+                return read.head?.let { release(app, it) } ?: false
             }
 
             RunQueue.Effect.CancelQueue -> {
@@ -653,6 +629,7 @@ object Scheduler {
                 unreachable(effect.reason)
             }
         }
+        return true
     }
 
     private fun policyOf(mode: RunQueue.Mode) =
@@ -664,18 +641,27 @@ object Scheduler {
     /**
      * [queued] without its tag and its need for the charger. Updated, not replaced: it may have started since it was
      * read, and replacing would stop it. An update keeps the time it was queued at, so the same delay keeps the time it
-     * had; on a run going, it applies to the run WorkManager makes again if it is stopped.
+     * had; on a run going, it applies to the run WorkManager makes again if it is stopped. False when it was not as
+     * read: waiting when read, it started or ended since.
      */
     private fun release(
         app: LightcellaApp,
         queued: WorkInfo,
-    ) {
+    ): Boolean {
         val delay = queued.initialDelayMillis.milliseconds
         val request = backupRequest(app.status, delay, manual = false, mustCharge = false).setId(queued.id)
-        try {
-            WorkManager.getInstance(app).updateWork(request.build()).get()
-        } catch (e: ExecutionException) {
-            Log.e(TAG, "WorkManager refused to update a run", e.cause)
+        val answer =
+            try {
+                WorkManager.getInstance(app).updateWork(request.build()).get()
+            } catch (e: ExecutionException) {
+                // It no longer exists.
+                Log.w(TAG, "the run to update is gone", e.cause)
+                return false
+            }
+        return when (answer) {
+            WorkManager.UpdateResult.APPLIED_IMMEDIATELY -> true
+            WorkManager.UpdateResult.APPLIED_FOR_NEXT_RUN -> queued.state == WorkInfo.State.RUNNING
+            WorkManager.UpdateResult.NOT_APPLIED -> false
         }
     }
 

@@ -64,20 +64,4 @@ class VideosAndBatteryTest {
         assertEquals(Battery.Band.OVER, Battery.band(10, charging = false, minimum = 0))
         assertEquals(Battery.Band.OVER, Battery.band(-1, charging = false, minimum = 30))
     }
-
-    @Test
-    fun aRecheckReleasesTheRunOnlyWhenTheBatteryNoLongerHoldsItBack() {
-        fun recheck(
-            run: Battery.ChargerRun,
-            holdsBack: Boolean,
-            paused: Boolean = false,
-        ) = Battery.recheck(run, holdsBack, paused)
-
-        assertEquals(Battery.Recheck.Release, recheck(Battery.ChargerRun.QUEUED, holdsBack = false))
-        assertEquals(Battery.Recheck.Again, recheck(Battery.ChargerRun.QUEUED, holdsBack = true))
-        // Behind a run going on, replacing it would stop that one.
-        assertEquals(Battery.Recheck.Again, recheck(Battery.ChargerRun.BEHIND_RUN, holdsBack = false))
-        assertEquals(Battery.Recheck.Stop, recheck(Battery.ChargerRun.NONE, holdsBack = false))
-        assertEquals(Battery.Recheck.Stop, recheck(Battery.ChargerRun.QUEUED, holdsBack = false, paused = true))
-    }
 }

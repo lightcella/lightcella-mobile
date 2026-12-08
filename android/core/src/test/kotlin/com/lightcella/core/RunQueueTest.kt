@@ -9,6 +9,7 @@ import com.lightcella.core.RunQueue.Effect.Ignored
 import com.lightcella.core.RunQueue.Effect.Proceed
 import com.lightcella.core.RunQueue.Effect.RecordBatteryStop
 import com.lightcella.core.RunQueue.Effect.Release
+import com.lightcella.core.RunQueue.Event.RecheckFired
 import com.lightcella.core.RunQueue.Event.RunEnded
 import com.lightcella.core.RunQueue.Event.StartCheck
 import com.lightcella.core.RunQueue.Head
@@ -247,5 +248,56 @@ class RunQueueTest {
         assertEquals(Kind.PLAIN, RunQueue.kindOf(held, phone(Band.OVER)))
         assertEquals(Kind.FOR_CHARGER, RunQueue.kindOf(plain, phone(Band.UNDER)))
         assertEquals(Kind.MANUAL, RunQueue.kindOf(held, phone(Band.UNDER, manual = Manual.IN_QUEUE)))
+    }
+
+    // A reading of the level.
+
+    private val reading = Recheck(pending = false, running = true)
+
+    private fun recheck(
+        head: Head?,
+        band: Band,
+        tail: List<Kind> = emptyList(),
+        recheck: Recheck = reading,
+        paused: Boolean = false,
+    ) = step(Observed(head, tail, recheck), phone(band, paused = paused), RecheckFired)
+
+    private val waitingForCharger = Head(Kind.FOR_CHARGER, running = false)
+
+    @Test
+    fun aRunWaitingForTheChargerGoesWithoutItOnceTheBatteryIsOverTheBand() {
+        assertEquals(listOf(Release), recheck(waitingForCharger, Band.OVER))
+    }
+
+    @Test
+    fun underOrInTheBandTheRunKeepsWaitingAndTheLevelIsReadAgainBehindThisReading() {
+        for (band in listOf(Band.UNDER, Band.WITHIN)) {
+            assertEquals(listOf(ArmRecheck(Mode.BEHIND_RUNNING)), recheck(waitingForCharger, band))
+        }
+        // One reading armed already, by a run queued meanwhile: not two.
+        assertEquals(emptyList<Effect>(), recheck(waitingForCharger, Band.UNDER, recheck = Recheck(true, true)))
+    }
+
+    /** Behind a run going on, it is not released: replacing that run would stop it, and it reads the level itself. */
+    @Test
+    fun behindARunGoingTheRunForTheChargerKeepsWaiting() {
+        for (band in Band.entries) {
+            assertEquals(
+                listOf(ArmRecheck(Mode.BEHIND_RUNNING)),
+                recheck(Head(Kind.PLAIN, running = true), band, tail = listOf(Kind.FOR_CHARGER)),
+            )
+        }
+    }
+
+    @Test
+    fun readingsStopOnceNothingWaitsForTheCharger() {
+        val none = listOf(Ignored("nothing waits for the charger"))
+        assertEquals(none, recheck(null, Band.UNDER))
+        assertEquals(none, recheck(Head(Kind.PLAIN, running = false), Band.UNDER))
+        assertEquals(none, recheck(Head(Kind.MANUAL, running = false), Band.UNDER))
+        assertEquals(none, recheck(Head(Kind.PLAIN, running = true), Band.UNDER))
+        // The run that waited started: it read the level itself.
+        assertEquals(none, recheck(Head(Kind.FOR_CHARGER, running = true), Band.UNDER))
+        assertEquals(listOf(Ignored("paused")), recheck(waitingForCharger, Band.OVER, paused = true))
     }
 }

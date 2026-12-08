@@ -48,41 +48,4 @@ object Battery {
             level < minimum + MARGIN -> Band.WITHIN
             else -> Band.OVER
         }
-
-    /** Where the run queued for the charger stands. */
-    enum class ChargerRun {
-        NONE,
-
-        /** Queued behind a run still going: replacing it would stop that one. */
-        BEHIND_RUN,
-
-        QUEUED,
-    }
-
-    /** What a reading of the level does with the run waiting for the charger. */
-    sealed interface Recheck {
-        /** Nothing waits for the charger any more: no more readings. */
-        data object Stop : Recheck
-
-        /** Read the level again in [RECHECK]. */
-        data object Again : Recheck
-
-        /** Let the run go without the charger, at the time it had. */
-        data object Release : Recheck
-    }
-
-    /**
-     * A reading of the level while [run] waits for the charger: nothing else says when the level rose without it
-     * (charged where the run could not go, then unplugged). [holdsBack]: the battery is under the minimum now.
-     */
-    fun recheck(
-        run: ChargerRun,
-        holdsBack: Boolean,
-        paused: Boolean,
-    ): Recheck =
-        when {
-            paused || run == ChargerRun.NONE -> Recheck.Stop
-            run == ChargerRun.BEHIND_RUN || holdsBack -> Recheck.Again
-            else -> Recheck.Release
-        }
 }

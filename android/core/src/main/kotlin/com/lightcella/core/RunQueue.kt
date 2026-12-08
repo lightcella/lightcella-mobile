@@ -102,6 +102,9 @@ object RunQueue {
             /** What [Scheduling.afterRun] wants after [outcome]. */
             val next: Want,
         ) : Event
+
+        /** The battery recheck's first act: the level read again while a run may wait for the charger. */
+        data object RecheckFired : Event
     }
 
     /** How a run is queued: in place of what is there, or behind the run going. */
@@ -168,6 +171,7 @@ object RunQueue {
         return when (event) {
             is Event.StartCheck -> startCheck(queue, phone, event)
             is Event.RunEnded -> runEnded(queue, phone, event)
+            Event.RecheckFired -> recheckFired(queue, phone)
         }
     }
 
@@ -178,6 +182,7 @@ object RunQueue {
     ): List<Effect> =
         when (event) {
             is Event.StartCheck, is Event.RunEnded -> listOf(Effect.Finish(result))
+            Event.RecheckFired -> emptyList()
         }
 
     private fun startCheck(
@@ -247,6 +252,39 @@ object RunQueue {
             // Stopped for the battery too late to matter: it ended as it would have.
             RunOutcome.DONE, RunOutcome.RETRY_LATER, RunOutcome.BUSY, RunOutcome.NEEDS_USER -> {
                 next(queue, phone, event.next)
+            }
+        }
+    }
+
+    /**
+     * A reading of the level while a run may wait for the charger: nothing else says when the level rose without it
+     * (charged where the run could not go, then unplugged). The next reading is queued behind this one.
+     */
+    private fun recheckFired(
+        queue: Observed,
+        phone: Phone,
+    ): List<Effect> {
+        val head = queue.head ?: return listOf(Effect.Ignored("nothing waits for the charger"))
+        if (head.running) {
+            // Behind a run going on, which reads the level as it goes; replacing it would stop that one.
+            return if (Kind.FOR_CHARGER in queue.tail) {
+                recheckFor(Kind.FOR_CHARGER, queue)
+            } else {
+                listOf(Effect.Ignored("nothing waits for the charger"))
+            }
+        }
+        return when (head.kind) {
+            Kind.PLAIN, Kind.MANUAL -> {
+                listOf(Effect.Ignored("nothing waits for the charger"))
+            }
+
+            Kind.FOR_CHARGER -> {
+                when (phone.band) {
+                    // It goes without the charger, at the time it had.
+                    Battery.Band.OVER -> listOf(Effect.Release)
+
+                    Battery.Band.UNDER, Battery.Band.WITHIN -> recheckFor(Kind.FOR_CHARGER, queue)
+                }
             }
         }
     }

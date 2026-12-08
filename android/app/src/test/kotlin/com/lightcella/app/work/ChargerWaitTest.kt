@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.BatteryManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -151,5 +152,29 @@ class ChargerWaitTest {
         assertFalse(Scheduler.FOR_CHARGER in queued().tags)
         val delay = queued().initialDelayMillis
         assertTrue(delay in TimeUnit.MINUTES.toMillis(59)..TimeUnit.MINUTES.toMillis(60))
+    }
+
+    /** The run it read for is gone (a settings change, a Back up now): the reading ends, and so do the next ones. */
+    @Test
+    fun aReadingWithNothingWaitingEndsTheReadings() {
+        battery(50)
+        runToItsEnd()
+        WorkManager
+            .getInstance(app)
+            .cancelUniqueWork("backup")
+            .result
+            .get()
+        WorkManager
+            .getInstance(app)
+            .cancelUniqueWork("battery-recheck")
+            .result
+            .get()
+        val reading = TestWorkerBuilder<BatteryRecheckWorker>(app, executor).build().doWork()
+        assertEquals(
+            androidx.work.ListenableWorker.Result
+                .success(),
+            reading,
+        )
+        assertEquals(0, waiting("battery-recheck").size)
     }
 }
