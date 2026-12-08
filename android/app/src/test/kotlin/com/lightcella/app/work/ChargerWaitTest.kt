@@ -22,6 +22,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -176,5 +177,56 @@ class ChargerWaitTest {
             reading,
         )
         assertEquals(0, waiting("battery-recheck").size)
+    }
+
+    /** A photo while a run waits for the charger: the run that replaces it waits too, with one reading of the level. */
+    @Test
+    fun aRunWaitingForTheChargerReplacedByAPhotoStillWaits() {
+        battery(50)
+        runToItsEnd()
+        val before = queued().id
+        Scheduler.backupSoon(app, unscanned = true)
+        assertTrue(queued().id != before)
+        assertTrue(Scheduler.FOR_CHARGER in queued().tags)
+        assertTrue(queued().constraints.requiresCharging())
+        assertEquals(1, waiting("battery-recheck").size)
+    }
+
+    /** A plain run queued over the minimum and kept as it is under it: nothing reads the level for it (F9). */
+    @Test
+    fun aKeptPlainRunHasNoReadingOfTheLevel() {
+        battery(95)
+        BackupWorker.run = { _, _, _ -> RunOutcome.RETRY_LATER }
+        runToItsEnd()
+        battery(50)
+        Scheduler.schedule(app, ExistingWorkPolicy.KEEP)
+        assertFalse(Scheduler.FOR_CHARGER in queued().tags)
+        assertEquals(0, waiting("battery-recheck").size)
+    }
+
+    /** A photo while a run goes, before it holds the lock: it is told to look again, not replaced. */
+    @Test
+    fun aPhotoWhileARunGoesDoesNotStopIt() {
+        battery(95)
+        val going = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        BackupWorker.run = { _, _, _ ->
+            going.countDown()
+            release.await(10, TimeUnit.SECONDS)
+            RunOutcome.DONE
+        }
+        val request = OneTimeWorkRequestBuilder<BackupWorker>().build()
+        WorkManager
+            .getInstance(app)
+            .enqueueUniqueWork("backup", ExistingWorkPolicy.REPLACE, request)
+            .result
+            .get()
+        RealQueue.await(app, "backup", "the run goes") { going.count == 0L }
+        Scheduler.backupSoon(app, unscanned = true)
+        assertTrue(app.status.changedDuringRun)
+        assertEquals(WorkInfo.State.RUNNING, queued().state)
+        assertEquals(request.id, queued().id)
+        release.countDown()
+        RealQueue.await(app, "backup", "the run ended") { works -> works.none { it.state == WorkInfo.State.RUNNING } }
     }
 }

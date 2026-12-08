@@ -12,6 +12,7 @@ import com.lightcella.core.RunQueue.Effect.Release
 import com.lightcella.core.RunQueue.Event.RecheckFired
 import com.lightcella.core.RunQueue.Event.RunEnded
 import com.lightcella.core.RunQueue.Event.StartCheck
+import com.lightcella.core.RunQueue.Event.Wanted
 import com.lightcella.core.RunQueue.Head
 import com.lightcella.core.RunQueue.Kind
 import com.lightcella.core.RunQueue.Manual
@@ -299,5 +300,79 @@ class RunQueueTest {
         // The run that waited started: it read the level itself.
         assertEquals(none, recheck(Head(Kind.FOR_CHARGER, running = true), Band.UNDER))
         assertEquals(listOf(Ignored("paused")), recheck(waitingForCharger, Band.OVER, paused = true))
+    }
+
+    // A run wanted for what the store has.
+
+    private fun wanted(
+        head: Head?,
+        want: Want,
+        keep: Boolean = false,
+        band: Band = Band.OVER,
+        runActive: Boolean = false,
+        recheck: Recheck = Recheck.NONE,
+    ) = step(
+        Observed(head, emptyList(), recheck),
+        Phone(setUp = true, paused = false, band, Manual.NONE, runActive),
+        Wanted(want, keep),
+    )
+
+    private val soon = Want.RunIn(5.minutes)
+
+    @Test
+    fun aRunIsQueuedInPlaceOfTheOneWaiting() {
+        for (head in listOf(null, Head(Kind.PLAIN, running = false))) {
+            assertEquals(listOf(Enqueue(Kind.PLAIN, 5.minutes, Mode.REPLACE)), wanted(head, soon))
+        }
+    }
+
+    /** A photo while a run waits for the charger: the new one waits too, and the level is read once, not twice. */
+    @Test
+    fun aRunWaitingForTheChargerIsReplacedByOneThatWaitsToo() {
+        val armed = Recheck(pending = true, running = false)
+        for (band in listOf(Band.UNDER, Band.WITHIN)) {
+            assertEquals(
+                listOf(Enqueue(Kind.FOR_CHARGER, 5.minutes, Mode.REPLACE)),
+                wanted(waitingForCharger, soon, band = band, recheck = armed),
+            )
+        }
+        assertEquals(
+            listOf(Enqueue(Kind.FOR_CHARGER, 5.minutes, Mode.REPLACE), ArmRecheck(Mode.REPLACE)),
+            wanted(null, soon, band = Band.UNDER),
+        )
+    }
+
+    /** A queued run that stays needs nothing more: no reading of the level for a plain run (F9). */
+    @Test
+    fun aKeptRunStaysAsItIs() {
+        for (kind in Kind.entries) {
+            assertEquals(
+                listOf(Ignored("a queued run stays")),
+                wanted(Head(kind, running = false), soon, keep = true, band = Band.UNDER),
+            )
+        }
+        assertEquals(
+            listOf(Enqueue(Kind.FOR_CHARGER, 5.minutes, Mode.REPLACE), ArmRecheck(Mode.REPLACE)),
+            wanted(null, soon, keep = true, band = Band.UNDER),
+        )
+    }
+
+    /** A run going scanned before the change: it looks again when it ends, and is not replaced, which would stop it. */
+    @Test
+    fun aRunGoingIsToldToLookAgainNotReplaced() {
+        val going = Head(Kind.PLAIN, running = true)
+        assertEquals(listOf(Effect.NoteChanged), wanted(going, soon))
+        assertEquals(listOf(Effect.NoteChanged), wanted(null, soon, runActive = true))
+        assertEquals(listOf(Effect.NoteChanged), wanted(going, Want.Nothing(drop = true)))
+        assertEquals(listOf(Ignored("a run is going")), wanted(going, soon, keep = true))
+    }
+
+    @Test
+    fun aRunWithNothingToSendIsDroppedUnlessKeptForAReason() {
+        val queued = Head(Kind.PLAIN, running = false)
+        assertEquals(listOf(Effect.CancelQueue), wanted(queued, Want.Nothing(drop = true)))
+        assertEquals(listOf(Effect.CancelQueue), wanted(waitingForCharger, Want.Nothing(drop = true)))
+        assertEquals(listOf(Ignored("kept for a reason")), wanted(queued, Want.Nothing(drop = false)))
+        assertEquals(listOf(Ignored("nothing queued")), wanted(null, Want.Nothing(drop = true)))
     }
 }

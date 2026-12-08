@@ -85,6 +85,15 @@ object RunQueue {
 
     sealed interface Event {
         /**
+         * The store wants a run: a photo changed, a rule changed, the wait changed, a scan, the weekly job. [keep]: a
+         * run already queued stays, whatever its time.
+         */
+        data class Wanted(
+            val want: Want,
+            val keep: Boolean,
+        ) : Event
+
+        /**
          * A worker's first act. [origin]: the kind it was queued as. [current]: it is still the running head of the
          * queue, and not stopped.
          */
@@ -169,6 +178,7 @@ object RunQueue {
         if (!phone.setUp) return listOf(Effect.Ignored("not set up")) + finishOf(event, Result.SUCCESS)
         if (phone.paused) return listOf(Effect.Ignored("paused")) + finishOf(event, Result.SUCCESS)
         return when (event) {
+            is Event.Wanted -> wanted(queue, phone, event)
             is Event.StartCheck -> startCheck(queue, phone, event)
             is Event.RunEnded -> runEnded(queue, phone, event)
             Event.RecheckFired -> recheckFired(queue, phone)
@@ -182,8 +192,45 @@ object RunQueue {
     ): List<Effect> =
         when (event) {
             is Event.StartCheck, is Event.RunEnded -> listOf(Effect.Finish(result))
-            Event.RecheckFired -> emptyList()
+            is Event.Wanted, Event.RecheckFired -> emptyList()
         }
+
+    private fun wanted(
+        queue: Observed,
+        phone: Phone,
+        event: Event.Wanted,
+    ): List<Effect> {
+        // A run going (in the queue, or Back up now's job) scanned before the change: it looks again when it ends,
+        // rather than be replaced, which would stop it.
+        if (queue.head?.running == true || phone.runActive) {
+            return listOf(if (event.keep) Effect.Ignored("a run is going") else Effect.NoteChanged)
+        }
+        val head = queue.head
+        return when (val want = event.want) {
+            is Want.RunIn -> {
+                if (head != null && event.keep) {
+                    listOf(Effect.Ignored("a queued run stays"))
+                } else {
+                    // In place of the one waiting: one held back in the band stays held, as the new one stands for it.
+                    val kind = kindOf(queue, phone)
+                    listOf(Effect.Enqueue(kind, want.delay, Mode.REPLACE)) + recheckFor(kind, queue)
+                }
+            }
+
+            is Want.Nothing -> {
+                if (head == null) {
+                    listOf(Effect.Ignored("nothing queued"))
+                } else if (!want.drop) {
+                    listOf(Effect.Ignored("kept for a reason"))
+                } else {
+                    when (head.kind) {
+                        Kind.PLAIN, Kind.FOR_CHARGER -> listOf(Effect.CancelQueue)
+                        Kind.MANUAL -> listOf(Effect.Unreachable("a Back up now waiting is a reason to keep it"))
+                    }
+                }
+            }
+        }
+    }
 
     private fun startCheck(
         queue: Observed,

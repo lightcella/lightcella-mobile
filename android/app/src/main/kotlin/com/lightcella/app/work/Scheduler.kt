@@ -125,18 +125,8 @@ object Scheduler {
         unscanned: Boolean = false,
     ): Unit =
         QueueThread.run {
-            if ((context.applicationContext as LightcellaApp).status.paused) return@run
-            if (Backup.active.value) {
-                (context.applicationContext as LightcellaApp).status.changedDuringRun = true
-                // A run that ended meanwhile has looked at the flag already: queue one instead.
-                if (Backup.active.value) return@run
-            }
             if (unscanned) {
-                enqueueBackup(
-                    context,
-                    delay = Duration.ZERO,
-                    ExistingWorkPolicy.REPLACE,
-                )
+                decide(context, read(context), RunQueue.Event.Wanted(RunQueue.Want.RunIn(Duration.ZERO), keep = false))
             } else {
                 schedule(context, ExistingWorkPolicy.REPLACE)
             }
@@ -152,20 +142,15 @@ object Scheduler {
     ): Unit =
         QueueThread.run {
             val app = context.applicationContext as LightcellaApp
-            if (app.status.paused) return@run
-            // Replacing would stop the run going; it is told to look again when it ends instead.
-            if (policy == ExistingWorkPolicy.REPLACE && Backup.active.value) {
-                app.status.changedDuringRun = true
-                return@run
-            }
+            val keep = policy == ExistingWorkPolicy.KEEP
             val plan =
-                scheduling(app).now(
-                    System.currentTimeMillis() / 1000,
-                    app.status.retryDueAt,
-                    keep = policy == ExistingWorkPolicy.KEEP,
-                    reason = keepsARun(app),
-                )
-            apply(context, plan, policy)
+                scheduling(
+                    app,
+                ).now(System.currentTimeMillis() / 1000, app.status.retryDueAt, keep, keepsARun(app))
+            val want = plan.runIn?.let { RunQueue.Want.RunIn(it) } ?: RunQueue.Want.Nothing(drop = plan.cancel)
+            val effects = decide(context, read(context), RunQueue.Event.Wanted(want, keep))
+            // Owed only by the run it queued.
+            if (effects.any { it is RunQueue.Effect.Enqueue }) plan.retryDueAt?.let { app.status.retryDueAt = it }
         }
 
     /** Stores what [plan] says is owed, then queues its run or drops the one queued. */
