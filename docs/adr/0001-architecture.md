@@ -190,6 +190,34 @@ server whether it can pair; it tries.
   re-arms the trigger at boot, but some phones (Xiaomi, Huawei, Oppo, Vivo) block that unless autostart is allowed.
 - Constraints: unmetered network unless *Use mobile data* is on; battery not low, except for *Back up now*; an
   *Only while charging* setting, off by default.
+- A *Minimum battery* setting, off by default (15–90 %), which *Back up now* ignores. WorkManager has no constraint
+  for a level, so a run queued while the battery is under it, or that finds it under it when it starts or while it
+  goes, is queued again for the charger, the one thing WorkManager can wait for that raises it. Android may call the
+  phone charging where the battery does not (a charge limit under the minimum, a port too weak to charge): a run
+  queued for the charger that still finds the battery under the minimum queues the next 30 minutes later, not at
+  once. While a run waits for the charger the level is read every 30 minutes, so that one charged elsewhere and then
+  unplugged goes without it, at the time it had. The decisions are in `core` (`Battery`); `Scheduler` applies them.
+
+  ```mermaid
+  stateDiagram-v2
+      state queue <<choice>>
+      state start <<choice>>
+      [*] --> queue: a photo changed, or files are waiting
+      queue --> Queued: battery at or over the minimum
+      queue --> ForCharger: under it, not charging
+      Queued --> start: constraints hold
+      ForCharger --> start: Android says charging
+      ForCharger --> ForCharger: read every 30 min, still under
+      ForCharger --> Queued: read every 30 min, back over (keeps its time)
+      start --> ForCharger: under the minimum (after 30 min if it came from ForCharger)
+      start --> Running: otherwise, or Back up now
+      Running --> ForCharger: falls under the minimum (stop reason "battery")
+      Running --> Queued: stopped by Android (its retry, its reason)
+      Running --> queue: ended with files left (hourly, or when a photo has waited)
+      Running --> [*]: ended with nothing left
+      Queued --> [*]: paused, or nothing left to send
+      ForCharger --> [*]: paused, or nothing left to send
+  ```
 - *Back up now* and the first backup after connecting run as a user-initiated data transfer job on Android 14+
   (`JobScheduler`, its own progress notification). Below Android 14 they start a normal run at once.
 - A run's HTTP client is bound to the network the run was started for (Android 9+).
