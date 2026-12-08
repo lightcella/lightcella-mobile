@@ -23,8 +23,11 @@ interface BackupStore {
 
     fun find(mediaId: Long): BackupRecord?
 
-    /** Every record, by media id. */
-    fun all(): Map<Long, BackupRecord>
+    /** Up to [limit] records with a media id above [after], by media id. */
+    fun records(
+        after: Long,
+        limit: Int,
+    ): List<BackupRecord>
 
     /**
      * Stores [items] under the rules as they are then, replacing the records they have, drops the records of [gone],

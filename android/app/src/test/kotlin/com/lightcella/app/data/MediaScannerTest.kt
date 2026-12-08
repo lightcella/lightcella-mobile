@@ -115,6 +115,81 @@ class MediaScannerTest {
     }
 
     @Test
+    fun aPageIsTheFirstItemsAfterAnIdOfAllTheVolumesTogether() {
+        mount(primary = true, uuid = null)
+        mount(primary = false, uuid = "1A2B-3C4D")
+        val phone = MediaStore.VOLUME_EXTERNAL_PRIMARY
+        // Ids as MediaStore gives them: apart across volumes, and interleaved in time.
+        listOf(1L, 2L, 5L, 6L, 9L, 10L, 11L).forEach { item(phone, it) }
+        listOf(3L, 4L, 7L, 8L).forEach { item("1a2b-3c4d", it) }
+        val scanner = MediaScanner(app)
+        assertEquals((1L..5L).toList(), scanner.scanPage(0, 0, 5).map { it.mediaId })
+        assertEquals(listOf(6L, 7L, 8L), scanner.scanPage(0, 5, 3).map { it.mediaId })
+        assertEquals(listOf(phone, "1a2b-3c4d", "1a2b-3c4d"), scanner.scanPage(0, 5, 3).map { it.volume })
+        assertEquals(listOf(11L), scanner.scanPage(0, 10, 5).map { it.mediaId })
+        assertEquals(emptyList<Long>(), scanner.scanPage(0, 11, 5).map { it.mediaId })
+        // Walked a page at a time, every item once and in order.
+        val walked = mutableListOf<Long>()
+        while (true) {
+            val page = scanner.scanPage(0, walked.lastOrNull() ?: 0, 3)
+            if (page.isEmpty()) break
+            assertTrue(page.size <= 3)
+            walked += page.map { it.mediaId }
+        }
+        assertEquals((1L..11L).toList(), walked)
+    }
+
+    @Test
+    fun aPageOnlyHasWhatChangedSince() {
+        mount(primary = true, uuid = null)
+        (1L..6L).forEach { item(MediaStore.VOLUME_EXTERNAL_PRIMARY, it, generation = it * 10) }
+        assertEquals(listOf(4L, 5L), MediaScanner(app).scanPage(30, 3, 2).map { it.mediaId })
+    }
+
+    @Test
+    fun scanningWalksSeveralPagesOfSeveralVolumes() {
+        mount(primary = true, uuid = null)
+        mount(primary = false, uuid = "1A2B-3C4D")
+        // More than the pages of a scan hold; ids alternate between the volumes.
+        (1L..2300L).forEach { item(if (it % 2 == 0L) MediaStore.VOLUME_EXTERNAL_PRIMARY else "1a2b-3c4d", it) }
+        val found = MediaScanner(app).scan(0)
+        assertEquals((1L..2300L).toList(), found.map { it.mediaId })
+    }
+
+    @Test
+    fun aPageOfRowsLeftOutIsNotTheEndOfTheIndex() {
+        mount(primary = true, uuid = null)
+        // More nameless rows than a page holds, then photos.
+        (1L..2500L).forEach { item(MediaStore.VOLUME_EXTERNAL_PRIMARY, it, name = null) }
+        (2501L..2503L).forEach { item(MediaStore.VOLUME_EXTERNAL_PRIMARY, it) }
+        val scanner = MediaScanner(app)
+        assertEquals(listOf(2501L, 2502L, 2503L), scanner.scanPage(0, 0, 1000).map { it.mediaId })
+        assertEquals(listOf(2501L, 2502L, 2503L), scanner.scan(0).map { it.mediaId })
+    }
+
+    @Test
+    fun aPageListsOnlyTheVolumesItIsGiven() {
+        mount(primary = true, uuid = null)
+        mount(primary = false, uuid = "1A2B-3C4D")
+        item(MediaStore.VOLUME_EXTERNAL_PRIMARY, 1)
+        item("1a2b-3c4d", 2)
+        val scanner = MediaScanner(app)
+        assertEquals(listOf(1L, 2L), scanner.scanPage(0, 0, 10).map { it.mediaId })
+        assertEquals(
+            listOf(1L),
+            scanner.scanPage(0, 0, 10, setOf(MediaStore.VOLUME_EXTERNAL_PRIMARY)).map { it.mediaId },
+        )
+    }
+
+    @Test
+    fun aVolumeThatWentAwayBeforeItsGenerationWasReadIsAFailedListing() {
+        mount(primary = true, uuid = null)
+        item(MediaStore.VOLUME_EXTERNAL_PRIMARY, 1)
+        index.generationFailure = IllegalArgumentException("Volume not found")
+        assertThrows(IOException::class.java) { MediaScanner(app).sync(BackupDatabase(app), now) }
+    }
+
+    @Test
     fun whenItWasTakenOrElseAdded() {
         mount(primary = true, uuid = null)
         item(MediaStore.VOLUME_EXTERNAL_PRIMARY, 1, taken = 1_600_000_000_123)

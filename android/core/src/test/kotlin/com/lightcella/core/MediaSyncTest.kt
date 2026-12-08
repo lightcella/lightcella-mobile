@@ -41,11 +41,49 @@ class MediaSyncTest {
         generations: Boolean = true,
     ): Long? {
         var asked: Long? = null
-        MediaSync(store, index, generations, now).sync(mounted) { since ->
+        MediaSync(store, index, generations, now).sync(mounted) { since, after, limit ->
             asked = since
-            items.filter { it.generation > since }
+            items.filter { it.generation > since && it.mediaId > after }.sortedBy { it.mediaId }.take(limit)
         }
         return asked
+    }
+
+    @Test
+    fun theNextListingGoesOnFromWhereTheGenerationsStoodAtTheStart() {
+        // The generations stood at 99 when the listing began, and item 2 is newer (101). The position stays at 99, so
+        // a change made after the start, such as one behind the cursor at 100, is found by the next listing.
+        val items = listOf(item(1, generation = 10), item(2, generation = 101))
+        MediaSync(store, "v1", true, 100_000).sync(mounted, startGeneration = 99) { since, after, limit ->
+            items.filter { it.generation > since && it.mediaId > after }.sortedBy { it.mediaId }.take(limit)
+        }
+        assertEquals(99L, store.scanPosition()!!.generation)
+        assertEquals(99L, sync(now = 100_100))
+    }
+
+    @Test
+    fun withoutGenerationsTheNextListingGoesOnFromTheClockAtTheStart() {
+        // A photo copied with an old date, added after page one was read, and a newer one on page two.
+        val items = listOf(item(1, generation = 90_000), item(2, generation = 100_050))
+        MediaSync(store, "v1", false, 100_000).sync(mounted, startGeneration = 100_000) { since, after, limit ->
+            items.filter { it.generation > since && it.mediaId > after }.sortedBy { it.mediaId }.take(limit)
+        }
+        assertEquals(100_000L, store.scanPosition()!!.generation)
+    }
+
+    @Test
+    fun aClockSetBackDoesNotLeaveThePositionAheadOfIt() {
+        val items = listOf(item(1, generation = 50_000))
+
+        fun listing(
+            now: Long,
+            start: Long,
+        ) = MediaSync(store, "v1", false, now).sync(mounted, startGeneration = start) { since, after, limit ->
+            items.filter { it.generation > since && it.mediaId > after }.take(limit)
+        }
+        // The clock was a day ahead at the first listing, then set right.
+        listing(now = 100_000, start = 186_400)
+        listing(now = 100_100, start = 100_100)
+        assertEquals(100_100L, store.scanPosition()!!.generation)
     }
 
     private fun hashed(id: Long) =
@@ -174,6 +212,21 @@ class MediaSyncTest {
         assertNull(store.find(1)!!.pick)
         assertEquals(100_000L + 24 * 3600 + 1, store.find(1)!!.firstSeenAt)
         assertEquals(BackupState.PENDING, store.find(1)!!.state)
+    }
+
+    /** More records than one batch: the merge of the index and the store must hold across the batches. */
+    @Test
+    fun aFullListingOfMoreThanOneBatchKeepsDropsAndAdds() {
+        val first = (1L..1200L).map { item(it) }
+        sync(*first.toTypedArray())
+        store.setPick(listOf(1, 600, 1200), Pick.NEVER)
+        val second = first.filter { it.mediaId !in setOf(3L, 501L, 1000L) } + item(1300)
+        sync(*second.toTypedArray(), now = 100_000 + 24 * 3600 + 1)
+        assertEquals(1198, store.records.size)
+        assertNull(store.find(501))
+        assertNotNull(store.find(1300))
+        assertEquals(Pick.NEVER, store.find(600)!!.pick)
+        assertEquals(100_000L, store.find(1200)!!.firstSeenAt)
     }
 
     @Test

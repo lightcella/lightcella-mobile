@@ -46,9 +46,33 @@ class MediaScanner(
         nowSeconds: Long,
     ) {
         val sync = MediaSync(store, indexVersion(), generations, nowSeconds)
-        sync.sync(mountedVolumes(), ::scan)
+        // The same volumes for the whole listing: what is dropped as gone is judged by them.
+        val volumes = mountedVolumes()
+        sync.sync(
+            volumes,
+            startGeneration(volumes, nowSeconds),
+        ) { since, after, limit -> scanPage(since, after, limit, volumes) }
         sync.forgetGone(this)
     }
+
+    /**
+     * Where the generations stood before the listing began: items changed while it goes on come above it, so the next
+     * listing sees them even when a later page holds a newer one. Below Android 11, which has none, the clock then.
+     */
+    private fun startGeneration(
+        volumes: Set<String>,
+        nowSeconds: Long,
+    ): Long =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // A volume that went away since it was listed is a listing that failed, as when its query does.
+            try {
+                volumes.maxOfOrNull { MediaStore.getGeneration(context, it) } ?: 0
+            } catch (e: RuntimeException) {
+                throw IOException("MediaStore did not give its generation: $e", e)
+            }
+        } else {
+            nowSeconds
+        }
 
     /** Below Android 10, the phone's own storage and the SD cards in, named as [legacyVolume] names them. */
     fun mountedVolumes(): Set<String> =
@@ -66,20 +90,69 @@ class MediaScanner(
 
     /**
      * The items whose generation is above [changedSince]: all of them for 0. Without [generations], the items added or
-     * modified in that second or after, with the modification date as their generation.
+     * modified in that second or after, with the modification date as their generation. All of them at once: for
+     * what may be large, walk it with [scanPage].
      */
-    fun scan(changedSince: Long): List<ScannedMedia> =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            mountedVolumes().flatMap { scanVolume(it, changedSince) }
-        } else {
-            // One index for every volume.
-            scanVolume(LEGACY_VOLUME, changedSince)
+    fun scan(changedSince: Long): List<ScannedMedia> {
+        val volumes = mountedVolumes()
+        val found = mutableListOf<ScannedMedia>()
+        while (true) {
+            val page = scanPage(changedSince, found.lastOrNull()?.mediaId ?: 0, PAGE, volumes)
+            if (page.isEmpty()) return found
+            found += page
         }
+    }
 
+    /**
+     * The first [limit] items of [scan] with a media id above [afterId], by media id. The volumes are paged together,
+     * which takes media ids to be unique across them: an id held on two volumes is skipped at a page boundary. The
+     * database makes the same assumption, with the media id as the key of a record.
+     */
+    fun scanPage(
+        changedSince: Long,
+        afterId: Long,
+        limit: Int,
+        volumes: Set<String> = mountedVolumes(),
+    ): List<ScannedMedia> {
+        // One index for every volume below Android 10.
+        val listed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) volumes else setOf(LEGACY_VOLUME)
+        // The first [limit] of the volumes together are among the first [limit] of each.
+        val found = listed.flatMap { scanVolume(it, changedSince, afterId, limit) }
+        return found.sortedBy { it.mediaId }.take(limit)
+    }
+
+    /** The first [limit] items of [volume] above [afterId]; an empty list only at the end of the index. */
     private fun scanVolume(
         volume: String,
         changedSince: Long,
+        afterId: Long,
+        limit: Int,
     ): List<ScannedMedia> {
+        val items = ArrayList<ScannedMedia>()
+        var after = afterId
+        // Rows that are left out (no name) do not end the listing: a page that was all of them is followed by the next.
+        while (items.size < limit) {
+            val rows = readRows(volume, changedSince, after, limit)
+            items += rows.items
+            if (rows.read < limit) break
+            after = rows.lastId
+        }
+        return items.take(limit)
+    }
+
+    /** What one query of up to [limit] rows gave: the [items] kept, how many rows were [read], and the last row's id. */
+    private class Rows(
+        val items: List<ScannedMedia>,
+        val read: Int,
+        val lastId: Long,
+    )
+
+    private fun readRows(
+        volume: String,
+        changedSince: Long,
+        afterId: Long,
+        limit: Int,
+    ): Rows {
         val generation = if (generations) "generation_modified" else MediaStore.MediaColumns.DATE_MODIFIED
         val columns =
             arrayOf(
@@ -113,7 +186,8 @@ class MediaScanner(
             } else {
                 "($generation >= ? OR ${MediaStore.MediaColumns.DATE_ADDED} >= ?)"
             }
-        val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?) AND $changed"
+        val selection =
+            "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?) AND $changed AND ${MediaStore.MediaColumns._ID} > ?"
         val args =
             arrayOf(
                 MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE
@@ -121,8 +195,10 @@ class MediaScanner(
                 MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
                     .toString(),
                 changedSince.toString(),
-            ) + if (generations) emptyArray() else arrayOf(changedSince.toString())
+            ) + (if (generations) emptyArray() else arrayOf(changedSince.toString())) + afterId.toString()
         val items = mutableListOf<ScannedMedia>()
+        var read = 0
+        var lastId = afterId
         val now = System.currentTimeMillis() / 1000
         val uri = MediaStore.Files.getContentUri(volume)
         val cursor =
@@ -132,15 +208,24 @@ class MediaScanner(
                         putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
                         putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
                         putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+                        putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.MediaColumns._ID))
+                        putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_ASCENDING)
+                        putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
                     }
                 context.contentResolver.query(uri, columns, query, null)
             } else {
-                context.contentResolver.query(uri, columns, selection, args, null)
+                // No LIMIT in the sort order: Android 10+ providers refuse one there. The rows read are capped below,
+                // but the provider still counts the rows after them, so a full listing here takes longer than the
+                // number of pages alone says (not measured).
+                context.contentResolver.query(uri, columns, selection, args, MediaStore.MediaColumns._ID)
             }
         // Not an empty listing: a full one would take every record of the volume for deleted.
         if (cursor == null) throw IOException("MediaStore did not answer for $volume")
         cursor.use { c ->
-            while (c.moveToNext()) {
+            // Whatever the provider does with the limit, no more than that are read.
+            while (read < limit && c.moveToNext()) {
+                read++
+                lastId = c.getLong(0)
                 val name = c.getString(1) ?: continue
                 val path = c.getString(10)
                 val modified = c.getLong(3)
@@ -163,7 +248,7 @@ class MediaScanner(
                     )
             }
         }
-        return items
+        return Rows(items, read, lastId)
     }
 
     override fun open(media: ScannedMedia): InputStream {
@@ -212,6 +297,8 @@ class MediaScanner(
     private fun uriOf(media: ScannedMedia): Uri = uriOf(media.volume, media.video, media.mediaId)
 
     companion object {
+        private const val PAGE = 1000
+
         /** Whether the original bytes can be read, location included; always below Android 10, which has no such permission. */
         fun canReadLocation(context: Context): Boolean =
             Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||

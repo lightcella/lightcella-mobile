@@ -27,7 +27,10 @@ class MemoryStore : BackupStore {
         return Pending(pending.size, pending.count { it.isReady(readyAt) }, first)
     }
 
-    override fun all(): Map<Long, BackupRecord> = HashMap(records)
+    override fun records(
+        after: Long,
+        limit: Int,
+    ) = records.tailMap(after + 1).values.take(limit)
 
     override fun saveScan(
         items: List<BackupRecord>,
