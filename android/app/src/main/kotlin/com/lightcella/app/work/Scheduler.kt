@@ -25,13 +25,12 @@ import com.lightcella.app.LightcellaApp
 import com.lightcella.app.WaitingFor
 import com.lightcella.app.data.Status
 import com.lightcella.app.data.StopReason
+import com.lightcella.core.Battery
 import com.lightcella.core.Plan
 import com.lightcella.core.RunOutcome
 import com.lightcella.core.Scheduling
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 
@@ -41,7 +40,7 @@ import kotlin.time.toJavaDuration
  * - a photo waits the wait before backing up before it is sent: a run is queued for when the first of those waiting has waited enough;
  * - while files that may be sent are waiting, a backup follows an hour after the last one;
  * - [KeepAliveWorker] runs weekly, re-arms the trigger and records that the app may still run;
- * - while a run waits for the charger, [BatteryRecheckWorker] reads the level again every [RECHECK].
+ * - while a run waits for the charger, [BatteryRecheckWorker] reads the level again every [Battery.RECHECK].
  *
  * All backups go through one unique WorkManager queue, except *Back up now* on Android 14+ (a user-initiated job);
  * [Backup] lets one run at a time go.
@@ -54,9 +53,6 @@ object Scheduler {
 
     /** The tag of a run queued for the charger because the battery was under the user's minimum. */
     internal const val FOR_CHARGER = "for-charger"
-
-    /** How often a run waiting for the charger has the level read again, and how long one queued again for it waits. */
-    internal val RECHECK = 30.minutes
 
     internal const val JOB_ID = 1
 
@@ -392,23 +388,25 @@ object Scheduler {
     }
 
     /**
-     * Queues the run again for when the phone charges, behind the one that found the battery too low. [again] when that
-     * one was already waiting for the charger: Android then called the phone charging where the battery did not (a
-     * charge limit under the minimum, a port too weak to charge), and would start the next at once, over and over.
+     * Queues the run again for when the phone charges, behind the one that found the battery too low, which was itself
+     * queued for the charger when [forCharger]: see [Battery.chargerRunIn].
      */
     internal fun waitForCharger(
         context: Context,
-        again: Boolean,
+        forCharger: Boolean,
     ) {
         val status = (context.applicationContext as LightcellaApp).status
         if (status.paused) return
-        val delay = if (again) RECHECK else Duration.ZERO
-        enqueueBackup(context, delay, ExistingWorkPolicy.APPEND_OR_REPLACE, mustCharge = true)
+        enqueueBackup(
+            context,
+            Battery.chargerRunIn(forCharger),
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            mustCharge = true,
+        )
     }
 
     /**
-     * Has the level read again in [RECHECK]: a run waits for the charger, and nothing else says when the level rose
-     * without it (charged where the run could not go, then unplugged). [ExistingWorkPolicy.KEEP] leaves one already
+     * Has the level read again in [Battery.RECHECK], for [Battery.recheck]. [ExistingWorkPolicy.KEEP] leaves one already
      * queued as it is, so that runs queued often do not put it off; [BatteryRecheckWorker] queues the next behind itself.
      */
     internal fun recheckBattery(
@@ -418,27 +416,49 @@ object Scheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(
             BATTERY_RECHECK,
             policy,
-            OneTimeWorkRequestBuilder<BatteryRecheckWorker>().setInitialDelay(RECHECK.toJavaDuration()).build(),
+            OneTimeWorkRequestBuilder<BatteryRecheckWorker>().setInitialDelay(Battery.RECHECK.toJavaDuration()).build(),
         )
     }
 
-    /** The run queued for the charger and not started yet, if there is one: behind a run going on, it is blocked. */
-    internal fun waitingForCharger(context: Context): WorkInfo? =
-        WorkManager
-            .getInstance(context)
-            .getWorkInfosForUniqueWork(BACKUP)
-            .get()
-            .firstOrNull {
-                (it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED) && FOR_CHARGER in it.tags
+    /** The level read again while a run may wait for the charger: what [Battery.recheck] says, done. */
+    internal fun recheck(context: Context) {
+        val app = context.applicationContext as LightcellaApp
+        val queued =
+            WorkManager
+                .getInstance(context)
+                .getWorkInfosForUniqueWork(BACKUP)
+                .get()
+                .firstOrNull { !it.state.isFinished && FOR_CHARGER in it.tags }
+        val run =
+            when (queued?.state) {
+                WorkInfo.State.ENQUEUED -> Battery.ChargerRun.QUEUED
+
+                // Behind a run going on, or the run itself, which reads the level as it goes.
+                WorkInfo.State.BLOCKED, WorkInfo.State.RUNNING -> Battery.ChargerRun.BEHIND_RUN
+
+                else -> Battery.ChargerRun.NONE
+            }
+        val runAt = (queued?.nextScheduleTimeMillis ?: 0) / 1000
+        when (
+            val then =
+                Battery.recheck(
+                    run,
+                    runAt,
+                    System.currentTimeMillis() / 1000,
+                    belowMinimum(app),
+                    app.status.paused,
+                )
+        ) {
+            Battery.Recheck.Stop -> {}
+
+            Battery.Recheck.Again -> {
+                recheckBattery(context, ExistingWorkPolicy.APPEND_OR_REPLACE)
             }
 
-    /** Queues [run] again without the charger, which the battery no longer needs, at the time it had. */
-    internal fun noLongerWaitForCharger(
-        context: Context,
-        run: WorkInfo,
-    ) {
-        val delay = (run.nextScheduleTimeMillis - System.currentTimeMillis()).coerceAtLeast(0).milliseconds
-        enqueueBackup(context, delay, ExistingWorkPolicy.REPLACE, mustCharge = false)
+            is Battery.Recheck.Release -> {
+                enqueueBackup(context, then.runIn, ExistingWorkPolicy.REPLACE, mustCharge = false)
+            }
+        }
     }
 
     private fun constraints(

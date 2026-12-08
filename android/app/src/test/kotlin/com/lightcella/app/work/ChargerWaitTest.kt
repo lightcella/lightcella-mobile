@@ -10,6 +10,7 @@ import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.lightcella.app.LightcellaApp
+import com.lightcella.core.Battery
 import com.lightcella.core.RunOutcome
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -77,7 +78,7 @@ class ChargerWaitTest {
         battery(50)
         backupWorker(Scheduler.FOR_CHARGER).doWork()
         assertTrue(queued().constraints.requiresCharging())
-        assertEquals(Scheduler.RECHECK.inWholeMilliseconds, queued().initialDelayMillis)
+        assertEquals(Battery.RECHECK.inWholeMilliseconds, queued().initialDelayMillis)
     }
 
     @Test
@@ -91,7 +92,7 @@ class ChargerWaitTest {
     @Test
     fun aBatteryStillLowKeepsTheRunWaitingAndIsReadAgain() {
         battery(50)
-        Scheduler.waitForCharger(app, again = false)
+        Scheduler.waitForCharger(app, forCharger = false)
         // The worker below stands for the one queued, which is no longer waiting once it runs.
         WorkManager
             .getInstance(app)
