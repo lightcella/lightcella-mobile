@@ -490,11 +490,19 @@ object Scheduler {
     ): List<RunQueue.Effect> {
         val app = context.applicationContext as LightcellaApp
         val effects = RunQueue.step(read.observed, phone(app), event)
-        for (effect in effects) {
+        for ((done, effect) in effects.withIndex()) {
+            if (cutShort?.invoke(event, done) == true) throw CutShort()
             if (!act(app, read, effect) && !again) return actOn(context, read(context), event, again = true)
         }
         return effects
     }
+
+    /** A test's stand-in for the process killed in the middle of a change: true stops it before its nth effect. */
+    @VisibleForTesting
+    internal var cutShort: ((RunQueue.Event, Int) -> Boolean)? = null
+
+    @VisibleForTesting
+    internal class CutShort : RuntimeException("the process stopped here")
 
     /** The queue brought back in order: from the app's start, after the run lost with the app's stop is queued. */
     internal fun reconcile(context: Context) {
