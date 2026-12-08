@@ -181,6 +181,7 @@ fun HomeContent(
     state: AppState,
     now: Long,
     actions: HomeActions,
+    modifier: Modifier = Modifier,
 ) {
     var confirmReconnect by rememberSaveable { mutableStateOf(false) }
     var confirmWithoutLocation by rememberSaveable { mutableStateOf(false) }
@@ -188,6 +189,7 @@ fun HomeContent(
     // At the largest font sizes the name would be cut off beside the switch: the switch matters more.
     Page(
         if (LocalDensity.current.fontScale > 1.5f) "" else stringResource(R.string.app_name),
+        modifier = modifier,
         actions = {
             // On and off in one tap, from the screen people open: the same as Pause backups in Settings.
             Row(
@@ -263,7 +265,14 @@ fun HomeContent(
             }
         },
     ) {
-        StatusCard(status.icon, status.tone, status.title, status.line, status.details, status.progress)
+        StatusCard(
+            status.icon,
+            status.tone,
+            status.title,
+            status.line,
+            details = status.details,
+            progress = status.progress,
+        )
         // A hint the card's own button already gives is not shown twice.
         state.hints
             .firstOrNull { !(it == Hint.BATTERY && status.action == Action.ALLOW_BACKGROUND) }
@@ -277,7 +286,7 @@ fun HomeContent(
             {
                 ListRow(
                     stringResource(R.string.common_folders),
-                    foldersSummary(state),
+                    line = foldersSummary(state),
                     onClick = actions.folders,
                 ) { Chevron() }
             },

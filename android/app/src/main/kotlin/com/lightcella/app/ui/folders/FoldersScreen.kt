@@ -83,6 +83,7 @@ fun FoldersContent(
     onRefresh: () -> Unit,
     onOpen: (Long) -> Unit,
     onDefaultRule: (FolderRule) -> Unit,
+    modifier: Modifier = Modifier,
     /** For screenshots: the choices for folders made later are open. */
     initiallyOpen: Boolean = false,
 ) {
@@ -100,6 +101,7 @@ fun FoldersContent(
             )
     Page(
         stringResource(R.string.common_folders),
+        modifier = modifier,
         onBack = onBack,
         refreshing = state.refreshing,
         onRefresh = onRefresh,
@@ -124,7 +126,7 @@ fun FoldersContent(
                         ListRow(
                             folder.name.ifEmpty { stringResource(R.string.common_other_folder) },
                             // The choice first, on the line: beside the name it squeezes it at large font sizes.
-                            ruleName(rule) + " · " + folderLine(folder, rule, state.folders),
+                            line = ruleName(rule) + " · " + folderLine(folder, rule, state.folders),
                             onClick = { onOpen(folder.id) },
                             clickLabel = stringResource(R.string.folders_open),
                             start = { Cover(folder) },
@@ -134,7 +136,7 @@ fun FoldersContent(
             {
                 ListRow(
                     stringResource(R.string.folders_new),
-                    stringResource(R.string.folders_new_line, ruleName(state.defaultRule)),
+                    line = stringResource(R.string.folders_new_line, ruleName(state.defaultRule)),
                     onClick = { open = true },
                     clickLabel = stringResource(R.string.common_change),
                     start = { Cover(null) },

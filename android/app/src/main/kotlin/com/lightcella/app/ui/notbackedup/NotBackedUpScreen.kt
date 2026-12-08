@@ -40,11 +40,13 @@ fun NotBackedUpContent(
     state: AppState,
     onBack: () -> Unit,
     onTryAgain: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     // Not while Back up now waits for Wi-Fi, say, which may take hours.
     val busy = state.running || (state.starting && state.waitingFor == WaitingFor.NOTHING)
     Page(
         stringResource(R.string.common_not_backed_up),
+        modifier = modifier,
         onBack = onBack,
         bottom = {
             if (state.notBackedUp.isNotEmpty()) {
@@ -69,7 +71,7 @@ fun NotBackedUpContent(
                         {
                             ListRow(
                                 record.media.name,
-                                reason(record) + (record.media.folderName?.let { " · $it" } ?: ""),
+                                line = reason(record) + (record.media.folderName?.let { " · $it" } ?: ""),
                             )
                         }
                     }.toTypedArray(),

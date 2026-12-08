@@ -93,6 +93,7 @@ fun SettingsContent(
     onBackUpMissing: () -> Unit,
     onDisconnect: () -> Unit,
     version: String,
+    modifier: Modifier = Modifier,
     onWebApp: () -> Unit = {},
 ) {
     var confirm by rememberSaveable { mutableStateOf(false) }
@@ -100,7 +101,7 @@ fun SettingsContent(
     var licences by rememberSaveable { mutableStateOf(false) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     var choosingBattery by rememberSaveable { mutableStateOf(false) }
-    Page(stringResource(R.string.common_settings), onBack = onBack) {
+    Page(stringResource(R.string.common_settings), modifier = modifier, onBack = onBack) {
         Rows(
             {
                 SwitchRow(

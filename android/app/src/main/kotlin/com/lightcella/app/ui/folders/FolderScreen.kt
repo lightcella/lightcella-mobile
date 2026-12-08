@@ -201,6 +201,9 @@ fun FolderScreen(
 }
 
 /** A folder's items, by month, each with its state; its rule on top; picked by hand with a long press. */
+@Suppress("ComposeMutableParameters")
+// The selection is a MutableState, which Compose observes, rather than a value and a callback: the caller keeps it
+// past a rotation, and the drag-select writes it as the finger moves.
 @Composable
 fun FolderContent(
     state: AppState,
@@ -210,6 +213,7 @@ fun FolderContent(
     onBack: () -> Unit,
     onRule: (Long, FolderRule) -> Unit,
     onPick: (Set<Long>, Pick?) -> Unit,
+    modifier: Modifier = Modifier,
     /** Kept by the caller, so that it outlives a rotation however large it is. */
     selected: MutableState<Set<Long>> = remember { mutableStateOf(emptySet()) },
     /** For screenshots: the question about deleted items is open. */
@@ -244,6 +248,7 @@ fun FolderContent(
         }
     Page(
         folder?.name?.ifEmpty { stringResource(R.string.common_other_folder) } ?: "",
+        modifier = modifier,
         // As system Back: a selection is cleared before the screen is left.
         onBack = { if (selected.value.isEmpty()) onBack() else selected.value = emptySet() },
         subtitle = folder?.path?.ifEmpty { null },
@@ -381,6 +386,8 @@ private fun RuleBox(
     }
 }
 
+// The selection that FolderContent is given, shared with the drag-select.
+@Suppress("ComposeMutableParameters")
 @Composable
 private fun ColumnScope.PhotoGrid(
     view: FolderView,
@@ -616,7 +623,7 @@ private val MarkMuted = Color(0xFFD6D0C7)
 @Composable
 private fun Mark(
     state: BackupState,
-    modifier: Modifier,
+    modifier: Modifier = Modifier,
 ) {
     val (glyph: ImageVector, tint: Color) =
         when (state) {
@@ -663,7 +670,7 @@ private fun SelectionBar(
     // Side by side; one above the other at large font sizes, where their words would wrap.
     if (LocalDensity.current.fontScale > 1.3f) {
         PrimaryButton(stringResource(R.string.folder_back_up_these), { onPick(Pick.ALWAYS) })
-        SecondaryButton(stringResource(R.string.folder_never_back_up)) { onPick(Pick.NEVER) }
+        SecondaryButton(stringResource(R.string.folder_never_back_up), { onPick(Pick.NEVER) })
     } else {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(
@@ -671,7 +678,7 @@ private fun SelectionBar(
             ) { PrimaryButton(stringResource(R.string.folder_back_up_these), { onPick(Pick.ALWAYS) }) }
             Box(
                 Modifier.weight(1f),
-            ) { SecondaryButton(stringResource(R.string.folder_never_back_up)) { onPick(Pick.NEVER) } }
+            ) { SecondaryButton(stringResource(R.string.folder_never_back_up), { onPick(Pick.NEVER) }) }
         }
     }
     if (canUndo) LinkButton(stringResource(R.string.folder_follow)) { onPick(null) }
