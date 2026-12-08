@@ -47,6 +47,7 @@ class MediaSync(
         val default = store.defaultRule()
         val readFrom = HashMap<Long, Long>()
 
+        // Why only here: docs/adr/0002-photo-identity.md.
         // In another index (a new MediaStore, or below Android 10 a rebuilt one, which only a full listing can show)
         // ids may have moved to other files: an item whose id holds another file takes the record of the same name,
         // size and modification time, under whatever id it had. Only the key and the id are kept, not the records.
