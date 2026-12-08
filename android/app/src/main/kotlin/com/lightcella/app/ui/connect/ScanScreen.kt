@@ -86,7 +86,7 @@ fun ScanScreen(
             CameraPreview(onCode, onFailed = { cameraFailed = true })
         } else if (asked) {
             ErrorLine(stringResource(R.string.scan_needs_camera))
-            SecondaryButton(stringResource(R.string.scan_open_settings)) { openAppSettings(context) }
+            SecondaryButton(stringResource(R.string.scan_open_settings), { openAppSettings(context) })
             SecondaryButton(stringResource(R.string.connect_enter_code), onEnterCode)
         }
     }

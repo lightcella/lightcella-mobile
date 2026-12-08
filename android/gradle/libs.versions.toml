@@ -2,6 +2,7 @@
 agp = "9.5.3"
 kotlin = "2.4.21"
 ktlint = "1.8.0"
+compose-lint-checks = "1.6.1"
 junit = "4.13.2"
 okhttp = "5.5.1"
 serialization-json = "1.13.0"
@@ -48,6 +49,7 @@ coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", ve
 work-testing = { module = "androidx.work:work-testing", version.ref = "work" }
 compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
 compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+compose-lint-checks = { module = "com.slack.lint.compose:compose-lint-checks", version.ref = "compose-lint-checks" }
 ktlint-cli = { module = "com.pinterest.ktlint:ktlint-cli", version.ref = "ktlint" }
 
 [plugins]
