@@ -15,9 +15,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -284,10 +284,13 @@ private fun BatteryDialog(
     onChosen: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var level by rememberSaveable {
-        mutableFloatStateOf(if (current == 0) Battery.LOWEST.toFloat() else current.toFloat())
-    }
-    val percent = level.roundToInt()
+    val slider =
+        rememberSliderState(
+            value = if (current == 0) Battery.LOWEST.toFloat() else current.toFloat(),
+            steps = (Battery.HIGHEST - Battery.LOWEST) / 5 - 1,
+            trackRange = Battery.LOWEST.toFloat()..Battery.HIGHEST.toFloat(),
+        )
+    val percent = slider.value.roundToInt()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.settings_battery)) },
@@ -301,12 +304,7 @@ private fun BatteryDialog(
                     },
                     style = MaterialTheme.typography.titleMedium,
                 )
-                Slider(
-                    value = level,
-                    onValueChange = { level = it },
-                    valueRange = Battery.LOWEST.toFloat()..Battery.HIGHEST.toFloat(),
-                    steps = (Battery.HIGHEST - Battery.LOWEST) / 5 - 1,
-                )
+                Slider(state = slider, onValueChange = { slider.value = it })
                 Muted(stringResource(R.string.settings_battery_dialog_text))
             }
         },
