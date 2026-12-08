@@ -28,6 +28,7 @@ import com.lightcella.app.data.StopReason
 import com.lightcella.core.Battery
 import com.lightcella.core.Plan
 import com.lightcella.core.RunOutcome
+import com.lightcella.core.RunQueue
 import com.lightcella.core.Scheduling
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
@@ -54,6 +55,9 @@ object Scheduler {
 
     /** The tag of a run queued for the charger because the battery was under the user's minimum. */
     internal const val FOR_CHARGER = "for-charger"
+
+    /** The tag of a *Back up now* queued as a run: WorkManager tells tags, not input data. */
+    internal const val MANUAL = "manual"
 
     internal const val JOB_ID = 1
 
@@ -291,6 +295,7 @@ object Scheduler {
             if (manual) {
                 setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 setInputData(workDataOf(BackupWorker.MANUAL to true))
+                addTag(MANUAL)
             } else {
                 setInitialDelay(delay.toJavaDuration())
                 if (mustCharge) addTag(FOR_CHARGER)
@@ -429,20 +434,23 @@ object Scheduler {
     /** The level read again while a run may wait for the charger: what [Battery.recheck] says, done. */
     internal fun recheck(context: Context) {
         val app = context.applicationContext as LightcellaApp
-        val queued =
-            WorkManager
-                .getInstance(context)
-                .getWorkInfosForUniqueWork(BACKUP)
-                .get()
-                .firstOrNull { !it.state.isFinished && FOR_CHARGER in it.tags }
+        val backup = works(context, BACKUP)
+        val queue = observed(backup, works(context, BATTERY_RECHECK))
+        val head = queue.head
         val run =
-            when (queued?.state) {
-                WorkInfo.State.ENQUEUED -> Battery.ChargerRun.QUEUED
+            when {
+                head?.kind == RunQueue.Kind.FOR_CHARGER && !head.running -> {
+                    Battery.ChargerRun.QUEUED
+                }
 
                 // Behind a run going on, or the run itself, which reads the level as it goes.
-                WorkInfo.State.BLOCKED, WorkInfo.State.RUNNING -> Battery.ChargerRun.BEHIND_RUN
+                head?.kind == RunQueue.Kind.FOR_CHARGER || RunQueue.Kind.FOR_CHARGER in queue.tail -> {
+                    Battery.ChargerRun.BEHIND_RUN
+                }
 
-                else -> Battery.ChargerRun.NONE
+                else -> {
+                    Battery.ChargerRun.NONE
+                }
             }
         when (Battery.recheck(run, belowMinimum(app), app.status.paused)) {
             Battery.Recheck.Stop -> {}
@@ -454,12 +462,46 @@ object Scheduler {
             // Updated, not replaced: it may have started since it was read, and replacing would stop it. An update keeps
             // the time it was queued at, so the same delay keeps the time it had.
             Battery.Recheck.Release -> {
-                val delay = queued!!.initialDelayMillis.milliseconds
+                val queued = headOf(backup)!!
+                val delay = queued.initialDelayMillis.milliseconds
                 val request = backupRequest(app.status, delay, manual = false, mustCharge = false).setId(queued.id)
                 WorkManager.getInstance(context).updateWork(request.build()).get()
             }
         }
     }
+
+    /** The backup queue and the battery recheck, as they stand. */
+    internal fun observe(context: Context): RunQueue.Observed =
+        observed(works(context, BACKUP), works(context, BATTERY_RECHECK))
+
+    private fun works(
+        context: Context,
+        name: String,
+    ): List<WorkInfo> = WorkManager.getInstance(context).getWorkInfosForUniqueWork(name).get()
+
+    /** The work that goes next, or is going: the one not finished and not waiting for another. */
+    private fun headOf(backup: List<WorkInfo>): WorkInfo? =
+        backup.firstOrNull { !it.state.isFinished && it.state != WorkInfo.State.BLOCKED }
+
+    private fun observed(
+        backup: List<WorkInfo>,
+        recheck: List<WorkInfo>,
+    ) = RunQueue.Observed(
+        head = headOf(backup)?.let { RunQueue.Head(kindOf(it), running = it.state == WorkInfo.State.RUNNING) },
+        tail = backup.filter { it.state == WorkInfo.State.BLOCKED }.map(::kindOf),
+        recheck =
+            RunQueue.Recheck(
+                pending = recheck.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED },
+                running = recheck.any { it.state == WorkInfo.State.RUNNING },
+            ),
+    )
+
+    private fun kindOf(work: WorkInfo) =
+        when {
+            MANUAL in work.tags -> RunQueue.Kind.MANUAL
+            FOR_CHARGER in work.tags -> RunQueue.Kind.FOR_CHARGER
+            else -> RunQueue.Kind.PLAIN
+        }
 
     private fun constraints(
         status: Status,
