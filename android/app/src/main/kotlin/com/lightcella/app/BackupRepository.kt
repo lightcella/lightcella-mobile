@@ -10,6 +10,7 @@ import com.lightcella.app.data.MediaScanner
 import com.lightcella.app.data.Problem
 import com.lightcella.app.work.Backup
 import com.lightcella.app.work.Connections
+import com.lightcella.app.work.QueueThread
 import com.lightcella.app.work.Scheduler
 import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupRunner
@@ -200,9 +201,11 @@ class BackupRepository(
     /** Mobile data on, then a backup now: one change, so the restart cannot cancel the backup it follows. */
     fun backUpNowOnMobileData() =
         change {
-            app.status.useMobileData = true
-            Scheduler.restart(app)
-            startNow()
+            QueueThread.run {
+                app.status.useMobileData = true
+                Scheduler.restart(app)
+                startNow()
+            }
         }
 
     private fun startNow() {

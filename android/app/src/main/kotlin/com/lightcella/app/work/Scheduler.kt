@@ -62,44 +62,51 @@ object Scheduler {
     internal const val JOB_ID = 1
 
     /** Arms everything after connecting and at each start of the app. */
-    fun arm(context: Context) {
-        armTrigger(context, ExistingWorkPolicy.KEEP)
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            KEEP_ALIVE,
-            ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<KeepAliveWorker>(7, TimeUnit.DAYS).build(),
-        )
-    }
-
-    fun disarm(context: Context) {
-        val work = WorkManager.getInstance(context)
-        listOf(BACKUP, TRIGGER, KEEP_ALIVE, BATTERY_RECHECK).forEach(work::cancelUniqueWork)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
+    fun arm(context: Context): Unit =
+        QueueThread.run {
+            armTrigger(context, ExistingWorkPolicy.KEEP)
+            WorkManager
+                .getInstance(context)
+                .enqueueUniquePeriodicWork(
+                    KEEP_ALIVE,
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    PeriodicWorkRequestBuilder<KeepAliveWorker>(7, TimeUnit.DAYS).build(),
+                ).result
+                .get()
         }
-    }
+
+    fun disarm(context: Context): Unit =
+        QueueThread.run {
+            val work = WorkManager.getInstance(context)
+            listOf(BACKUP, TRIGGER, KEEP_ALIVE, BATTERY_RECHECK).forEach { work.cancelUniqueWork(it).result.get() }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
+            }
+        }
 
     internal fun armTrigger(
         context: Context,
         policy: ExistingWorkPolicy,
-    ) {
-        val constraints =
-            Constraints
-                .Builder()
-                .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
-                .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
-                // Waits for the camera to finish writing, and for a burst to end, before waking the app.
-                .setTriggerContentUpdateDelay(30, TimeUnit.SECONDS)
-                .setTriggerContentMaxDelay(5, TimeUnit.MINUTES)
-                .build()
-        WorkManager
-            .getInstance(context)
-            .enqueueUniqueWork(
-                TRIGGER,
-                policy,
-                OneTimeWorkRequestBuilder<TriggerWorker>().setConstraints(constraints).build(),
-            )
-    }
+    ): Unit =
+        QueueThread.run {
+            val constraints =
+                Constraints
+                    .Builder()
+                    .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
+                    .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
+                    // Waits for the camera to finish writing, and for a burst to end, before waking the app.
+                    .setTriggerContentUpdateDelay(30, TimeUnit.SECONDS)
+                    .setTriggerContentMaxDelay(5, TimeUnit.MINUTES)
+                    .build()
+            WorkManager
+                .getInstance(context)
+                .enqueueUniqueWork(
+                    TRIGGER,
+                    policy,
+                    OneTimeWorkRequestBuilder<TriggerWorker>().setConstraints(constraints).build(),
+                ).result
+                .get()
+        }
 
     /**
      * A backup when something is to be sent: as soon as the constraints allow for what has waited enough, else when
@@ -112,23 +119,24 @@ object Scheduler {
     fun backupSoon(
         context: Context,
         unscanned: Boolean = false,
-    ) {
-        if ((context.applicationContext as LightcellaApp).status.paused) return
-        if (Backup.active.value) {
-            (context.applicationContext as LightcellaApp).status.changedDuringRun = true
-            // A run that ended meanwhile has looked at the flag already: queue one instead.
-            if (Backup.active.value) return
+    ): Unit =
+        QueueThread.run {
+            if ((context.applicationContext as LightcellaApp).status.paused) return@run
+            if (Backup.active.value) {
+                (context.applicationContext as LightcellaApp).status.changedDuringRun = true
+                // A run that ended meanwhile has looked at the flag already: queue one instead.
+                if (Backup.active.value) return@run
+            }
+            if (unscanned) {
+                enqueueBackup(
+                    context,
+                    delay = Duration.ZERO,
+                    ExistingWorkPolicy.REPLACE,
+                )
+            } else {
+                schedule(context, ExistingWorkPolicy.REPLACE)
+            }
         }
-        if (unscanned) {
-            enqueueBackup(
-                context,
-                delay = Duration.ZERO,
-                ExistingWorkPolicy.REPLACE,
-            )
-        } else {
-            schedule(context, ExistingWorkPolicy.REPLACE)
-        }
-    }
 
     /**
      * Queues the next run for what the store has waiting: now if any of it has waited enough, else when the first has;
@@ -137,23 +145,24 @@ object Scheduler {
     internal fun schedule(
         context: Context,
         policy: ExistingWorkPolicy,
-    ) {
-        val app = context.applicationContext as LightcellaApp
-        if (app.status.paused) return
-        // Replacing would stop the run going; it is told to look again when it ends instead.
-        if (policy == ExistingWorkPolicy.REPLACE && Backup.active.value) {
-            app.status.changedDuringRun = true
-            return
+    ): Unit =
+        QueueThread.run {
+            val app = context.applicationContext as LightcellaApp
+            if (app.status.paused) return@run
+            // Replacing would stop the run going; it is told to look again when it ends instead.
+            if (policy == ExistingWorkPolicy.REPLACE && Backup.active.value) {
+                app.status.changedDuringRun = true
+                return@run
+            }
+            val plan =
+                scheduling(app).now(
+                    System.currentTimeMillis() / 1000,
+                    app.status.retryDueAt,
+                    keep = policy == ExistingWorkPolicy.KEEP,
+                    reason = keepsARun(app),
+                )
+            apply(context, plan, policy)
         }
-        val plan =
-            scheduling(app).now(
-                System.currentTimeMillis() / 1000,
-                app.status.retryDueAt,
-                keep = policy == ExistingWorkPolicy.KEEP,
-                reason = keepsARun(app),
-            )
-        apply(context, plan, policy)
-    }
 
     /** Stores what [plan] says is owed, then queues its run or drops the one queued. */
     private fun apply(
@@ -163,7 +172,13 @@ object Scheduler {
     ) {
         plan.retryDueAt?.let { (context.applicationContext as LightcellaApp).status.retryDueAt = it }
         plan.runIn?.let { enqueueBackup(context, it, policy) }
-        if (plan.cancel) WorkManager.getInstance(context).cancelUniqueWork(BACKUP)
+        if (plan.cancel) {
+            WorkManager
+                .getInstance(context)
+                .cancelUniqueWork(BACKUP)
+                .result
+                .get()
+        }
     }
 
     /** When the photos that must still wait are sent (seconds since the epoch); null when something is ready or none. */
@@ -175,10 +190,17 @@ object Scheduler {
     }
 
     /** Cancels the queued run when it has nothing to send. Not from a [BackupWorker], which it would cancel. */
-    internal fun dropIfNothingToDo(context: Context) {
-        val app = context.applicationContext as LightcellaApp
-        if (scheduling(app).nothingToDo(keepsARun(app))) WorkManager.getInstance(context).cancelUniqueWork(BACKUP)
-    }
+    internal fun dropIfNothingToDo(context: Context): Unit =
+        QueueThread.run {
+            val app = context.applicationContext as LightcellaApp
+            if (scheduling(app).nothingToDo(keepsARun(app))) {
+                WorkManager
+                    .getInstance(context)
+                    .cancelUniqueWork(BACKUP)
+                    .result
+                    .get()
+            }
+        }
 
     private fun scheduling(app: LightcellaApp) =
         Scheduling(app.store, app.status.waiting, app.status.lastRunReadyAt, app.status.lastRunAt)
@@ -194,55 +216,63 @@ object Scheduler {
     }
 
     /** Stops the run in progress and anything waiting; MediaStore triggers still come, and find backups paused. */
-    fun pause(context: Context) {
-        val status = (context.applicationContext as LightcellaApp).status
-        status.paused = true
-        status.startRequested = false
-        WorkManager.getInstance(context).cancelUniqueWork(BACKUP)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
+    fun pause(context: Context): Unit =
+        QueueThread.run {
+            val status = (context.applicationContext as LightcellaApp).status
+            status.paused = true
+            status.startRequested = false
+            WorkManager
+                .getInstance(context)
+                .cancelUniqueWork(BACKUP)
+                .result
+                .get()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
+            }
+            BackupTile.refresh(context)
         }
-        BackupTile.refresh(context)
-    }
 
-    fun resume(context: Context) {
-        (context.applicationContext as LightcellaApp).status.paused = false
-        // Queued now, rather than noted for a run that is still stopping: a stopped run starts no other. Replacing
-        // also drops a run left waiting for its hour.
-        enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
-        BackupTile.refresh(context)
-    }
+    fun resume(context: Context): Unit =
+        QueueThread.run {
+            (context.applicationContext as LightcellaApp).status.paused = false
+            // Queued now, rather than noted for a run that is still stopping: a stopped run starts no other. Replacing
+            // also drops a run left waiting for its hour.
+            enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
+            BackupTile.refresh(context)
+        }
 
     /**
      * After a settings change: the waiting run takes the new constraints, and a run in progress stops (it goes on from
      * the server's offset), so turning mobile data off takes effect at once.
      */
-    fun restart(context: Context) {
-        val status = (context.applicationContext as LightcellaApp).status
-        if (status.paused) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
+    fun restart(context: Context): Unit =
+        QueueThread.run {
+            val status = (context.applicationContext as LightcellaApp).status
+            if (status.paused) return@run
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
+            }
+            // A Back up now still waiting for its job stays one, with the new network.
+            if (status.startRequested && status.startByJob) status.startByJob = scheduleUserJob(context, status)
+            enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
         }
-        // A Back up now still waiting for its job stays one, with the new network.
-        if (status.startRequested && status.startByJob) status.startByJob = scheduleUserJob(context, status)
-        enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
-    }
 
     /** After the user-initiated job was stopped: the queue goes on as soon as its constraints allow, unless the user stopped it. */
     internal fun afterJobStopped(
         context: Context,
         byUser: Boolean,
-    ) {
-        val status = (context.applicationContext as LightcellaApp).status
-        if (status.paused) return
-        if (byUser) {
-            status.retryDueAt = System.currentTimeMillis() / 1000 + Scheduling.RETRY.inWholeSeconds
-            enqueueBackup(context, delay = Scheduling.RETRY, ExistingWorkPolicy.APPEND_OR_REPLACE)
-        } else {
-            // In place of a run waiting for its hour, which would otherwise hold this one back.
-            enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
+    ): Unit =
+        QueueThread.run {
+            val status = (context.applicationContext as LightcellaApp).status
+            if (status.paused) return@run
+            if (byUser) {
+                status.retryDueAt = System.currentTimeMillis() / 1000 + Scheduling.RETRY.inWholeSeconds
+                enqueueBackup(context, delay = Scheduling.RETRY, ExistingWorkPolicy.APPEND_OR_REPLACE)
+            } else {
+                // In place of a run waiting for its hour, which would otherwise hold this one back.
+                enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
+            }
         }
-    }
 
     /**
      * The next run after this one: the retry this outcome owes is stored, and the run is queued for the sooner of it and
@@ -255,17 +285,23 @@ object Scheduler {
     ) {
         val app = context.applicationContext as LightcellaApp
         val status = app.status
-        val changed = status.changedDuringRun
-        status.changedDuringRun = false
-        // Owed before anything else reads it: the scan below may take a while.
-        status.retryDueAt = Scheduling.retryDueAt(outcome, System.currentTimeMillis() / 1000, status.paused)
+        val changed =
+            QueueThread.run {
+                val changed = status.changedDuringRun
+                status.changedDuringRun = false
+                // Owed before anything else reads it: the scan below may take a while.
+                status.retryDueAt = Scheduling.retryDueAt(outcome, System.currentTimeMillis() / 1000, status.paused)
+                changed
+            }
         // Photos that waited enough while it ran, or changed meanwhile, are due; the rest of the files left are for the
-        // retry, and only a photo still waiting can come sooner.
+        // retry, and only a photo still waiting can come sooner. Not on the queue's thread: the scan holds the lock.
         if (changed && !status.paused && (outcome == RunOutcome.DONE || outcome == RunOutcome.RETRY_LATER)) {
             runCatching { Backup.scanIfIdle(app, schedule = false) }
         }
-        val plan = scheduling(app).afterRun(outcome, System.currentTimeMillis() / 1000, status.paused)
-        apply(context, plan.copy(retryDueAt = null), ExistingWorkPolicy.APPEND_OR_REPLACE)
+        QueueThread.run {
+            val plan = scheduling(app).afterRun(outcome, System.currentTimeMillis() / 1000, status.paused)
+            apply(context, plan.copy(retryDueAt = null), ExistingWorkPolicy.APPEND_OR_REPLACE)
+        }
     }
 
     private fun enqueueBackup(
@@ -280,7 +316,11 @@ object Scheduler {
         // A Back up now still waiting in the queue stays one, whatever replaces it: at once, whatever the battery.
         val manual = status.startRequested && !status.startByJob
         val request = backupRequest(status, delay, manual, mustCharge).build()
-        WorkManager.getInstance(context).enqueueUniqueWork(BACKUP, policy, request)
+        WorkManager
+            .getInstance(context)
+            .enqueueUniqueWork(BACKUP, policy, request)
+            .result
+            .get()
         if (mustCharge && !manual) recheckBattery(context)
     }
 
@@ -309,15 +349,16 @@ object Scheduler {
      * and shows in a notification. Below, or when the system refuses the job, an expedited run of the queue. Does
      * nothing while a run is in progress.
      */
-    fun backupNow(context: Context) {
-        val status = (context.applicationContext as LightcellaApp).status
-        if (Backup.active.value || status.paused) return
-        // Every explicit "do it now" comes through here: what is on the phone now goes without waiting.
-        status.sentAnywayAt = System.currentTimeMillis() / 1000
-        status.startRequested = true
-        status.startByJob = scheduleUserJob(context, status)
-        if (!status.startByJob) enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
-    }
+    fun backupNow(context: Context): Unit =
+        QueueThread.run {
+            val status = (context.applicationContext as LightcellaApp).status
+            if (Backup.active.value || status.paused) return@run
+            // Every explicit "do it now" comes through here: what is on the phone now goes without waiting.
+            status.sentAnywayAt = System.currentTimeMillis() / 1000
+            status.startRequested = true
+            status.startByJob = scheduleUserJob(context, status)
+            if (!status.startByJob) enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
+        }
 
     /** False below Android 14, or when the system refused the job, as it does for an app no longer in front. */
     private fun scheduleUserJob(
@@ -405,16 +446,17 @@ object Scheduler {
     internal fun waitForCharger(
         context: Context,
         forCharger: Boolean,
-    ) {
-        val status = (context.applicationContext as LightcellaApp).status
-        if (status.paused) return
-        enqueueBackup(
-            context,
-            Battery.chargerRunIn(forCharger),
-            ExistingWorkPolicy.APPEND_OR_REPLACE,
-            mustCharge = true,
-        )
-    }
+    ): Unit =
+        QueueThread.run {
+            val status = (context.applicationContext as LightcellaApp).status
+            if (status.paused) return@run
+            enqueueBackup(
+                context,
+                Battery.chargerRunIn(forCharger),
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
+                mustCharge = true,
+            )
+        }
 
     /**
      * Has the level read again in [Battery.RECHECK], for [Battery.recheck]. [ExistingWorkPolicy.KEEP] leaves one already
@@ -423,16 +465,24 @@ object Scheduler {
     internal fun recheckBattery(
         context: Context,
         policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
-    ) {
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            BATTERY_RECHECK,
-            policy,
-            OneTimeWorkRequestBuilder<BatteryRecheckWorker>().setInitialDelay(Battery.RECHECK.toJavaDuration()).build(),
-        )
-    }
+    ): Unit =
+        QueueThread.run {
+            WorkManager
+                .getInstance(context)
+                .enqueueUniqueWork(
+                    BATTERY_RECHECK,
+                    policy,
+                    OneTimeWorkRequestBuilder<BatteryRecheckWorker>()
+                        .setInitialDelay(Battery.RECHECK.toJavaDuration())
+                        .build(),
+                ).result
+                .get()
+        }
 
     /** The level read again while a run may wait for the charger: what [Battery.recheck] says, done. */
-    internal fun recheck(context: Context) {
+    internal fun recheck(context: Context): Unit = QueueThread.run { recheckNow(context) }
+
+    private fun recheckNow(context: Context) {
         val app = context.applicationContext as LightcellaApp
         val backup = works(context, BACKUP)
         val queue = observed(backup, works(context, BATTERY_RECHECK))

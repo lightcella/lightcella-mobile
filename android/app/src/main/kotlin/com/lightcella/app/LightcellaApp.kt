@@ -12,6 +12,7 @@ import com.lightcella.app.data.Credentials
 import com.lightcella.app.data.Status
 import com.lightcella.app.data.thumbnailLoader
 import com.lightcella.app.work.Notifications
+import com.lightcella.app.work.QueueThread
 import com.lightcella.app.work.Scheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +41,7 @@ class LightcellaApp :
         super.onCreate()
         Notifications.createChannels(this)
         // No Keystore here: this runs on the main thread at every start, background ones included.
-        if (credentials.exists() && status.setupDone) Scheduler.arm(this)
+        if (credentials.exists() && status.setupDone) QueueThread.post { Scheduler.arm(this) }
         // Back up now's job does not outlive a reboot; the request it was for would show as starting for ever.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
             status.startRequested &&

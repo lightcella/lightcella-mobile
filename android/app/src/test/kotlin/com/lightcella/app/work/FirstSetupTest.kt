@@ -4,10 +4,7 @@ import android.content.ContentValues
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
-import androidx.work.Configuration
 import androidx.work.WorkManager
-import androidx.work.testing.SynchronousExecutor
-import androidx.work.testing.WorkManagerTestInitHelper
 import com.lightcella.app.LightcellaApp
 import com.lightcella.app.data.FakeMediaStore
 import com.lightcella.app.data.MediaScanner
@@ -56,10 +53,8 @@ class FirstSetupTest {
 
     @Before
     fun setUp() {
-        WorkManagerTestInitHelper.initializeTestWorkManager(
-            app,
-            Configuration.Builder().setExecutor(SynchronousExecutor()).build(),
-        )
+        // Its own threads: arming runs the weekly job at once, which changes the queue from inside that change.
+        RealQueue.start(app)
         mountVolume(app, primary = true, uuid = null)
         mountVolume(app, primary = false, uuid = "1A2B-3C4D", state = Environment.MEDIA_MOUNTED)
         photo(MediaStore.VOLUME_EXTERNAL_PRIMARY, 1, 7, "Camera", "DCIM/Camera/")

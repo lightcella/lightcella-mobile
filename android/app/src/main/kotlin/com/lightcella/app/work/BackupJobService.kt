@@ -40,11 +40,9 @@ class BackupJobService : JobService() {
         signal?.stop()
         // Stopped by the app itself (pause, a settings change, disconnect): that has seen to the queue already.
         if (params.stopReason == JobParameters.STOP_REASON_CANCELLED_BY_APP) return false
-        // What is left goes with the queue, from where the server says it stopped.
-        Scheduler.afterJobStopped(
-            applicationContext,
-            byUser = params.stopReason == JobParameters.STOP_REASON_USER,
-        )
+        // What is left goes with the queue, from where the server says it stopped. Posted: this is the main thread.
+        val byUser = params.stopReason == JobParameters.STOP_REASON_USER
+        QueueThread.post { Scheduler.afterJobStopped(applicationContext, byUser) }
         return false
     }
 }
