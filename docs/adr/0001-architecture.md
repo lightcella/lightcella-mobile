@@ -192,27 +192,33 @@ server whether it can pair; it tries.
   *Only while charging* setting, off by default.
 - A *Minimum battery* setting, off by default (15–90 %), which *Back up now* ignores. WorkManager has no constraint
   for a level, so a run queued while the battery is under it, or that finds it under it when it starts or while it
-  goes, is queued again for the charger, the one thing WorkManager can wait for that raises it. Android may call the
-  phone charging where the battery does not (a charge limit under the minimum, a port too weak to charge): a run
-  queued for the charger that still finds the battery under the minimum queues the next 30 minutes later, not at
-  once. While a run waits for the charger the level is read every 30 minutes, so that one charged elsewhere and then
-  unplugged goes without it, at the time it had. The decisions are in `core` (`Battery`); `Scheduler` applies them.
+  goes, is queued again for the charger, the one thing WorkManager can wait for that raises it. A run held for the
+  charger goes without it only once the battery is 5 points over the minimum (`Battery.MARGIN`), or charging; a full
+  battery counts as charging. The margin keeps a battery that sits at the minimum from stopping and starting a run
+  every few minutes. Android may call the phone charging where the battery does not (a charge limit under the
+  minimum, a port too weak to charge): a run queued for the charger that still finds the battery under the minimum
+  queues the next 30 minutes later, not at once. While a run is held for the charger a reading of the level is armed
+  every 30 minutes, so that one charged elsewhere and then unplugged goes without it, at the time it had.
+  The decisions are in `core` (`RunQueue.step`, which lists every state and event); `Scheduler` reads the queue,
+  hands the decision the events, and applies what it answers, all from one thread (`QueueThread`), so two changes
+  never interleave.
 
   ```mermaid
   stateDiagram-v2
       state queue <<choice>>
       state start <<choice>>
       [*] --> queue: a photo changed, or files are waiting
-      queue --> Queued: battery at or over the minimum
-      queue --> ForCharger: under it, not charging
+      queue --> Queued: battery 5 points over the minimum, or charging
+      queue --> ForCharger: under it, or near it while a run is held
       Queued --> start: constraints hold
       ForCharger --> start: Android says charging
-      ForCharger --> ForCharger: read every 30 min, still under
-      ForCharger --> Queued: read every 30 min, back over (keeps its time)
+      ForCharger --> ForCharger: reading every 30 min, still not over the margin
+      ForCharger --> Queued: reading every 30 min, over the margin (keeps its time)
       start --> ForCharger: under the minimum (after 30 min if it came from ForCharger)
       start --> Running: otherwise, or Back up now
       Running --> ForCharger: falls under the minimum (stop reason "battery")
-      Running --> Queued: stopped by Android (its retry, its reason)
+      Running --> Queued: stopped by Android, when it came from Queued (its retry, its reason)
+      Running --> ForCharger: stopped by Android, when it came from ForCharger
       Running --> queue: ended with files left (hourly, or when a photo has waited)
       Running --> [*]: ended with nothing left
       Queued --> [*]: paused, or nothing left to send
