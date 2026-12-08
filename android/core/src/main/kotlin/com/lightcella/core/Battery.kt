@@ -20,9 +20,10 @@ object Battery {
 
     /**
      * How far over the minimum the level must be before a run that waits for the charger goes without it, so that a
-     * level coming back by a point or two once a run stops does not start it again. 0 until the band is turned on.
+     * level coming back by a point or two once a run stops does not start it again, and stop again. One step of the
+     * setting; the highest minimum still lets go at 95.
      */
-    const val MARGIN = 0
+    const val MARGIN = 5
 
     /** Where the battery stands against the user's minimum. */
     enum class Band {

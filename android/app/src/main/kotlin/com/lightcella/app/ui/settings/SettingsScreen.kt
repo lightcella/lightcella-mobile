@@ -146,7 +146,7 @@ fun SettingsContent(
                     } else {
                         stringResource(R.string.settings_battery_value, state.minBattery)
                     },
-                    stringResource(R.string.settings_battery_details),
+                    stringResource(R.string.settings_battery_details, Battery.MARGIN),
                 ) { choosingBattery = true }
             },
             {

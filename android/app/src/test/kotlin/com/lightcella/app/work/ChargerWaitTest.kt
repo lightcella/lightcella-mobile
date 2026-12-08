@@ -10,6 +10,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.TestWorkerBuilder
 import com.lightcella.app.LightcellaApp
+import com.lightcella.app.data.StopReason
 import com.lightcella.core.Battery
 import com.lightcella.core.FolderRule
 import com.lightcella.core.RunOutcome
@@ -26,6 +27,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /** A run that waits for the charger because the battery is under the user's minimum. */
@@ -356,5 +358,99 @@ class ChargerWaitTest {
         Scheduler.restart(app, minimum = true)
         assertFalse(Scheduler.FOR_CHARGER in queued().tags)
         assertEquals(0, waiting("battery-recheck").size)
+    }
+
+    /** A run held under the minimum keeps waiting while the level comes back by a point or two, and goes well over. */
+    @Test
+    fun aLevelComingBackJustOverTheMinimumKeepsTheRunWaiting() {
+        battery(79)
+        runToItsEnd()
+        for (level in listOf(80, 84)) {
+            battery(level)
+            TestWorkerBuilder<BatteryRecheckWorker>(app, executor).build().doWork()
+            assertTrue("at $level", Scheduler.FOR_CHARGER in queued().tags)
+        }
+        // A photo meanwhile: the run in its place waits too.
+        Scheduler.backupSoon(app, unscanned = true)
+        assertTrue(Scheduler.FOR_CHARGER in queued().tags)
+        battery(80 + Battery.MARGIN)
+        TestWorkerBuilder<BatteryRecheckWorker>(app, executor).build().doWork()
+        assertFalse(Scheduler.FOR_CHARGER in queued().tags)
+    }
+
+    /** In the band, a new run goes: only one held back waits for more. */
+    @Test
+    fun aNewRunInTheBandGoes() {
+        battery(82)
+        BackupWorker.run = { _, _, _ -> RunOutcome.RETRY_LATER }
+        runToItsEnd()
+        assertFalse(Scheduler.FOR_CHARGER in queued().tags)
+    }
+
+    /** U9: the minimum lowered so that the level is now in the band lets the run held under the old one go. */
+    @Test
+    fun theMinimumLoweredIntoTheBandLetsTheRunGo() {
+        battery(50)
+        runToItsEnd()
+        app.status.minBattery = 48
+        Scheduler.restart(app, minimum = true)
+        assertFalse(Scheduler.FOR_CHARGER in queued().tags)
+        assertEquals(0, waiting("battery-recheck").size)
+    }
+
+    /** The run going stops when the battery falls under the minimum, not when it falls into the band. */
+    @Test
+    fun aRunGoingStopsUnderTheMinimumOnly() {
+        battery(95)
+        val stopped = LinkedBlockingQueue<Boolean>()
+        val going = CountDownLatch(1)
+        BackupWorker.run = { _, _, signal ->
+            going.countDown()
+            val until = System.currentTimeMillis() + 2_000
+            while (!signal.stopped && System.currentTimeMillis() < until) Thread.sleep(10)
+            stopped.put(signal.stopped)
+            if (signal.stopped) RunOutcome.STOPPED else RunOutcome.DONE
+        }
+        val request = OneTimeWorkRequestBuilder<BackupWorker>().build()
+        WorkManager
+            .getInstance(app)
+            .enqueueUniqueWork("backup", ExistingWorkPolicy.REPLACE, request)
+            .result
+            .get()
+        RealQueue.await(app, "backup", "the run goes") { going.count == 0L }
+        battery(82)
+        RealQueue.await(app, "backup", "the run ended") { works ->
+            works.any {
+                it.id == request.id &&
+                    it.state.isFinished
+            }
+        }
+        assertEquals(false, stopped.take())
+    }
+
+    @Test
+    fun aRunGoingStopsForTheBatteryAndWaitsForTheCharger() {
+        battery(95)
+        val going = CountDownLatch(1)
+        BackupWorker.run = { _, _, signal ->
+            going.countDown()
+            val until = System.currentTimeMillis() + 5_000
+            while (!signal.stopped && System.currentTimeMillis() < until) Thread.sleep(10)
+            if (signal.stopped) RunOutcome.STOPPED else RunOutcome.DONE
+        }
+        val request = OneTimeWorkRequestBuilder<BackupWorker>().build()
+        WorkManager
+            .getInstance(app)
+            .enqueueUniqueWork("backup", ExistingWorkPolicy.REPLACE, request)
+            .result
+            .get()
+        RealQueue.await(app, "backup", "the run goes") { going.count == 0L }
+        battery(79)
+        RealQueue.await(app, "backup", "the run stopped, one waiting for the charger") { works ->
+            works.any { it.id == request.id && it.state.isFinished } &&
+                works.any { it.state == WorkInfo.State.ENQUEUED }
+        }
+        assertTrue(Scheduler.FOR_CHARGER in queued().tags)
+        assertEquals(StopReason.BATTERY, app.status.lastStopReason)
     }
 }

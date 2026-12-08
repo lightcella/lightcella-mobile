@@ -183,7 +183,7 @@ class QueueInvariantTest {
             }
 
             7 -> {
-                val level = listOf(50, 79, 80, 95).random(random)
+                val level = listOf(50, 79, 80, 84, 85, 95).random(random)
                 val charging = random.nextInt(4) == 0
                 battery(level, charging)
                 return "battery $level${if (charging) " charging" else ""}"

@@ -64,4 +64,21 @@ class VideosAndBatteryTest {
         assertEquals(Battery.Band.OVER, Battery.band(10, charging = false, minimum = 0))
         assertEquals(Battery.Band.OVER, Battery.band(-1, charging = false, minimum = 30))
     }
+
+    /** A level that comes back by a point or two once a run stops must not start it again. */
+    @Test
+    fun aRunWaitingForTheChargerGoesWithoutItOnlyWellOverTheMinimum() {
+        fun band(
+            level: Int,
+            minimum: Int = 30,
+        ) = Battery.band(level, charging = false, minimum = minimum)
+        assertEquals(Battery.Band.UNDER, band(29))
+        assertEquals(Battery.Band.WITHIN, band(30))
+        assertEquals(Battery.Band.WITHIN, band(30 + Battery.MARGIN - 1))
+        assertEquals(Battery.Band.OVER, band(30 + Battery.MARGIN))
+        // The highest minimum still lets a run go short of a full battery.
+        assertEquals(Battery.Band.WITHIN, band(Battery.HIGHEST, Battery.HIGHEST))
+        assertEquals(Battery.Band.OVER, band(Battery.HIGHEST + Battery.MARGIN, Battery.HIGHEST))
+        assertEquals(Battery.Band.OVER, Battery.band(30, charging = true, minimum = 30))
+    }
 }
