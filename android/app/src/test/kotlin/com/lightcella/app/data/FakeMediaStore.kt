@@ -24,6 +24,9 @@ class FakeMediaStore : ContentProvider() {
     /** Thrown by every query while set, as MediaStore does for a volume that went away mid-scan. */
     var failure: RuntimeException? = null
 
+    /** Thrown by the call for a volume's generation while set, as MediaStore does for a volume that went away. */
+    var generationFailure: RuntimeException? = null
+
     /** Answers every query with null, as a provider that is not ready does. */
     var unanswered = false
     private lateinit var db: SQLiteDatabase
@@ -51,6 +54,7 @@ class FakeMediaStore : ContentProvider() {
         extras: Bundle?,
     ): Bundle? {
         calls += method
+        if (method == "get_generation") generationFailure?.let { throw it }
         return Bundle().apply { putString("android.intent.extra.TEXT", "index-1") }
     }
 

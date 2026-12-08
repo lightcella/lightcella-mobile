@@ -91,6 +91,42 @@ class DatabaseRulesTest {
         db.close()
     }
 
+    @Test
+    fun recordsAreReadAPageAtATimeByMediaId() {
+        val db = BackupDatabase(context)
+        db.saveScan(
+            (1L..7L).map { BackupRecord(media(it * 3, 2), 0) },
+            emptyList(),
+            ScanPosition("v", 1, 0),
+            emptyMap(),
+        )
+        assertEquals(listOf(3L, 6L, 9L), db.records(0, 3).map { it.mediaId })
+        assertEquals(listOf(12L, 15L, 18L), db.records(9, 3).map { it.mediaId })
+        assertEquals(listOf(21L), db.records(18, 3).map { it.mediaId })
+        assertEquals(emptyList<Long>(), db.records(21, 3).map { it.mediaId })
+        assertEquals(db.find(6), db.records(3, 1).single())
+        db.close()
+    }
+
+    @Test
+    fun requeuingWhatWasSentTakesMoreThanOneBatch() {
+        val db = BackupDatabase(context)
+        val ids = 1L..1300L
+        db.saveScan(ids.map { BackupRecord(media(it, 2), 0) }, emptyList(), ScanPosition("v", 1, 0), emptyMap())
+        db.setRule(2, FolderRule.Everything)
+        for (id in ids) {
+            val state = if (id % 3 == 0L) BackupState.BLOCKED else BackupState.UPLOADED
+            db.save(db.find(id)!!.copy(state = state, contentHash = "h$id", size = 7))
+        }
+        db.requeueSent()
+        for (id in ids) {
+            val record = db.find(id)!!
+            assertEquals("id $id", if (id % 3 == 0L) BackupState.BLOCKED else BackupState.PENDING, record.state)
+            assertEquals("h$id", record.contentHash)
+        }
+        db.close()
+    }
+
     /** The schema of [version], as an install of that version has it. */
     private fun asVersion(
         raw: SQLiteDatabase,
