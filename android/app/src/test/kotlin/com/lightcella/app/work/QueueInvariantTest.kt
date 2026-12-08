@@ -111,7 +111,9 @@ class QueueInvariantTest {
             QueueThread.run {}
             val running = backup().count { it.state == WorkInfo.State.RUNNING }
             val held = going?.let { !it.stopped } == true
-            if ((running == 0 && !held) || (running == 1 && held)) {
+            // An end no run will take is dropped; one a run is still to take is waited for.
+            if (running == 0 && going == null) ends.clear()
+            if (ends.isEmpty() && ((running == 0 && going == null) || (running == 1 && held))) {
                 QueueThread.run {}
                 return
             }
@@ -137,6 +139,7 @@ class QueueInvariantTest {
             }
             Thread.sleep(10)
         }
+        fail("the run waiting did not start: ${backup().map { "${it.state} ${it.tags.filterNot { t -> '.' in t }}" }}")
     }
 
     private fun userAct(
@@ -224,7 +227,8 @@ class QueueInvariantTest {
     }
 
     private fun check(where: () -> String) {
-        val queue = Scheduler.observe(app)
+        // Read on the queue thread, as a change is never half done there.
+        val queue = QueueThread.run { Scheduler.observe(app) }
         val head = queue.head
         val held = queue.held
 
@@ -257,6 +261,7 @@ class QueueInvariantTest {
             battery(95)
             app.status.minBattery = 80
             app.status.paused = false
+            ends.clear()
             for (i in 1..40) {
                 log += step(random)
                 settle()

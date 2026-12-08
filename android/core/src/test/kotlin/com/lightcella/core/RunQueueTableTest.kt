@@ -102,62 +102,93 @@ class RunQueueTableTest {
         event: Event,
         effects: List<Effect>,
     ) {
-        val where = "$event on $queue, $phone: $effects"
-        assertTrue("no answer: $where", effects.isNotEmpty())
+        val where by lazy { "$event on $queue, $phone: $effects" }
+        ok(effects.isNotEmpty()) { "no answer: $where" }
         val fromWorker = event is Event.StartCheck || event is Event.RunEnded
         val finishes = effects.filterIsInstance<Effect.Finish>()
         val proceeds = effects.count { it == Effect.Proceed }
         if (fromWorker) {
             // A worker always learns what to answer WorkManager, or to go on: one, last.
-            assertEquals("one answer for the worker: $where", 1, finishes.size + proceeds)
-            assertTrue(
-                "the answer comes last: $where",
-                effects.last() is Effect.Finish || effects.last() == Effect.Proceed,
-            )
+            ok(finishes.size + proceeds == 1) { "one answer for the worker: $where" }
+            ok(effects.last() is Effect.Finish || effects.last() == Effect.Proceed) { "the answer comes last: $where" }
         } else {
-            assertEquals("no worker to answer: $where", 0, finishes.size + proceeds)
+            ok(finishes.size + proceeds == 0) { "no worker to answer: $where" }
         }
         val enqueues = effects.filterIsInstance<Effect.Enqueue>()
-        assertTrue("one run queued at most: $where", enqueues.size <= 1)
+        ok(enqueues.size <= 1) { "one run queued at most: $where" }
         enqueues.forEach { enqueue ->
             if (enqueue.mode == Mode.BEHIND_RUNNING) {
                 // Behind the run going, and nothing else: a chain is what WorkManager fails as one.
-                assertTrue("behind a run going only: $where", queue.head?.running == true && queue.tail.isEmpty())
+                ok(queue.head?.running == true && queue.tail.isEmpty()) { "behind a run going only: $where" }
             }
             // Make before break: what is queued comes before what it stands in for is taken away.
             val at = effects.indexOf(enqueue)
             effects.take(at).forEach { before ->
-                assertTrue(
-                    "queued before anything is taken away: $where",
-                    before != Effect.CancelQueue && before != Effect.CancelRecheck && before != Effect.CancelJob,
-                )
+                ok(before != Effect.CancelQueue && before != Effect.CancelRecheck && before != Effect.CancelJob) {
+                    "queued before anything is taken away: $where"
+                }
             }
         }
         effects.filterIsInstance<Effect.ArmRecheck>().forEach {
-            assertTrue("one reading armed, not two: $where", !queue.recheck.pending)
+            ok(!queue.recheck.pending) { "one reading armed, not two: $where" }
             val forCharger =
                 enqueues.any { e -> e.kind == Kind.FOR_CHARGER } ||
                     queue.held || Kind.FOR_CHARGER in queue.tail
-            assertTrue("a reading only for a run that waits for the charger: $where", forCharger)
+            ok(forCharger) { "a reading only for a run that waits for the charger: $where" }
         }
         if (Effect.Release in effects) {
             // The head as read, or the worker itself, which knows its own kind.
             val forCharger =
                 queue.head?.kind == Kind.FOR_CHARGER || (event as? Event.StartCheck)?.origin == Kind.FOR_CHARGER
-            assertTrue("only a run for the charger is released: $where", forCharger)
+            ok(forCharger) { "only a run for the charger is released: $where" }
         }
         if (phone.paused || !phone.setUp) {
-            assertTrue(
-                "nothing queued while paused or before the setup: $where",
-                enqueues.isEmpty() && Effect.Proceed !in effects && effects.none { it is Effect.ArmRecheck },
-            )
+            ok(
+                enqueues.isEmpty() && Effect.Proceed !in effects &&
+                    effects.none {
+                        it is Effect.ArmRecheck
+                    },
+            ) { "nothing queued while paused or before the setup: $where" }
         }
         // A Back up now in the queue stays one, whatever replaces it.
         if (phone.manual == Manual.IN_QUEUE) {
             enqueues.filter { it.mode == Mode.REPLACE }.forEach {
-                assertTrue("a Back up now stays one: $where", it.kind == Kind.MANUAL || event is Event.SettingsChanged)
+                ok(it.kind == Kind.MANUAL || event is Event.SettingsChanged) { "a Back up now stays one: $where" }
             }
         }
+        // The battery: under the minimum nothing but Back up now goes, and near it a run held stays held.
+        val manual = phone.manual != Manual.NONE
+        val minimumChanged = event is Event.SettingsChanged
+        if (Effect.Release in effects) {
+            ok(
+                phone.band == Band.OVER || minimumChanged ||
+                    (phone.band == Band.WITHIN && (event as? Event.StartCheck)?.origin == Kind.FOR_CHARGER),
+            ) { "released under the margin off the charger: $where" }
+        }
+        if (phone.band == Band.UNDER && Effect.Proceed in effects) {
+            ok((event as? Event.StartCheck)?.origin == Kind.MANUAL) { "a run goes under the minimum: $where" }
+        }
+        if (phone.band == Band.UNDER && !manual) {
+            ok(enqueues.none { it.kind == Kind.PLAIN }) { "a plain run queued under the minimum: $where" }
+        }
+        val userAct = event is Event.BackUpNow || event == Event.Resumed || minimumChanged
+        if (phone.band == Band.WITHIN && queue.held && !manual && !userAct) {
+            ok(enqueues.none { it.kind == Kind.PLAIN }) { "a run held near the minimum let go: $where" }
+        }
+        // A chain waiting is Reconcile's to bring back to one run first.
+        val oneWaiting = queue.tail.isEmpty() || queue.head?.running == true
+        if (event == Event.RecheckFired && phone.band != Band.OVER && queue.held && oneWaiting && phone.setUp &&
+            !phone.paused
+        ) {
+            ok(queue.recheck.pending || effects.any { it is Effect.ArmRecheck }) { "a run held unread: $where" }
+        }
+    }
+
+    private fun ok(
+        holds: Boolean,
+        message: () -> String,
+    ) {
+        if (!holds) fail(message())
     }
 
     /** The answers are chosen state by state: a catch-all would answer a new state or event without anyone deciding. */
