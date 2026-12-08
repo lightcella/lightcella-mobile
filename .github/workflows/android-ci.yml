@@ -1,7 +1,7 @@
 name: Android CI
 
-# Always starts, so the required android-ci check reports on every pull request. The build job is skipped
-# instead for drafts and for changes that cannot affect the app; a skipped job counts as passed.
+# Always starts, so the required android-ci check reports on every pull request. The build and lint jobs are skipped
+# instead for drafts and for changes that cannot affect them; a skipped job counts as passed.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -22,6 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       android: ${{ steps.diff.outputs.android }}
+      workflows: ${{ steps.diff.outputs.workflows }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
@@ -35,10 +36,19 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             echo android=true >> "$GITHUB_OUTPUT"
-          elif git diff --name-only "$BASE...$HEAD" | grep -qE '^(android|testdata|\.github/workflows)/'; then
+            echo workflows=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only "$BASE...$HEAD")
+          if grep -qE '^(android|testdata|\.github/workflows)/' <<< "$CHANGED"; then
             echo android=true >> "$GITHUB_OUTPUT"
           else
             echo android=false >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qE '^\.github/' <<< "$CHANGED"; then
+            echo workflows=true >> "$GITHUB_OUTPUT"
+          else
+            echo workflows=false >> "$GITHUB_OUTPUT"
           fi
 
   build:
@@ -72,8 +82,24 @@ jobs:
           path: android/*/build/reports/
           retention-days: 3
 
+  # actionlint checks the workflows' syntax, expressions and shell scripts (with the runner's shellcheck); zizmor
+  # checks them for security problems, configured in .github/zizmor.yml. Both from PyPI at a pinned version.
+  workflow-lint:
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: pipx run --spec actionlint-py==1.7.12.25 actionlint -color
+      # The token lets zizmor look up the actions the workflows use, for known vulnerabilities and impostor commits.
+      - run: pipx run zizmor==1.33.1 --format github .github/workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   android-ci:
-    needs: [changes, build]
+    needs: [changes, build, workflow-lint]
     if: always()
     runs-on: ubuntu-latest
     steps:
