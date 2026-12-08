@@ -345,8 +345,10 @@ object Scheduler {
 
             app.status.onlyWhileCharging && !battery.isCharging -> WaitingFor.CHARGING
 
-            // The user's own minimum, before Android's: it is what they can change.
-            BatteryState.now(app)?.holdsBack(app.status.minBattery) == true -> WaitingFor.MINIMUM_BATTERY
+            // The user's own minimum, before Android's: what they can change. Not for Back up now, which ignores it.
+            !app.status.startRequested && BatteryState.now(app)?.holdsBack(app.status.minBattery) == true -> {
+                WaitingFor.MINIMUM_BATTERY
+            }
 
             // WorkManager's "battery not low" is Android's own low-battery state, near 15 %.
             level in 0..15 && !battery.isCharging -> WaitingFor.BATTERY
