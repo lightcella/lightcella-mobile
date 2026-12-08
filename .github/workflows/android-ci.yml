@@ -68,7 +68,7 @@ jobs:
           java-version: 21
       # Validates the wrapper jar and writes the cache only from main.
       - uses: gradle/actions/setup-gradle@v6
-      - run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug ktlintCheck :app:assembleDebug
+      - run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug ktlintCheck :app:assembleDebug :app:compileBenchmarkAndroidTestKotlin
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch'
         with:

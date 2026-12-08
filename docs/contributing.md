@@ -14,10 +14,11 @@ Android Studio works too: open the `android/` folder.
 From `android/`:
 
 ```bash
-./gradlew :core:test :app:testDebugUnitTest   # unit tests
-./gradlew :app:lintDebug ktlintCheck          # lint and code style
-./gradlew :app:assembleDebug                  # app/build/outputs/apk/debug/app-debug.apk
-./gradlew ktlintFormat                        # fixes what ktlint can
+./gradlew :core:test :app:testDebugUnitTest       # unit tests
+./gradlew :app:lintDebug ktlintCheck              # lint and code style
+./gradlew :app:assembleDebug                      # app/build/outputs/apk/debug/app-debug.apk
+./gradlew ktlintFormat                            # fixes what ktlint can
+./gradlew :app:compileBenchmarkAndroidTestKotlin  # benchmarks, run on a phone (testing.md)
 ```
 
 Which kind of test goes where is in [testing.md](testing.md); how to publish a release, in
@@ -38,7 +39,7 @@ it can read a library's `.pom` where CI reads its `.module`. Keep the existing f
 entry no build reads costs nothing.
 
 ```bash
-GRADLE_USER_HOME=$(mktemp -d) ./gradlew --write-verification-metadata sha256 :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:lintDebug ktlintCheck
+GRADLE_USER_HOME=$(mktemp -d) ./gradlew --write-verification-metadata sha256 :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:lintDebug ktlintCheck :app:assembleBenchmarkAndroidTest
 ```
 
 A new dependency needs a reason: what it saves over writing the code, how much it adds to the APK, and who
