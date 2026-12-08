@@ -12,6 +12,7 @@ import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
@@ -48,12 +49,16 @@ class BackupWorker(
     @Volatile
     private var batteryStopped = false
 
+    /** Android stopped the run: its reason is the one told, and WorkManager runs it again. */
+    @Volatile
+    private var systemStopped = false
+
     override fun doWork(): Result {
         val app = applicationContext as LightcellaApp
         // The level cannot be a constraint: a run that starts below it waits for the charger instead. Not so for a run
         // the user asked for.
         if (!signal.manual && Scheduler.belowMinimum(app)) {
-            Scheduler.waitForCharger(app)
+            Scheduler.waitForCharger(app, again = Scheduler.FOR_CHARGER in tags)
             return Result.success()
         }
         val network = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) network else null
@@ -70,10 +75,11 @@ class BackupWorker(
             } finally {
                 watcher?.let(app::unregisterReceiver)
             }
-        // Only a run it cut short: one that finished, or ended for another reason, is scheduled as usual.
-        if (batteryStopped && outcome == RunOutcome.STOPPED) {
+        // Only a run it cut short: one that finished, or ended for another reason, is scheduled as usual. One Android
+        // stopped as well is retried by WorkManager, whose start finds the battery low and waits for the charger.
+        if (batteryStopped && !systemStopped && outcome == RunOutcome.STOPPED) {
             app.status.lastStopReason = StopReason.BATTERY
-            Scheduler.waitForCharger(app)
+            Scheduler.waitForCharger(app, again = false)
             return Result.success()
         }
         // A run the system stopped is retried by WorkManager once its constraints hold again.
@@ -113,6 +119,7 @@ class BackupWorker(
     }
 
     override fun onStopped() {
+        systemStopped = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             (applicationContext as LightcellaApp).status.lastStopReason = StopReason.of(stopReason)
         }
@@ -126,6 +133,28 @@ class BackupWorker(
         /** The backup itself: [Backup.run], or in a test of the queue around it, a run that ends as the test says. */
         @VisibleForTesting
         internal var run: (Context, Network?, StopSignal) -> RunOutcome = Backup::run
+    }
+}
+
+/**
+ * While a run waits for the charger: lets it go without one, at the time it had, when the battery is back over the
+ * minimum; else reads the level again later. Stops once no run waits for the charger.
+ */
+class BatteryRecheckWorker(
+    context: Context,
+    params: WorkerParameters,
+) : Worker(context, params) {
+    override fun doWork(): Result {
+        val app = applicationContext as LightcellaApp
+        if (app.status.paused) return Result.success()
+        val run = Scheduler.waitingForCharger(app) ?: return Result.success()
+        // Behind a run still going, replacing it would stop that one: looked at again later.
+        if (run.state == WorkInfo.State.BLOCKED || Scheduler.belowMinimum(app)) {
+            Scheduler.recheckBattery(app, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        } else {
+            Scheduler.noLongerWaitForCharger(app, run)
+        }
+        return Result.success()
     }
 }
 

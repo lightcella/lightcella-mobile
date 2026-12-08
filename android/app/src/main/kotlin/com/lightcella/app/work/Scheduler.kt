@@ -18,6 +18,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.lightcella.app.LightcellaApp
@@ -29,6 +30,8 @@ import com.lightcella.core.RunOutcome
 import com.lightcella.core.Scheduling
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 
@@ -37,7 +40,8 @@ import kotlin.time.toJavaDuration
  * - a new or changed photo or video wakes [TriggerWorker] through MediaStore, which starts a backup;
  * - a photo waits the wait before backing up before it is sent: a run is queued for when the first of those waiting has waited enough;
  * - while files that may be sent are waiting, a backup follows an hour after the last one;
- * - [KeepAliveWorker] runs weekly, re-arms the trigger and records that the app may still run.
+ * - [KeepAliveWorker] runs weekly, re-arms the trigger and records that the app may still run;
+ * - while a run waits for the charger, [BatteryRecheckWorker] reads the level again every [RECHECK].
  *
  * All backups go through one unique WorkManager queue, except *Back up now* on Android 14+ (a user-initiated job);
  * [Backup] lets one run at a time go.
@@ -46,6 +50,14 @@ object Scheduler {
     private const val BACKUP = "backup"
     private const val TRIGGER = "media-trigger"
     private const val KEEP_ALIVE = "keep-alive"
+    private const val BATTERY_RECHECK = "battery-recheck"
+
+    /** The tag of a run queued for the charger because the battery was under the user's minimum. */
+    internal const val FOR_CHARGER = "for-charger"
+
+    /** How often a run waiting for the charger has the level read again, and how long one queued again for it waits. */
+    internal val RECHECK = 30.minutes
+
     internal const val JOB_ID = 1
 
     /** Arms everything after connecting and at each start of the app. */
@@ -60,7 +72,7 @@ object Scheduler {
 
     fun disarm(context: Context) {
         val work = WorkManager.getInstance(context)
-        listOf(BACKUP, TRIGGER, KEEP_ALIVE).forEach(work::cancelUniqueWork)
+        listOf(BACKUP, TRIGGER, KEEP_ALIVE, BATTERY_RECHECK).forEach(work::cancelUniqueWork)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
         }
@@ -275,12 +287,14 @@ object Scheduler {
                         setInputData(workDataOf(BackupWorker.MANUAL to true))
                     } else {
                         setInitialDelay(delay.toJavaDuration())
+                        if (mustCharge) addTag(FOR_CHARGER)
                     }
                 }
                 // A run Android stops after its time limit goes on soon after, not after a growing wait.
                 .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
                 .build()
         WorkManager.getInstance(context).enqueueUniqueWork(BACKUP, policy, request)
+        if (mustCharge && !manual) recheckBattery(context)
     }
 
     /**
@@ -377,11 +391,54 @@ object Scheduler {
         return BatteryState.now(context)?.holdsBack(status.minBattery) == true
     }
 
-    /** Queues the run again for when the phone charges, behind the one that found the battery too low. */
-    internal fun waitForCharger(context: Context) {
+    /**
+     * Queues the run again for when the phone charges, behind the one that found the battery too low. [again] when that
+     * one was already waiting for the charger: Android then called the phone charging where the battery did not (a
+     * charge limit under the minimum, a port too weak to charge), and would start the next at once, over and over.
+     */
+    internal fun waitForCharger(
+        context: Context,
+        again: Boolean,
+    ) {
         val status = (context.applicationContext as LightcellaApp).status
         if (status.paused) return
-        enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.APPEND_OR_REPLACE, mustCharge = true)
+        val delay = if (again) RECHECK else Duration.ZERO
+        enqueueBackup(context, delay, ExistingWorkPolicy.APPEND_OR_REPLACE, mustCharge = true)
+    }
+
+    /**
+     * Has the level read again in [RECHECK]: a run waits for the charger, and nothing else says when the level rose
+     * without it (charged where the run could not go, then unplugged). [ExistingWorkPolicy.KEEP] leaves one already
+     * queued as it is, so that runs queued often do not put it off; [BatteryRecheckWorker] queues the next behind itself.
+     */
+    internal fun recheckBattery(
+        context: Context,
+        policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
+    ) {
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            BATTERY_RECHECK,
+            policy,
+            OneTimeWorkRequestBuilder<BatteryRecheckWorker>().setInitialDelay(RECHECK.toJavaDuration()).build(),
+        )
+    }
+
+    /** The run queued for the charger and not started yet, if there is one: behind a run going on, it is blocked. */
+    internal fun waitingForCharger(context: Context): WorkInfo? =
+        WorkManager
+            .getInstance(context)
+            .getWorkInfosForUniqueWork(BACKUP)
+            .get()
+            .firstOrNull {
+                (it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED) && FOR_CHARGER in it.tags
+            }
+
+    /** Queues [run] again without the charger, which the battery no longer needs, at the time it had. */
+    internal fun noLongerWaitForCharger(
+        context: Context,
+        run: WorkInfo,
+    ) {
+        val delay = (run.nextScheduleTimeMillis - System.currentTimeMillis()).coerceAtLeast(0).milliseconds
+        enqueueBackup(context, delay, ExistingWorkPolicy.REPLACE, mustCharge = false)
     }
 
     private fun constraints(
