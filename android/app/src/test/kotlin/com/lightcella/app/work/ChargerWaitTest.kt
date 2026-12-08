@@ -387,6 +387,20 @@ class ChargerWaitTest {
         assertFalse(Scheduler.FOR_CHARGER in queued().tags)
     }
 
+    /** A charge limit in the band: the phone on its charger never reaches the margin, and the run held goes there. */
+    @Test
+    fun aRunForTheChargerGoesAtTheMinimumOnTheCharger() {
+        battery(80)
+        var went = false
+        BackupWorker.run = { _, _, _ ->
+            went = true
+            RunOutcome.RETRY_LATER
+        }
+        runToItsEnd(Scheduler.FOR_CHARGER)
+        assertTrue(went)
+        assertFalse(Scheduler.FOR_CHARGER in queued().tags)
+    }
+
     /** U9: the minimum lowered so that the level is now in the band lets the run held under the old one go. */
     @Test
     fun theMinimumLoweredIntoTheBandLetsTheRunGo() {

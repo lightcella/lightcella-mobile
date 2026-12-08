@@ -276,8 +276,11 @@ class BackupRepository(
     /** The lowest battery level (percent) a run goes at unless charging; 0 for none. The waiting run takes it. */
     fun setMinBattery(percent: Int) =
         change {
-            app.status.minBattery = percent
-            Scheduler.restart(app, minimum = true)
+            // The same minimum confirmed again changes nothing: it must not let a run held for the charger go.
+            if (app.status.minBattery != percent) {
+                app.status.minBattery = percent
+                Scheduler.restart(app, minimum = true)
+            }
         }
 
     /** Whether videos are backed up: off leaves them out under any folder rule, on sends the ones the rules take in. */

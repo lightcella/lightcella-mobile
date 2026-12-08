@@ -94,24 +94,24 @@ class RunQueueTest {
         )
     }
 
+    /** On a charger at or over the minimum it goes: a charge limit in the band must not hold it for good. */
     @Test
-    fun aRunForTheChargerThatFindsTheBatteryOverTheBandGoesUntagged() {
+    fun aRunForTheChargerThatFindsTheBatteryAtTheMinimumGoesUntagged() {
         assertEquals(listOf(Release, Proceed), start(Kind.FOR_CHARGER, Band.OVER))
+        assertEquals(listOf(Release, Proceed), start(Kind.FOR_CHARGER, Band.WITHIN))
     }
 
     /** Android called the phone charging where the battery did not: the next must not start at once, over and over. */
     @Test
-    fun aRunForTheChargerUnderOrInTheBandWaitsAWhileBeforeTheNext() {
-        for (band in listOf(Band.UNDER, Band.WITHIN)) {
-            assertEquals(
-                listOf(
-                    Enqueue(Kind.FOR_CHARGER, Battery.RECHECK, Mode.BEHIND_RUNNING),
-                    ArmRecheck(Mode.REPLACE),
-                    success,
-                ),
-                start(Kind.FOR_CHARGER, band),
-            )
-        }
+    fun aRunForTheChargerUnderTheMinimumWaitsAWhileBeforeTheNext() {
+        assertEquals(
+            listOf(
+                Enqueue(Kind.FOR_CHARGER, Battery.RECHECK, Mode.BEHIND_RUNNING),
+                ArmRecheck(Mode.REPLACE),
+                success,
+            ),
+            start(Kind.FOR_CHARGER, Band.UNDER),
+        )
     }
 
     @Test

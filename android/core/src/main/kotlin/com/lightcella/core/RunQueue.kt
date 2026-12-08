@@ -327,14 +327,16 @@ object RunQueue {
 
             Kind.FOR_CHARGER -> {
                 when (phone.band) {
-                    // It goes as a plain run: stopped later for another reason, it must not come back held.
-                    Battery.Band.OVER -> {
+                    // It goes as a plain run: stopped later for another reason, it must not come back held. Within the
+                    // margin too: the margin is for going without the charger, and Android says the phone is on one
+                    // (a charge limit in the margin would hold it for good).
+                    Battery.Band.OVER, Battery.Band.WITHIN -> {
                         listOf(Effect.Release, Effect.Proceed)
                     }
 
                     // Android called the phone charging where the battery did not (a charge limit, a weak port), and
                     // would start the next at once, over and over: it waits a while instead.
-                    Battery.Band.UNDER, Battery.Band.WITHIN -> {
+                    Battery.Band.UNDER -> {
                         waitForCharger(queue, Battery.RECHECK)
                     }
                 }
