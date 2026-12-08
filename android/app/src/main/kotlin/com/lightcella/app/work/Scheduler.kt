@@ -78,6 +78,10 @@ object Scheduler {
                     ExistingPeriodicWorkPolicy.KEEP,
                     PeriodicWorkRequestBuilder<KeepAliveWorker>(7, TimeUnit.DAYS).build(),
                 ).await()
+            // A run lost when the app was stopped by force would otherwise wait for the next photo.
+            val status = (context.applicationContext as LightcellaApp).status
+            if (status.problem?.fixedOnPhone != true) schedule(context, ExistingWorkPolicy.KEEP)
+            reconcile(context)
         }
 
     fun disarm(context: Context): Unit =
@@ -471,14 +475,30 @@ object Scheduler {
         context: Context,
         read: Read,
         event: RunQueue.Event,
+    ): List<RunQueue.Effect> {
+        val effects = actOn(context, read, event)
+        // What it left, in order.
+        if (event != RunQueue.Event.Reconcile) actOn(context, read(context), RunQueue.Event.Reconcile)
+        return effects
+    }
+
+    private fun actOn(
+        context: Context,
+        read: Read,
+        event: RunQueue.Event,
         again: Boolean = false,
     ): List<RunQueue.Effect> {
         val app = context.applicationContext as LightcellaApp
         val effects = RunQueue.step(read.observed, phone(app), event)
         for (effect in effects) {
-            if (!act(app, read, effect) && !again) return decide(context, read(context), event, again = true)
+            if (!act(app, read, effect) && !again) return actOn(context, read(context), event, again = true)
         }
         return effects
+    }
+
+    /** The queue brought back in order: from the app's start, after the run lost with the app's stop is queued. */
+    internal fun reconcile(context: Context) {
+        QueueThread.run { decide(context, read(context), RunQueue.Event.Reconcile) }
     }
 
     /** What to do with a cell the queue should not reach: logged on a phone, failed on in a test. */

@@ -324,4 +324,37 @@ class ChargerWaitTest {
         assertEquals(0, waiting("backup").size)
         assertEquals(0, waiting("battery-recheck").size)
     }
+
+    /**
+     * A run waiting with another behind it (Android stopped it after its end queued the next, F7): WorkManager would
+     * fail them as one. One run in its place, waiting for the charger as the battery says.
+     */
+    @Test
+    fun aChainBackInTheQueueIsBroughtBackToOneRun() {
+        battery(50)
+        val work = WorkManager.getInstance(app)
+        val later = OneTimeWorkRequestBuilder<BackupWorker>().setInitialDelay(1, TimeUnit.HOURS)
+        work.enqueueUniqueWork("backup", ExistingWorkPolicy.REPLACE, later.build()).result.get()
+        work.enqueueUniqueWork("backup", ExistingWorkPolicy.APPEND_OR_REPLACE, later.build()).result.get()
+        assertEquals(
+            setOf(WorkInfo.State.BLOCKED, WorkInfo.State.ENQUEUED),
+            waiting("backup").map { it.state }.toSet(),
+        )
+        Scheduler.reconcile(app)
+        assertEquals(WorkInfo.State.ENQUEUED, queued().state)
+        assertTrue(Scheduler.FOR_CHARGER in queued().tags)
+        assertEquals(1, waiting("battery-recheck").size)
+    }
+
+    /** A reading of the level for a run that no longer waits for the charger is dropped. */
+    @Test
+    fun aReadingWithNoRunWaitingForTheChargerIsDropped() {
+        battery(50)
+        runToItsEnd()
+        battery(95)
+        app.status.minBattery = 0
+        Scheduler.restart(app, minimum = true)
+        assertFalse(Scheduler.FOR_CHARGER in queued().tags)
+        assertEquals(0, waiting("battery-recheck").size)
+    }
 }

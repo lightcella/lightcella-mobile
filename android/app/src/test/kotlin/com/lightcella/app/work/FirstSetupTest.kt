@@ -176,4 +176,16 @@ class FirstSetupTest {
         assertFalse(app.status.startRequested)
         assertFalse(backupQueued())
     }
+
+    /** A run lost when the app was stopped by force is queued again at the app's next start, not at the next photo. */
+    @Test
+    fun theAppsStartQueuesARunLostWithItsStop() {
+        shadowOf(app).grantPermissions(*MediaScanner.permissions.toTypedArray())
+        Connections.offerFolders(app)
+        app.status.setupDone = true
+        Backup.scanIfIdle(app, schedule = false)
+        assertFalse(backupQueued())
+        Scheduler.arm(app)
+        assertTrue(backupQueued())
+    }
 }

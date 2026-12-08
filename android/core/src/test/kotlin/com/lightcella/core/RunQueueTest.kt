@@ -529,4 +529,54 @@ class RunQueueTest {
             )
         }
     }
+
+    // Back in order.
+
+    private fun reconcile(
+        queue: Observed,
+        band: Band = Band.OVER,
+        paused: Boolean = false,
+    ) = act(queue, RunQueue.Event.Reconcile, band, paused = paused)
+
+    private val inOrder = listOf(Ignored("in order"))
+
+    @Test
+    fun aQueueInOrderIsLeftAsItIs() {
+        assertEquals(inOrder, reconcile(Observed.EMPTY))
+        assertEquals(inOrder, reconcile(Observed(Head(Kind.PLAIN, running = false), emptyList(), Recheck.NONE)))
+        assertEquals(inOrder, reconcile(waiting(Kind.FOR_CHARGER)))
+        assertEquals(inOrder, reconcile(going(Kind.PLAIN)))
+    }
+
+    @Test
+    fun theLevelIsReadWhileAndOnlyWhileARunWaitsForTheCharger() {
+        val unread = Observed(Head(Kind.FOR_CHARGER, running = false), emptyList(), Recheck.NONE)
+        assertEquals(listOf(ArmRecheck(Mode.REPLACE)), reconcile(unread))
+        val behind = Observed(Head(Kind.PLAIN, running = true), listOf(Kind.FOR_CHARGER), Recheck.NONE)
+        assertEquals(listOf(ArmRecheck(Mode.REPLACE)), reconcile(behind))
+        assertEquals(listOf(Effect.CancelRecheck), reconcile(waiting(Kind.PLAIN)))
+        assertEquals(listOf(Effect.CancelRecheck), reconcile(Observed(null, emptyList(), Recheck(true, false))))
+    }
+
+    /** F7: a run queued again after Android stopped it, with what its end queued behind it. */
+    @Test
+    fun aChainIsBroughtBackToOneRunUnlessARunGoes() {
+        val chain = Observed(Head(Kind.PLAIN, running = false), listOf(Kind.PLAIN), Recheck.NONE)
+        assertEquals(listOf(Enqueue(Kind.PLAIN, Duration.ZERO, Mode.REPLACE)), reconcile(chain))
+        assertEquals(
+            listOf(Enqueue(Kind.FOR_CHARGER, Duration.ZERO, Mode.REPLACE), ArmRecheck(Mode.REPLACE)),
+            reconcile(chain, Band.UNDER),
+        )
+        val behindRun = Observed(Head(Kind.PLAIN, running = true), listOf(Kind.PLAIN, Kind.PLAIN), Recheck.NONE)
+        assertEquals(listOf(Ignored("after the run")), reconcile(behindRun))
+    }
+
+    @Test
+    fun pausedNothingWaitsAndNothingReadsTheLevel() {
+        assertEquals(
+            listOf(Effect.CancelQueue, Effect.CancelRecheck),
+            reconcile(waiting(Kind.FOR_CHARGER), paused = true),
+        )
+        assertEquals(inOrder, reconcile(Observed.EMPTY, paused = true))
+    }
 }

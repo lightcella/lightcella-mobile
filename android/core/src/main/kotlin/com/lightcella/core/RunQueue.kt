@@ -135,6 +135,12 @@ object RunQueue {
 
         data object Disconnected : Event
 
+        /**
+         * After every other event, and from the app's start: the queue brought back to what the others keep it as. At
+         * most one run waits, and the level is read while, and only while, one waits for the charger.
+         */
+        data object Reconcile : Event
+
         /** *Back up now*'s job ended, after a run outside the queue. [next]: what [Scheduling.afterRun] wants. */
         data class JobEnded(
             val outcome: RunOutcome,
@@ -215,6 +221,10 @@ object RunQueue {
                 return listOf(Effect.CancelQueue, Effect.CancelRecheck, Effect.CancelJob)
             }
 
+            Event.Reconcile -> {
+                return reconcile(queue, phone)
+            }
+
             is Event.Wanted, is Event.SettingsChanged, Event.Resumed, is Event.BackUpNow, is Event.StartCheck,
             is Event.RunEnded, is Event.JobEnded, Event.RecheckFired,
             -> {}
@@ -222,7 +232,7 @@ object RunQueue {
         if (!phone.setUp) return listOf(Effect.Ignored("not set up")) + finishOf(event, Result.SUCCESS)
         if (phone.paused) return listOf(Effect.Ignored("paused")) + finishOf(event, Result.SUCCESS)
         return when (event) {
-            Event.Paused, Event.Disconnected -> emptyList()
+            Event.Paused, Event.Disconnected, Event.Reconcile -> emptyList()
 
             is Event.SettingsChanged -> settingsChanged(queue, phone, event)
 
@@ -252,7 +262,7 @@ object RunQueue {
             is Event.StartCheck, is Event.RunEnded -> listOf(Effect.Finish(result))
 
             is Event.Wanted, is Event.JobEnded, Event.RecheckFired, is Event.SettingsChanged, Event.Paused,
-            Event.Resumed, is Event.BackUpNow, Event.Disconnected,
+            Event.Resumed, is Event.BackUpNow, Event.Disconnected, Event.Reconcile,
             -> emptyList()
         }
 
@@ -423,6 +433,45 @@ object RunQueue {
     ): List<Effect> {
         val kind = kindOf(queue, phone, forgetHeld)
         return listOf(Effect.Enqueue(kind, runIn, Mode.REPLACE)) + recheckFor(kind, queue)
+    }
+
+    private fun reconcile(
+        queue: Observed,
+        phone: Phone,
+    ): List<Effect> {
+        val head = queue.head
+        val reading = queue.recheck.pending || queue.recheck.running
+        if (!phone.setUp || phone.paused) {
+            val effects =
+                (if (head != null) listOf(Effect.CancelQueue) else emptyList()) +
+                    (if (queue.recheck.pending) listOf(Effect.CancelRecheck) else emptyList())
+            return effects.ifEmpty { listOf(Effect.Ignored("in order")) }
+        }
+        if (head == null) {
+            return listOf(if (queue.recheck.pending) Effect.CancelRecheck else Effect.Ignored("in order"))
+        }
+        if (head.running) {
+            // More than one behind a run going: left to it, as replacing would stop it; a process death between an
+            // append and its answer is the only way there.
+            if (queue.tail.size > 1) return listOf(Effect.Ignored("after the run"))
+            return if (Kind.FOR_CHARGER in queue.tail && !reading) {
+                recheckFor(Kind.FOR_CHARGER, queue)
+            } else {
+                listOf(Effect.Ignored("in order"))
+            }
+        }
+        // A run waiting with others behind it (it was stopped and is queued again, with what its end queued): one run
+        // in place of the chain, which WorkManager would fail as one.
+        if (queue.tail.isNotEmpty()) return replaceWith(queue, phone, Duration.ZERO)
+        return when (head.kind) {
+            Kind.FOR_CHARGER -> {
+                if (reading) listOf(Effect.Ignored("in order")) else recheckFor(Kind.FOR_CHARGER, queue)
+            }
+
+            Kind.PLAIN, Kind.MANUAL -> {
+                if (queue.recheck.pending) listOf(Effect.CancelRecheck) else listOf(Effect.Ignored("in order"))
+            }
+        }
     }
 
     /** Nothing goes, nothing waits, and nothing reads the level; the flag is written already. */
