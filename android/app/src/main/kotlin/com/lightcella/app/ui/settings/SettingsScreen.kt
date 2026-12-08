@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
@@ -146,7 +147,7 @@ fun SettingsContent(
                     } else {
                         stringResource(R.string.settings_battery_value, state.minBattery)
                     },
-                    stringResource(R.string.settings_battery_details, Battery.MARGIN),
+                    pluralStringResource(R.plurals.settings_battery_details, Battery.MARGIN, Battery.MARGIN),
                 ) { choosingBattery = true }
             },
             {

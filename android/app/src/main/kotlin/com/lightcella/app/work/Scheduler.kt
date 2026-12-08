@@ -319,7 +319,10 @@ object Scheduler {
     private fun waitsForMinimum(app: LightcellaApp) =
         when (band(app)) {
             Battery.Band.UNDER -> true
-            Battery.Band.WITHIN -> observe(app).held
+
+            // Read on the queue thread, as the queue decides it: never between two effects of one change.
+            Battery.Band.WITHIN -> QueueThread.run { observe(app).held }
+
             Battery.Band.OVER -> false
         }
 

@@ -210,7 +210,7 @@ class RunQueueTest {
         )
     }
 
-    /** The watcher stopped it as it was ending anyway: it is taken as it ended */
+    /** The watcher stopped it as it was ending anyway: it is taken as it ended. */
     @Test
     fun aBatteryStopOfARunThatEndedAnywayIsTakenAsItEnded() {
         assertEquals(
@@ -348,7 +348,7 @@ class RunQueueTest {
         )
     }
 
-    /** A queued run that stays needs nothing more: no reading of the level for a plain run */
+    /** A queued run that stays needs nothing more: no reading of the level for a plain run. */
     @Test
     fun aKeptRunStaysAsItIs() {
         for (kind in Kind.entries) {

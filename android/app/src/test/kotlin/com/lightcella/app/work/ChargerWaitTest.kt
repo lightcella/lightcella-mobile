@@ -214,7 +214,7 @@ class ChargerWaitTest {
         assertEquals(1, waiting("battery-recheck").size)
     }
 
-    /** A plain run queued over the minimum and kept as it is under it: nothing reads the level for it */
+    /** A plain run queued over the minimum and kept as it is under it: nothing reads the level for it. */
     @Test
     fun aKeptPlainRunHasNoReadingOfTheLevel() {
         battery(95)

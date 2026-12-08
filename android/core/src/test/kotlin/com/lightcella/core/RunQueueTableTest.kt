@@ -194,7 +194,12 @@ class RunQueueTableTest {
     /** The answers are chosen state by state: a catch-all would answer a new state or event without anyone deciding. */
     @Test
     fun theDecisionsHaveNoCatchAll() {
-        val source = File("src/main/kotlin/com/lightcella/core/RunQueue.kt").readText()
+        // Comments may name the construct; only code counts.
+        val source =
+            File("src/main/kotlin/com/lightcella/core/RunQueue.kt")
+                .readText()
+                .replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "")
+                .replace(Regex("""//.*"""), "")
         val catchAll = Regex("""\belse\s*->""")
         assertTrue("RunQueue.kt has an else -> branch", !catchAll.containsMatchIn(source))
     }
