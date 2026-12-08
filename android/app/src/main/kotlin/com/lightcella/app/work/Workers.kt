@@ -18,7 +18,9 @@ import androidx.work.WorkerParameters
 import com.lightcella.app.LightcellaApp
 import com.lightcella.app.data.Problem
 import com.lightcella.app.data.StopReason
+import com.lightcella.core.Battery
 import com.lightcella.core.RunOutcome
+import com.lightcella.core.RunQueue
 
 /** Woken by MediaStore: starts a backup, then waits for the next change. */
 class TriggerWorker(
@@ -48,44 +50,44 @@ class BackupWorker(
     @Volatile
     private var batteryStopped = false
 
-    /** Android stopped the run: its reason is the one told, and WorkManager runs it again. */
-    @Volatile
-    private var systemStopped = false
-
+    /** The queue decides ([com.lightcella.core.RunQueue.step]): this asks it at the start and at the end of the run. */
     override fun doWork(): Result {
         val app = applicationContext as LightcellaApp
-        // The level cannot be a constraint: a run that starts below it waits for the charger instead. Not so for a run
-        // the user asked for.
-        if (!signal.manual && Scheduler.belowMinimum(app)) {
-            Scheduler.waitForCharger(app, forCharger = Scheduler.FOR_CHARGER in tags)
-            return Result.success()
-        }
+        val origin =
+            when {
+                // From its input data, not its tag: one queued by an older version has none.
+                signal.manual -> RunQueue.Kind.MANUAL
+
+                Scheduler.FOR_CHARGER in tags -> RunQueue.Kind.FOR_CHARGER
+
+                else -> RunQueue.Kind.PLAIN
+            }
+        val start = Scheduler.startCheck(app, id, origin) { isStopped }
+        if (RunQueue.Effect.Proceed !in start) return resultOf(start)
         val network = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) network else null
         val watcher = watchBattery(app)
+        var threw = false
         val outcome =
             try {
                 run(applicationContext, network, signal)
             } catch (e: Exception) {
-                // A bug must not leave nothing queued. The hourly retry is queued behind this run, and WorkManager
-                // fails what is queued behind a run that fails: the run ends as a success, and the error is logged.
+                // A bug must not leave nothing queued: the run is taken as one that left files.
                 Log.e(TAG, "backup run failed", e)
-                Scheduler.next(applicationContext, RunOutcome.RETRY_LATER)
-                return Result.success()
+                threw = true
+                RunOutcome.RETRY_LATER
             } finally {
                 watcher?.let(app::unregisterReceiver)
             }
-        // Only a run it cut short: one that finished, or ended for another reason, is scheduled as usual. One Android
-        // stopped as well is retried by WorkManager, whose start finds the battery low and waits for the charger.
-        if (batteryStopped && !systemStopped && outcome == RunOutcome.STOPPED) {
-            app.status.lastStopReason = StopReason.BATTERY
-            Scheduler.waitForCharger(app, forCharger = false)
-            return Result.success()
-        }
-        // A run the system stopped is retried by WorkManager once its constraints hold again.
-        if (outcome == RunOutcome.STOPPED && signal.stopped) return Result.retry()
-        Scheduler.next(applicationContext, outcome)
-        return Result.success()
+        return resultOf(Scheduler.runEnded(app, id, outcome, batteryStopped, threw) { isStopped })
     }
+
+    private fun resultOf(effects: List<RunQueue.Effect>): Result =
+        when (effects.filterIsInstance<RunQueue.Effect.Finish>().lastOrNull()?.result) {
+            // Android stopped it, or it was replaced: WorkManager runs it again, or drops the answer.
+            RunQueue.Result.RETRY -> Result.retry()
+
+            RunQueue.Result.SUCCESS, null -> Result.success()
+        }
 
     /** Stops the run when the battery falls under the user's minimum unless it charges; null when none is to watch. */
     private fun watchBattery(app: LightcellaApp): BroadcastReceiver? {
@@ -97,7 +99,7 @@ class BackupWorker(
                     intent: Intent,
                 ) {
                     val state = BatteryState.of(intent) ?: return
-                    if (state.holdsBack(app.status.minBattery)) {
+                    if (state.band(app.status.minBattery) == Battery.Band.UNDER) {
                         batteryStopped = true
                         signal.stop()
                     }
@@ -118,7 +120,6 @@ class BackupWorker(
     }
 
     override fun onStopped() {
-        systemStopped = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             (applicationContext as LightcellaApp).status.lastStopReason = StopReason.of(stopReason)
         }

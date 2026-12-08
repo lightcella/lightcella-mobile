@@ -1,0 +1,251 @@
+package com.lightcella.core
+
+import com.lightcella.core.Battery.Band
+import com.lightcella.core.RunQueue.Effect
+import com.lightcella.core.RunQueue.Effect.ArmRecheck
+import com.lightcella.core.RunQueue.Effect.Enqueue
+import com.lightcella.core.RunQueue.Effect.Finish
+import com.lightcella.core.RunQueue.Effect.Ignored
+import com.lightcella.core.RunQueue.Effect.Proceed
+import com.lightcella.core.RunQueue.Effect.RecordBatteryStop
+import com.lightcella.core.RunQueue.Effect.Release
+import com.lightcella.core.RunQueue.Event.RunEnded
+import com.lightcella.core.RunQueue.Event.StartCheck
+import com.lightcella.core.RunQueue.Head
+import com.lightcella.core.RunQueue.Kind
+import com.lightcella.core.RunQueue.Manual
+import com.lightcella.core.RunQueue.Mode
+import com.lightcella.core.RunQueue.Observed
+import com.lightcella.core.RunQueue.Phone
+import com.lightcella.core.RunQueue.Recheck
+import com.lightcella.core.RunQueue.Result
+import com.lightcella.core.RunQueue.Want
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+
+/** The start and the end of a run, cell by cell, in each band of the battery. */
+class RunQueueTest {
+    private fun phone(
+        band: Band = Band.OVER,
+        paused: Boolean = false,
+        setUp: Boolean = true,
+        manual: Manual = Manual.NONE,
+    ) = Phone(setUp, paused, band, manual, runActive = false)
+
+    private fun running(
+        kind: Kind,
+        tail: List<Kind> = emptyList(),
+        recheck: Recheck = Recheck.NONE,
+    ) = Observed(Head(kind, running = true), tail, recheck)
+
+    private val success = Finish(Result.SUCCESS)
+    private val retry = Finish(Result.RETRY)
+    private val nothingFollows = listOf(Ignored("one already follows"), success)
+
+    private fun step(
+        queue: Observed,
+        phone: Phone,
+        event: RunQueue.Event,
+    ) = RunQueue.step(queue, phone, event)
+
+    private fun start(
+        origin: Kind,
+        band: Band,
+        tail: List<Kind> = emptyList(),
+        recheck: Recheck = Recheck.NONE,
+    ) = step(running(origin, tail, recheck), phone(band), StartCheck(origin, current = true))
+
+    private fun ended(
+        outcome: RunOutcome,
+        band: Band = Band.OVER,
+        next: Want = Want.RunIn(60.minutes),
+        tail: List<Kind> = emptyList(),
+        batteryStopped: Boolean = false,
+        threw: Boolean = false,
+        current: Boolean = true,
+        manual: Manual = Manual.NONE,
+    ) = step(
+        running(Kind.PLAIN, tail),
+        phone(band, manual = manual),
+        RunEnded(current, outcome, batteryStopped, threw, next),
+    )
+
+    // The start.
+
+    @Test
+    fun aPlainRunGoesOverTheMinimumAndInTheBand() {
+        assertEquals(listOf(Proceed), start(Kind.PLAIN, Band.OVER))
+        assertEquals(listOf(Proceed), start(Kind.PLAIN, Band.WITHIN))
+    }
+
+    @Test
+    fun aPlainRunUnderTheMinimumWaitsForTheChargerAtOnceWithTheLevelReadAgain() {
+        assertEquals(
+            listOf(Enqueue(Kind.FOR_CHARGER, Duration.ZERO, Mode.BEHIND_RUNNING), ArmRecheck(Mode.REPLACE), success),
+            start(Kind.PLAIN, Band.UNDER),
+        )
+    }
+
+    @Test
+    fun aRunForTheChargerThatFindsTheBatteryOverTheBandGoesUntagged() {
+        assertEquals(listOf(Release, Proceed), start(Kind.FOR_CHARGER, Band.OVER))
+    }
+
+    /** Android called the phone charging where the battery did not: the next must not start at once, over and over. */
+    @Test
+    fun aRunForTheChargerUnderOrInTheBandWaitsAWhileBeforeTheNext() {
+        for (band in listOf(Band.UNDER, Band.WITHIN)) {
+            assertEquals(
+                listOf(
+                    Enqueue(Kind.FOR_CHARGER, Battery.RECHECK, Mode.BEHIND_RUNNING),
+                    ArmRecheck(Mode.REPLACE),
+                    success,
+                ),
+                start(Kind.FOR_CHARGER, band),
+            )
+        }
+    }
+
+    @Test
+    fun aBackUpNowGoesWhateverTheBattery() {
+        for (band in Band.entries) assertEquals(listOf(Proceed), start(Kind.MANUAL, band))
+    }
+
+    @Test
+    fun aRunThatWaitsForTheChargerQueuesNothingBehindOneAlreadyFollowing() {
+        assertEquals(nothingFollows, start(Kind.PLAIN, Band.UNDER, tail = listOf(Kind.PLAIN)))
+        assertEquals(nothingFollows, start(Kind.FOR_CHARGER, Band.UNDER, tail = listOf(Kind.PLAIN)))
+    }
+
+    @Test
+    fun theLevelIsReadAgainOnceNotTwice() {
+        val reading = Recheck(pending = false, running = true)
+        assertEquals(ArmRecheck(Mode.BEHIND_RUNNING), start(Kind.PLAIN, Band.UNDER, recheck = reading)[1])
+        val armed = Recheck(pending = true, running = false)
+        assertEquals(
+            listOf(Enqueue(Kind.FOR_CHARGER, Duration.ZERO, Mode.BEHIND_RUNNING), success),
+            start(Kind.PLAIN, Band.UNDER, recheck = armed),
+        )
+    }
+
+    /** WorkManager started it while a change replaced or stopped it: it does nothing, and its answer is not a success. */
+    @Test
+    fun aRunNoLongerTheHeadDoesNothing() {
+        for (origin in Kind.entries) {
+            assertEquals(
+                listOf(Ignored("replaced or stopped"), retry),
+                step(running(Kind.PLAIN), phone(Band.UNDER), StartCheck(origin, current = false)),
+            )
+        }
+    }
+
+    @Test
+    fun nothingGoesWhilePausedOrBeforeTheSetup() {
+        val event = StartCheck(Kind.PLAIN, current = true)
+        assertEquals(listOf(Ignored("paused"), success), step(running(Kind.PLAIN), phone(paused = true), event))
+        assertEquals(listOf(Ignored("not set up"), success), step(running(Kind.PLAIN), phone(setUp = false), event))
+    }
+
+    // The end.
+
+    @Test
+    fun theRunAfterOneIsQueuedBehindItAsTheBatteryStands() {
+        assertEquals(
+            listOf(Enqueue(Kind.PLAIN, 60.minutes, Mode.BEHIND_RUNNING), success),
+            ended(RunOutcome.RETRY_LATER),
+        )
+        // In the band the run just went: the next is plain.
+        assertEquals(
+            listOf(Enqueue(Kind.PLAIN, 60.minutes, Mode.BEHIND_RUNNING), success),
+            ended(RunOutcome.RETRY_LATER, Band.WITHIN),
+        )
+        assertEquals(
+            listOf(Enqueue(Kind.FOR_CHARGER, 60.minutes, Mode.BEHIND_RUNNING), ArmRecheck(Mode.REPLACE), success),
+            ended(RunOutcome.RETRY_LATER, Band.UNDER),
+        )
+        assertEquals(
+            listOf(Enqueue(Kind.MANUAL, Duration.ZERO, Mode.BEHIND_RUNNING), success),
+            ended(RunOutcome.DONE, Band.UNDER, Want.RunIn(Duration.ZERO), manual = Manual.IN_QUEUE),
+        )
+    }
+
+    @Test
+    fun aRunThatLeavesNothingQueuesNothing() {
+        assertEquals(listOf(success), ended(RunOutcome.DONE, next = Want.Nothing(drop = false)))
+    }
+
+    /** Behind a run already following, another would make a chain WorkManager fails as one. */
+    @Test
+    fun aRunQueuesNothingBehindOneAlreadyFollowing() {
+        assertEquals(nothingFollows, ended(RunOutcome.DONE, tail = listOf(Kind.FOR_CHARGER)))
+    }
+
+    /** A bug in the run: its retry is queued, and it ends as a success so what follows it is not failed with it. */
+    @Test
+    fun aRunThatThrewQueuesItsRetryAndSucceeds() {
+        assertEquals(
+            listOf(Enqueue(Kind.PLAIN, 60.minutes, Mode.BEHIND_RUNNING), success),
+            ended(RunOutcome.RETRY_LATER, threw = true),
+        )
+    }
+
+    @Test
+    fun aRunStoppedForTheBatteryWaitsForTheCharger() {
+        assertEquals(
+            listOf(
+                RecordBatteryStop,
+                Enqueue(Kind.FOR_CHARGER, Duration.ZERO, Mode.BEHIND_RUNNING),
+                ArmRecheck(Mode.REPLACE),
+                success,
+            ),
+            ended(RunOutcome.STOPPED, Band.UNDER, batteryStopped = true),
+        )
+    }
+
+    /** The watcher stopped it as it was ending anyway: it is taken as it ended (U6). */
+    @Test
+    fun aBatteryStopOfARunThatEndedAnywayIsTakenAsItEnded() {
+        assertEquals(
+            listOf(Enqueue(Kind.FOR_CHARGER, 60.minutes, Mode.BEHIND_RUNNING), ArmRecheck(Mode.REPLACE), success),
+            ended(RunOutcome.RETRY_LATER, Band.UNDER, batteryStopped = true),
+        )
+    }
+
+    /** Android stopped it too, or it was replaced: WorkManager runs it again, and it queues nothing. */
+    @Test
+    fun aRunNoLongerTheHeadQueuesNothingAndRetries() {
+        assertEquals(
+            listOf(Ignored("replaced or stopped"), retry),
+            ended(RunOutcome.STOPPED, Band.UNDER, batteryStopped = true, current = false),
+        )
+        assertEquals(listOf(Ignored("replaced or stopped"), retry), ended(RunOutcome.DONE, current = false))
+    }
+
+    @Test
+    fun aStopWithNoReasonCannotHappen() {
+        val effects = ended(RunOutcome.STOPPED)
+        assertTrue(effects.first() is Effect.Unreachable)
+        assertEquals(retry, effects.last())
+    }
+
+    // The kind of a new run.
+
+    @Test
+    fun inTheBandARunIsHeldOnlyWhenOneIsHeldAlready() {
+        val held = Observed(Head(Kind.FOR_CHARGER, running = false), emptyList(), Recheck.NONE)
+        val plain = Observed(Head(Kind.PLAIN, running = false), emptyList(), Recheck.NONE)
+        val heldBehind = Observed(Head(Kind.PLAIN, running = true), listOf(Kind.FOR_CHARGER), Recheck.NONE)
+        // A run for the charger that started is not held: it went.
+        val gone = Observed(Head(Kind.FOR_CHARGER, running = true), emptyList(), Recheck.NONE)
+        assertEquals(Kind.FOR_CHARGER, RunQueue.kindOf(held, phone(Band.WITHIN)))
+        assertEquals(Kind.FOR_CHARGER, RunQueue.kindOf(heldBehind, phone(Band.WITHIN)))
+        assertEquals(Kind.PLAIN, RunQueue.kindOf(plain, phone(Band.WITHIN)))
+        assertEquals(Kind.PLAIN, RunQueue.kindOf(gone, phone(Band.WITHIN)))
+        assertEquals(Kind.PLAIN, RunQueue.kindOf(held, phone(Band.OVER)))
+        assertEquals(Kind.FOR_CHARGER, RunQueue.kindOf(plain, phone(Band.UNDER)))
+        assertEquals(Kind.MANUAL, RunQueue.kindOf(held, phone(Band.UNDER, manual = Manual.IN_QUEUE)))
+    }
+}

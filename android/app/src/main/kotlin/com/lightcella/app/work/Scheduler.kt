@@ -11,6 +11,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -32,6 +33,7 @@ import com.lightcella.core.Plan
 import com.lightcella.core.RunOutcome
 import com.lightcella.core.RunQueue
 import com.lightcella.core.Scheduling
+import java.util.UUID
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
@@ -276,7 +278,7 @@ object Scheduler {
     /**
      * The next run after this one: the retry this outcome owes is stored, and the run is queued for the sooner of it and
      * the time the first photo still waiting is ready. Photos that changed meanwhile were not scanned (a run holds the
-     * scan): they are now. Called from the run itself: it queues behind it, never replaces it.
+     * scan): they are now. Called from *Back up now*'s job when its run ends.
      */
     internal fun next(
         context: Context,
@@ -412,7 +414,7 @@ object Scheduler {
             }
 
             // The user's own minimum, before Android's: what they can change. Not for Back up now, which ignores it.
-            !app.status.startRequested && BatteryState.now(app)?.holdsBack(app.status.minBattery) == true -> {
+            !app.status.startRequested && band(app) == Battery.Band.UNDER -> {
                 WaitingFor.MINIMUM_BATTERY
             }
 
@@ -428,33 +430,66 @@ object Scheduler {
     }
 
     /**
-     * Whether the battery is under the minimum the user set, and not charging: a level cannot be a constraint, so the
-     * run waits for the charger instead, the one thing that raises it.
+     * Where the battery stands against the minimum the user set: under it and not charging, a run waits for the charger
+     * instead, the one thing that raises it, as a level cannot be a constraint.
      */
-    internal fun belowMinimum(context: Context): Boolean {
+    internal fun band(context: Context): Battery.Band {
         val status = (context.applicationContext as LightcellaApp).status
-        if (status.minBattery == 0) return false
-        return BatteryState.now(context)?.holdsBack(status.minBattery) == true
+        return BatteryState.now(context)?.band(status.minBattery) ?: Battery.Band.OVER
     }
 
+    private fun belowMinimum(context: Context) = band(context) == Battery.Band.UNDER
+
     /**
-     * Queues the run again for when the phone charges, behind the one that found the battery too low, which was itself
-     * queued for the charger when [forCharger]: see [Battery.chargerRunIn].
+     * A worker's first act: whether its run goes, or is queued again for the charger. Nothing before it: a run
+     * WorkManager starts while a change replaces it finds, here, that it is no longer the head, and does nothing.
      */
-    internal fun waitForCharger(
+    internal fun startCheck(
         context: Context,
-        forCharger: Boolean,
-    ): Unit =
+        id: UUID,
+        origin: RunQueue.Kind,
+        stopped: () -> Boolean,
+    ): List<RunQueue.Effect> =
         QueueThread.run {
-            val status = (context.applicationContext as LightcellaApp).status
-            if (status.paused) return@run
-            enqueueBackup(
-                context,
-                Battery.chargerRunIn(forCharger),
-                ExistingWorkPolicy.APPEND_OR_REPLACE,
-                mustCharge = true,
-            )
+            val read = read(context)
+            decide(context, read, RunQueue.Event.StartCheck(origin, read.isRunning(id) && !stopped()))
         }
+
+    /**
+     * A worker's last act, after its run: what follows it. [threw]: the run failed on a bug, and [outcome] is
+     * [RunOutcome.RETRY_LATER] in its place. Photos that changed meanwhile were not scanned (a run holds the scan): they
+     * are now, before, as the queue's thread takes no lock.
+     */
+    internal fun runEnded(
+        context: Context,
+        id: UUID,
+        outcome: RunOutcome,
+        batteryStopped: Boolean,
+        threw: Boolean,
+        stopped: () -> Boolean,
+    ): List<RunQueue.Effect> {
+        val app = context.applicationContext as LightcellaApp
+        val status = app.status
+        // Photos that waited enough while it ran, or changed meanwhile, are due; the rest of the files left are for the
+        // retry, and only a photo still waiting can come sooner.
+        if (status.changedDuringRun && !status.paused &&
+            (outcome == RunOutcome.DONE || outcome == RunOutcome.RETRY_LATER)
+        ) {
+            runCatching { Backup.scanIfIdle(app, schedule = false) }
+        }
+        return QueueThread.run {
+            val read = read(context)
+            val current = read.isRunning(id) && !stopped()
+            val now = System.currentTimeMillis() / 1000
+            if (current && outcome != RunOutcome.STOPPED) {
+                status.changedDuringRun = false
+                status.retryDueAt = Scheduling.retryDueAt(outcome, now, status.paused)
+            }
+            val next = scheduling(app).afterRun(outcome, now, status.paused).runIn
+            val want = next?.let { RunQueue.Want.RunIn(it) } ?: RunQueue.Want.Nothing(drop = false)
+            decide(context, read, RunQueue.Event.RunEnded(current, outcome, batteryStopped, threw, want))
+        }
+    }
 
     /**
      * Has the level read again in [Battery.RECHECK], for [Battery.recheck]. [ExistingWorkPolicy.KEEP] leaves one already
@@ -506,20 +541,143 @@ object Scheduler {
                 recheckBattery(context, ExistingWorkPolicy.APPEND_OR_REPLACE)
             }
 
-            // Updated, not replaced: it may have started since it was read, and replacing would stop it. An update keeps
-            // the time it was queued at, so the same delay keeps the time it had.
             Battery.Recheck.Release -> {
-                val queued = headOf(backup)!!
-                val delay = queued.initialDelayMillis.milliseconds
-                val request = backupRequest(app.status, delay, manual = false, mustCharge = false).setId(queued.id)
-                WorkManager.getInstance(context).updateWork(request.build()).get()
+                release(app, headOf(backup)!!)
             }
         }
     }
 
     /** The backup queue and the battery recheck, as they stand. */
-    internal fun observe(context: Context): RunQueue.Observed =
-        observed(works(context, BACKUP), works(context, BATTERY_RECHECK))
+    internal fun observe(context: Context): RunQueue.Observed = read(context).observed
+
+    /** The queue as read, with the work at its head: a worker is current while it is that head, running. */
+    private class Read(
+        val observed: RunQueue.Observed,
+        val head: WorkInfo?,
+    ) {
+        fun isRunning(id: UUID) = head?.id == id && head.state == WorkInfo.State.RUNNING
+    }
+
+    private fun read(context: Context): Read {
+        val backup = works(context, BACKUP)
+        return Read(observed(backup, works(context, BATTERY_RECHECK)), headOf(backup))
+    }
+
+    private fun phone(app: LightcellaApp): RunQueue.Phone {
+        val status = app.status
+        return RunQueue.Phone(
+            setUp = status.setupDone,
+            paused = status.paused,
+            band = band(app),
+            manual =
+                when {
+                    !status.startRequested -> RunQueue.Manual.NONE
+                    status.startByJob -> RunQueue.Manual.AS_JOB
+                    else -> RunQueue.Manual.IN_QUEUE
+                },
+            runActive = Backup.active.value,
+        )
+    }
+
+    /** What [event] does to the queue as [read]: decided in [RunQueue.step], then done, in order. */
+    private fun decide(
+        context: Context,
+        read: Read,
+        event: RunQueue.Event,
+    ): List<RunQueue.Effect> {
+        val app = context.applicationContext as LightcellaApp
+        val effects = RunQueue.step(read.observed, phone(app), event)
+        effects.forEach { act(app, read, it) }
+        return effects
+    }
+
+    /** What to do with a cell the queue should not reach: logged on a phone, failed on in a test. */
+    @VisibleForTesting
+    internal var unreachable: (String) -> Unit = { Log.e(TAG, "unreachable: $it") }
+
+    private fun act(
+        app: LightcellaApp,
+        read: Read,
+        effect: RunQueue.Effect,
+    ) {
+        val work = WorkManager.getInstance(app)
+        when (effect) {
+            is RunQueue.Effect.Enqueue -> {
+                val request =
+                    backupRequest(
+                        app.status,
+                        effect.runIn,
+                        manual = effect.kind == RunQueue.Kind.MANUAL,
+                        mustCharge = effect.kind == RunQueue.Kind.FOR_CHARGER,
+                    ).build()
+                work.enqueueUniqueWork(BACKUP, policyOf(effect.mode), request).await()
+            }
+
+            RunQueue.Effect.Release -> {
+                read.head?.let { release(app, it) }
+            }
+
+            RunQueue.Effect.CancelQueue -> {
+                work.cancelUniqueWork(BACKUP).await()
+            }
+
+            is RunQueue.Effect.ArmRecheck -> {
+                recheckBattery(app, policyOf(effect.mode))
+            }
+
+            RunQueue.Effect.CancelRecheck -> {
+                work.cancelUniqueWork(BATTERY_RECHECK).await()
+            }
+
+            RunQueue.Effect.ScheduleJob -> {
+                app.status.startByJob = scheduleUserJob(app, app.status)
+            }
+
+            RunQueue.Effect.CancelJob -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    app.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
+                }
+            }
+
+            RunQueue.Effect.NoteChanged -> {
+                app.status.changedDuringRun = true
+            }
+
+            RunQueue.Effect.RecordBatteryStop -> {
+                app.status.lastStopReason = StopReason.BATTERY
+            }
+
+            RunQueue.Effect.Proceed, is RunQueue.Effect.Finish, is RunQueue.Effect.Ignored -> {}
+
+            is RunQueue.Effect.Unreachable -> {
+                unreachable(effect.reason)
+            }
+        }
+    }
+
+    private fun policyOf(mode: RunQueue.Mode) =
+        when (mode) {
+            RunQueue.Mode.REPLACE -> ExistingWorkPolicy.REPLACE
+            RunQueue.Mode.BEHIND_RUNNING -> ExistingWorkPolicy.APPEND_OR_REPLACE
+        }
+
+    /**
+     * [queued] without its tag and its need for the charger. Updated, not replaced: it may have started since it was
+     * read, and replacing would stop it. An update keeps the time it was queued at, so the same delay keeps the time it
+     * had; on a run going, it applies to the run WorkManager makes again if it is stopped.
+     */
+    private fun release(
+        app: LightcellaApp,
+        queued: WorkInfo,
+    ) {
+        val delay = queued.initialDelayMillis.milliseconds
+        val request = backupRequest(app.status, delay, manual = false, mustCharge = false).setId(queued.id)
+        try {
+            WorkManager.getInstance(app).updateWork(request.build()).get()
+        } catch (e: ExecutionException) {
+            Log.e(TAG, "WorkManager refused to update a run", e.cause)
+        }
+    }
 
     private fun works(
         context: Context,

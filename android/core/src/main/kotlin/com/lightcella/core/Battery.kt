@@ -18,20 +18,36 @@ object Battery {
     /** How often a run waiting for the charger has the level read again, and how long one queued again for it waits. */
     val RECHECK = 30.minutes
 
-    /** Whether a phone at [level] percent (-1 when unknown), [charging] or not, is too low for a run with [minimum]. */
-    fun holdsBack(
+    /**
+     * How far over the minimum the level must be before a run that waits for the charger goes without it, so that a
+     * level coming back by a point or two once a run stops does not start it again. 0 until the band is turned on.
+     */
+    const val MARGIN = 0
+
+    /** Where the battery stands against the user's minimum. */
+    enum class Band {
+        /** Under the minimum, not charging: no run starts, and one going stops. */
+        UNDER,
+
+        /** From the minimum to under the minimum and [MARGIN], not charging: what goes goes on, what waits waits. */
+        WITHIN,
+
+        /** At or over the minimum and [MARGIN], or charging, or no minimum, or no level known. */
+        OVER,
+    }
+
+    /** The band a phone at [level] percent (-1 when unknown), [charging] or not, is in for [minimum] (0 for none). */
+    fun band(
         level: Int,
         charging: Boolean,
         minimum: Int,
-    ) = minimum > 0 && !charging && level in 0 until minimum
-
-    /**
-     * How long the run queued for the charger waits, after one that found the battery under the minimum. [forCharger]
-     * when that one was itself queued for the charger: the platform then called the phone charging where the battery
-     * did not (a charge limit under the minimum, a port too weak to charge), and would start the next at once, over
-     * and over.
-     */
-    fun chargerRunIn(forCharger: Boolean): Duration = if (forCharger) RECHECK else Duration.ZERO
+    ): Band =
+        when {
+            minimum == 0 || charging || level < 0 -> Band.OVER
+            level < minimum -> Band.UNDER
+            level < minimum + MARGIN -> Band.WITHIN
+            else -> Band.OVER
+        }
 
     /** Where the run queued for the charger stands. */
     enum class ChargerRun {
@@ -57,7 +73,7 @@ object Battery {
 
     /**
      * A reading of the level while [run] waits for the charger: nothing else says when the level rose without it
-     * (charged where the run could not go, then unplugged). [holdsBack] is what [holdsBack] says of the battery now.
+     * (charged where the run could not go, then unplugged). [holdsBack]: the battery is under the minimum now.
      */
     fun recheck(
         run: ChargerRun,

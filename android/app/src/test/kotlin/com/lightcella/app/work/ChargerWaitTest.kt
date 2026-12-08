@@ -3,19 +3,20 @@ package com.lightcella.app.work
 import android.content.Intent
 import android.os.BatteryManager
 import androidx.test.core.app.ApplicationProvider
-import androidx.work.Configuration
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestWorkerBuilder
-import androidx.work.testing.WorkManagerTestInitHelper
 import com.lightcella.app.LightcellaApp
 import com.lightcella.core.Battery
+import com.lightcella.core.FolderRule
 import com.lightcella.core.RunOutcome
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,14 +34,17 @@ class ChargerWaitTest {
     fun setUp() {
         app.status.setupDone = true
         app.status.minBattery = 80
-        WorkManagerTestInitHelper.initializeTestWorkManager(
-            app,
-            Configuration.Builder().setExecutor(SynchronousExecutor()).build(),
-        )
+        app.store.setRule(null, FolderRule.Everything)
+        RealQueue.start(app)
+        Scheduler.unreachable = { fail("unreachable: $it") }
     }
 
     @After
-    fun tearDown() = executor.shutdown()
+    fun tearDown() {
+        executor.shutdown()
+        BackupWorker.run = Backup::run
+        RealQueue.stop()
+    }
 
     // The sticky broadcast is what the app reads the battery from: Android sends it, and only a test may.
     @Suppress("DEPRECATION")
@@ -52,47 +56,71 @@ class ChargerWaitTest {
                 .putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_NOT_CHARGING),
         )
 
-    private fun waiting(name: String): List<WorkInfo> =
-        WorkManager
-            .getInstance(app)
-            .getWorkInfosForUniqueWork(name)
-            .get()
-            .filter { !it.state.isFinished }
+    private fun waiting(name: String): List<WorkInfo> = RealQueue.works(app, name).filter { !it.state.isFinished }
 
     private fun queued(): WorkInfo = waiting("backup").single()
 
-    private fun backupWorker(vararg tags: String) =
-        TestWorkerBuilder<BackupWorker>(app, executor).setTags(tags.toList()).build()
+    /** A run through WorkManager, queued with [tags], that has ended and left one run waiting behind it. */
+    private fun runToItsEnd(vararg tags: String) {
+        val request = OneTimeWorkRequestBuilder<BackupWorker>().apply { tags.forEach(::addTag) }.build()
+        WorkManager
+            .getInstance(app)
+            .enqueueUniqueWork("backup", ExistingWorkPolicy.REPLACE, request)
+            .result
+            .get()
+        RealQueue.await(app, "backup", "the run ended, one waiting behind it") { works ->
+            works.any { it.id == request.id && it.state.isFinished } &&
+                works.count { it.state == WorkInfo.State.ENQUEUED } == 1
+        }
+    }
 
     @Test
     fun aRunThatFindsTheBatteryLowWaitsForTheChargerAtOnce() {
         battery(50)
-        backupWorker().doWork()
+        BackupWorker.run = { _, _, _ -> throw AssertionError("the run went") }
+        runToItsEnd()
         assertTrue(queued().constraints.requiresCharging())
+        assertTrue(Scheduler.FOR_CHARGER in queued().tags)
         assertEquals(0L, queued().initialDelayMillis)
+        assertEquals(1, waiting("battery-recheck").size)
     }
 
     /** Android may call the phone charging where the battery does not (a charge limit, a weak port). */
     @Test
     fun aRunQueuedForTheChargerThatStillFindsTheBatteryLowDoesNotStartTheNextAtOnce() {
         battery(50)
-        backupWorker(Scheduler.FOR_CHARGER).doWork()
+        BackupWorker.run = { _, _, _ -> throw AssertionError("the run went") }
+        runToItsEnd(Scheduler.FOR_CHARGER)
         assertTrue(queued().constraints.requiresCharging())
         assertEquals(Battery.RECHECK.inWholeMilliseconds, queued().initialDelayMillis)
     }
 
     @Test
     fun aRunQueuedForTheChargerHasTheLevelReadAgain() {
-        battery(50)
-        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        battery(95)
+        BackupWorker.run = { _, _, _ ->
+            battery(50)
+            RunOutcome.RETRY_LATER
+        }
+        runToItsEnd()
         assertTrue(Scheduler.FOR_CHARGER in queued().tags)
         assertEquals(1, waiting("battery-recheck").size)
+    }
+
+    /** Over the minimum, the next run is a plain one, and nothing reads the level. */
+    @Test
+    fun aRunOverTheMinimumQueuesAPlainOne() {
+        battery(95)
+        BackupWorker.run = { _, _, _ -> RunOutcome.RETRY_LATER }
+        runToItsEnd()
+        assertFalse(Scheduler.FOR_CHARGER in queued().tags)
+        assertEquals(0, waiting("battery-recheck").size)
     }
 
     @Test
     fun aBatteryStillLowKeepsTheRunWaitingAndIsReadAgain() {
         battery(50)
-        Scheduler.waitForCharger(app, forCharger = false)
+        runToItsEnd()
         // The worker below stands for the one queued, which is no longer waiting once it runs.
         WorkManager
             .getInstance(app)
@@ -107,8 +135,13 @@ class ChargerWaitTest {
     /** Charged where the run could not go, then unplugged: it goes without the charger, at the time it had. */
     @Test
     fun aBatteryBackOverTheMinimumLetsTheRunGoWithoutTheCharger() {
-        battery(50)
-        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        battery(95)
+        BackupWorker.run = { _, _, _ ->
+            battery(50)
+            RunOutcome.RETRY_LATER
+        }
+        runToItsEnd()
+        assertTrue(Scheduler.FOR_CHARGER in queued().tags)
         val waiting = queued().id
         battery(95)
         TestWorkerBuilder<BatteryRecheckWorker>(app, executor).build().doWork()

@@ -2,6 +2,7 @@ package com.lightcella.app.work
 
 import android.content.Intent
 import android.os.BatteryManager
+import com.lightcella.core.Battery
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -35,14 +36,17 @@ class BatteryStateTest {
                 ),
             )!!
         assertFalse(weakPort.charging)
-        assertTrue(weakPort.holdsBack(30))
+        assertEquals(Battery.Band.UNDER, weakPort.band(30))
     }
 
     @Test
     fun chargingAndFullCountAsCharging() {
         assertTrue(BatteryState.of(broadcast(25, status = BatteryManager.BATTERY_STATUS_CHARGING))!!.charging)
         assertTrue(BatteryState.of(broadcast(100, status = BatteryManager.BATTERY_STATUS_FULL))!!.charging)
-        assertFalse(BatteryState.of(broadcast(25, status = BatteryManager.BATTERY_STATUS_CHARGING))!!.holdsBack(30))
+        assertEquals(
+            Battery.Band.OVER,
+            BatteryState.of(broadcast(25, status = BatteryManager.BATTERY_STATUS_CHARGING))!!.band(30),
+        )
     }
 
     @Test
@@ -50,7 +54,7 @@ class BatteryStateTest {
         assertEquals(30, BatteryState.of(broadcast(299, scale = 1000))!!.percent)
         assertEquals(29, BatteryState.of(broadcast(294, scale = 1000))!!.percent)
         // At the minimum a run is not held back, so the watcher cannot stop what the start check let go.
-        assertFalse(BatteryState.of(broadcast(30))!!.holdsBack(30))
+        assertTrue(BatteryState.of(broadcast(30))!!.band(30) != Battery.Band.UNDER)
         assertNotNull(BatteryState.of(broadcast(0)))
     }
 

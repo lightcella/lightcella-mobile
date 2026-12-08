@@ -1,5 +1,7 @@
 package com.lightcella.core
 
+import kotlin.time.Duration
+
 /**
  * The backup queue as decisions see it: the runs WorkManager holds, and the battery recheck beside them. Read from
  * the platform each time ([Observed]), never stored.
@@ -39,8 +41,281 @@ object RunQueue {
         val tail: List<Kind>,
         val recheck: Recheck,
     ) {
+        /** A run held back for the charger is in the queue, and has not started. */
+        val held: Boolean
+            get() = (head?.kind == Kind.FOR_CHARGER && !head.running) || Kind.FOR_CHARGER in tail
+
         companion object {
             val EMPTY = Observed(head = null, tail = emptyList(), recheck = Recheck.NONE)
         }
     }
+
+    /** A *Back up now* asked for and not started yet. */
+    enum class Manual {
+        NONE,
+
+        /** It goes through the queue, as a run that starts at once whatever the battery. */
+        IN_QUEUE,
+
+        /** The system took it as a user-initiated job, outside the queue. */
+        AS_JOB,
+    }
+
+    /** What the app knows of itself and the phone, read just now. */
+    data class Phone(
+        val setUp: Boolean,
+        val paused: Boolean,
+        val band: Battery.Band,
+        val manual: Manual,
+        /** A run holds the lock in this process. */
+        val runActive: Boolean,
+    )
+
+    /** What the store wants next, from [Scheduling]. */
+    sealed interface Want {
+        data class RunIn(
+            val delay: Duration,
+        ) : Want
+
+        /** Nothing to send. [drop]: a run queued for it has nothing left to do. */
+        data class Nothing(
+            val drop: Boolean,
+        ) : Want
+    }
+
+    sealed interface Event {
+        /**
+         * A worker's first act. [origin]: the kind it was queued as. [current]: it is still the running head of the
+         * queue, and not stopped.
+         */
+        data class StartCheck(
+            val origin: Kind,
+            val current: Boolean,
+        ) : Event
+
+        /** A worker's last act, after its run. [threw]: the run failed on a bug, and [outcome] stands in for it. */
+        data class RunEnded(
+            val current: Boolean,
+            val outcome: RunOutcome,
+            val batteryStopped: Boolean,
+            val threw: Boolean,
+            /** What [Scheduling.afterRun] wants after [outcome]. */
+            val next: Want,
+        ) : Event
+    }
+
+    /** How a run is queued: in place of what is there, or behind the run going. */
+    enum class Mode { REPLACE, BEHIND_RUNNING }
+
+    /** What the worker answers WorkManager. */
+    enum class Result { SUCCESS, RETRY }
+
+    sealed interface Effect {
+        data class Enqueue(
+            val kind: Kind,
+            val runIn: Duration,
+            val mode: Mode,
+        ) : Effect
+
+        /** The head loses its tag and its need for the charger, in place, at the time it had. */
+        data object Release : Effect
+
+        data object CancelQueue : Effect
+
+        data class ArmRecheck(
+            val mode: Mode,
+        ) : Effect
+
+        data object CancelRecheck : Effect
+
+        data object ScheduleJob : Effect
+
+        data object CancelJob : Effect
+
+        /** Photos changed during a run: it looks again when it ends. */
+        data object NoteChanged : Effect
+
+        data object RecordBatteryStop : Effect
+
+        /** The worker goes on to the backup itself. */
+        data object Proceed : Effect
+
+        data class Finish(
+            val result: Result,
+        ) : Effect
+
+        data class Ignored(
+            val reason: String,
+        ) : Effect
+
+        /** A cell the queue cannot reach. Logged on a phone; a test fails on it. */
+        data class Unreachable(
+            val reason: String,
+        ) : Effect
+    }
+
+    /**
+     * What [event] does to [queue] on [phone]: effects only, in order, a new run always queued before what it stands in
+     * for is taken away. The next state is what is read once they are applied.
+     */
+    fun step(
+        queue: Observed,
+        phone: Phone,
+        event: Event,
+    ): List<Effect> {
+        if (!phone.setUp) return listOf(Effect.Ignored("not set up")) + finishOf(event, Result.SUCCESS)
+        if (phone.paused) return listOf(Effect.Ignored("paused")) + finishOf(event, Result.SUCCESS)
+        return when (event) {
+            is Event.StartCheck -> startCheck(queue, phone, event)
+            is Event.RunEnded -> runEnded(queue, phone, event)
+        }
+    }
+
+    /** The answer a worker owes WorkManager after [event], if it came from one. */
+    private fun finishOf(
+        event: Event,
+        result: Result,
+    ): List<Effect> =
+        when (event) {
+            is Event.StartCheck, is Event.RunEnded -> listOf(Effect.Finish(result))
+        }
+
+    private fun startCheck(
+        queue: Observed,
+        phone: Phone,
+        event: Event.StartCheck,
+    ): List<Effect> {
+        if (!event.current) return listOf(Effect.Ignored("replaced or stopped"), Effect.Finish(Result.RETRY))
+        val head = queue.head
+        if (head == null || !head.running) {
+            return listOf(Effect.Unreachable("a current run is the running head"), Effect.Finish(Result.RETRY))
+        }
+        return when (event.origin) {
+            Kind.MANUAL -> {
+                listOf(Effect.Proceed)
+            }
+
+            Kind.PLAIN -> {
+                when (phone.band) {
+                    // A new run starts in the band: only one held back waits for more.
+                    Battery.Band.OVER, Battery.Band.WITHIN -> listOf(Effect.Proceed)
+
+                    Battery.Band.UNDER -> waitForCharger(queue, Duration.ZERO)
+                }
+            }
+
+            Kind.FOR_CHARGER -> {
+                when (phone.band) {
+                    // It goes as a plain run: stopped later for another reason, it must not come back held.
+                    Battery.Band.OVER -> {
+                        listOf(Effect.Release, Effect.Proceed)
+                    }
+
+                    // Android called the phone charging where the battery did not (a charge limit, a weak port), and
+                    // would start the next at once, over and over: it waits a while instead.
+                    Battery.Band.UNDER, Battery.Band.WITHIN -> {
+                        waitForCharger(queue, Battery.RECHECK)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun runEnded(
+        queue: Observed,
+        phone: Phone,
+        event: Event.RunEnded,
+    ): List<Effect> {
+        // WorkManager queued it again, or something replaced it: what comes next is not this run's to say.
+        if (!event.current) return listOf(Effect.Ignored("replaced or stopped"), Effect.Finish(Result.RETRY))
+        if (queue.head?.running != true) {
+            return listOf(Effect.Unreachable("a current run is the running head"), Effect.Finish(Result.RETRY))
+        }
+        // A bug in the run: what it owes is queued as for any run that left files, and it ends as a success, as
+        // WorkManager fails what is queued behind a run that fails.
+        if (event.threw) return next(queue, phone, event.next)
+        return when (event.outcome) {
+            RunOutcome.STOPPED -> {
+                if (event.batteryStopped) {
+                    listOf(Effect.RecordBatteryStop) + waitForCharger(queue, Duration.ZERO)
+                } else {
+                    // Stopped by Android or the app, it is not current: WorkManager runs it again.
+                    listOf(Effect.Unreachable("stopped with no reason"), Effect.Finish(Result.RETRY))
+                }
+            }
+
+            // Stopped for the battery too late to matter: it ended as it would have.
+            RunOutcome.DONE, RunOutcome.RETRY_LATER, RunOutcome.BUSY, RunOutcome.NEEDS_USER -> {
+                next(queue, phone, event.next)
+            }
+        }
+    }
+
+    /** The run that follows one ending, queued behind it. */
+    private fun next(
+        queue: Observed,
+        phone: Phone,
+        want: Want,
+    ): List<Effect> =
+        when (want) {
+            is Want.Nothing -> {
+                listOf(Effect.Finish(Result.SUCCESS))
+            }
+
+            is Want.RunIn -> {
+                if (queue.tail.isNotEmpty()) {
+                    listOf(Effect.Ignored("one already follows"), Effect.Finish(Result.SUCCESS))
+                } else {
+                    val kind = kindOf(queue, phone)
+                    listOf(Effect.Enqueue(kind, want.delay, Mode.BEHIND_RUNNING)) +
+                        recheckFor(kind, queue) + Effect.Finish(Result.SUCCESS)
+                }
+            }
+        }
+
+    /** The run that found the battery too low queued again behind itself, for the charger, in [runIn]. */
+    private fun waitForCharger(
+        queue: Observed,
+        runIn: Duration,
+    ): List<Effect> {
+        if (queue.tail.isNotEmpty()) return listOf(Effect.Ignored("one already follows"), Effect.Finish(Result.SUCCESS))
+        return listOf(Effect.Enqueue(Kind.FOR_CHARGER, runIn, Mode.BEHIND_RUNNING)) +
+            recheckFor(Kind.FOR_CHARGER, queue) + Effect.Finish(Result.SUCCESS)
+    }
+
+    /**
+     * The kind of a new run. Under the minimum it waits for the charger; in the band only when one is held back
+     * already, which it stands in for: a run going ends, and the one that follows starts in the band.
+     */
+    internal fun kindOf(
+        queue: Observed,
+        phone: Phone,
+    ): Kind {
+        if (phone.manual == Manual.IN_QUEUE) return Kind.MANUAL
+        return when (phone.band) {
+            Battery.Band.UNDER -> Kind.FOR_CHARGER
+            Battery.Band.WITHIN -> if (queue.held) Kind.FOR_CHARGER else Kind.PLAIN
+            Battery.Band.OVER -> Kind.PLAIN
+        }
+    }
+
+    /** The level read again while a run of [kind] waits for the charger: one reading armed, not two. */
+    private fun recheckFor(
+        kind: Kind,
+        queue: Observed,
+    ): List<Effect> =
+        when (kind) {
+            Kind.PLAIN, Kind.MANUAL -> {
+                emptyList()
+            }
+
+            Kind.FOR_CHARGER -> {
+                if (queue.recheck.pending) {
+                    emptyList()
+                } else {
+                    // Behind one reading now, which would else be stopped.
+                    listOf(Effect.ArmRecheck(if (queue.recheck.running) Mode.BEHIND_RUNNING else Mode.REPLACE))
+                }
+            }
+        }
 }

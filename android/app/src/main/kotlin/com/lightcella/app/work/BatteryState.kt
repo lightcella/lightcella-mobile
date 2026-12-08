@@ -12,8 +12,8 @@ class BatteryState(
     val percent: Int,
     val charging: Boolean,
 ) {
-    /** Whether a run with [minimum] (0 for none) must not go on this battery. */
-    fun holdsBack(minimum: Int) = Battery.holdsBack(percent, charging, minimum)
+    /** Where this battery stands against [minimum] (0 for none). */
+    fun band(minimum: Int) = Battery.band(percent, charging, minimum)
 
     companion object {
         /**

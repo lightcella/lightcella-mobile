@@ -4,7 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.time.Duration
 
 class VideosAndBatteryTest {
     private fun media(
@@ -58,19 +57,12 @@ class VideosAndBatteryTest {
     }
 
     @Test
-    fun theBatteryHoldsARunBackOnlyBelowTheMinimumAndNotWhileCharging() {
-        assertTrue(Battery.holdsBack(29, charging = false, minimum = 30))
-        assertFalse(Battery.holdsBack(30, charging = false, minimum = 30))
-        assertFalse(Battery.holdsBack(10, charging = true, minimum = 30))
-        assertFalse(Battery.holdsBack(10, charging = false, minimum = 0))
-        assertFalse(Battery.holdsBack(-1, charging = false, minimum = 30))
-    }
-
-    /** The platform may call the phone charging where the battery does not: the run it starts must not loop. */
-    @Test
-    fun aRunQueuedForTheChargerThatFindsTheBatteryLowWaitsBeforeTheNext() {
-        assertEquals(Duration.ZERO, Battery.chargerRunIn(forCharger = false))
-        assertEquals(Battery.RECHECK, Battery.chargerRunIn(forCharger = true))
+    fun theBatteryIsUnderTheMinimumOnlyBelowItAndNotWhileCharging() {
+        assertEquals(Battery.Band.UNDER, Battery.band(29, charging = false, minimum = 30))
+        assertEquals(Battery.Band.OVER, Battery.band(30 + Battery.MARGIN, charging = false, minimum = 30))
+        assertEquals(Battery.Band.OVER, Battery.band(10, charging = true, minimum = 30))
+        assertEquals(Battery.Band.OVER, Battery.band(10, charging = false, minimum = 0))
+        assertEquals(Battery.Band.OVER, Battery.band(-1, charging = false, minimum = 30))
     }
 
     @Test
