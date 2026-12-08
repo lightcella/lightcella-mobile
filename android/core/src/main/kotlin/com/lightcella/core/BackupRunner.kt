@@ -98,6 +98,7 @@ class BackupRunner(
         progress = Progress(0, store.pending(readyAt).ready).also(onProgress)
         val rules = store.rules()
         val default = store.defaultRule()
+        val videos = store.videos()
         var after: RecordCursor? = null
         // Each pending record is visited once per run, so a file that fails the same way every time cannot spin it.
         while (true) {
@@ -111,7 +112,7 @@ class BackupRunner(
                 if (shouldStop()) return false
                 if (!record.isReady(readyAt) || record.media.volume in offline) continue
                 // Rules decide at send time too: a record may be PENDING from before a rule changed.
-                val ruled = record.ruledBy(rules[record.media.folderId] ?: default)
+                val ruled = record.ruledBy(rules[record.media.folderId] ?: default, videos)
                 if (ruled.state != BackupState.PENDING) {
                     save(ruled)
                     continue

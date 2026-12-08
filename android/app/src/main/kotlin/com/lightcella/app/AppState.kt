@@ -14,7 +14,7 @@ import com.lightcella.core.Waiting
 const val NOT_BACKED_UP_SHOWN = 200
 
 /** What a backup waiting in the queue waits for ([com.lightcella.app.work.Scheduler.waitingFor]). */
-enum class WaitingFor { WIFI, NETWORK, CHARGING, BATTERY, NOTHING }
+enum class WaitingFor { WIFI, NETWORK, CHARGING, BATTERY, MINIMUM_BATTERY, NOTHING }
 
 /** Something on the phone that holds backups back, with the setting that fixes it. */
 enum class Hint { LOCATION, BATTERY, UNUSED_APPS, AUTOSTART }
@@ -40,6 +40,10 @@ data class AppState(
     val notBackedUpTotal: Int = 0,
     val useMobileData: Boolean = false,
     val onlyWhileCharging: Boolean = false,
+    /** The battery level (percent) under which no run goes unless charging; 0 for none. */
+    val minBattery: Int = 0,
+    /** Videos are backed up too, under the folder rules. */
+    val videos: Boolean = true,
     /** Seconds a new photo waits before it is backed up. */
     val waitSeconds: Long = Waiting.DEFAULT_SECONDS,
     /** When the first photo that must still wait has waited enough, in seconds since the epoch; null if one is ready. */

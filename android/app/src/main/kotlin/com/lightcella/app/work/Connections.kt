@@ -52,12 +52,15 @@ object Connections {
         start: Boolean,
     ) {
         app.status.setupDone = true
-        Scheduler.arm(app)
-        when {
-            start -> Scheduler.backupNow(app)
+        // One change: nothing queued by arming runs before it is paused.
+        QueueThread.run<Unit> {
+            Scheduler.arm(app)
+            when {
+                start -> Scheduler.backupNow(app)
 
-            // Refused if the user left meanwhile; the queue backs up then.
-            !nothingChosen(app) -> Scheduler.pause(app)
+                // Refused if the user left meanwhile; the queue backs up then.
+                !nothingChosen(app) -> Scheduler.pause(app)
+            }
         }
     }
 

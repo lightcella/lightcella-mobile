@@ -45,6 +45,7 @@ class MediaSync(
         val since = if (full) 0 else previous.generation
         val rules = store.rules()
         val default = store.defaultRule()
+        val videos = store.videos()
         val readFrom = HashMap<Long, Long>()
 
         // Why only here: docs/adr/0002-photo-identity.md.
@@ -77,7 +78,7 @@ class MediaSync(
                     ?: byId
             return when {
                 record == null -> {
-                    BackupRecord(item, firstSeenAt = now).ruledBy(rules[item.folderId] ?: default)
+                    BackupRecord(item, firstSeenAt = now).ruledBy(rules[item.folderId] ?: default, videos)
                 }
 
                 record.media == item -> {
@@ -94,12 +95,12 @@ class MediaSync(
                 previous != null && record.media.name == item.name -> {
                     readFrom[item.mediaId] = record.mediaId
                     BackupRecord(item, firstSeenAt = record.firstSeenAt, pick = record.pick)
-                        .ruledBy(rules[item.folderId] ?: default)
+                        .ruledBy(rules[item.folderId] ?: default, videos)
                 }
 
                 // Another file that took the id: a new one.
                 else -> {
-                    BackupRecord(item, firstSeenAt = now).ruledBy(rules[item.folderId] ?: default)
+                    BackupRecord(item, firstSeenAt = now).ruledBy(rules[item.folderId] ?: default, videos)
                 }
             }
         }

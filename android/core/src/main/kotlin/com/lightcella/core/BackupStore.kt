@@ -99,6 +99,12 @@ interface BackupStore {
         rule: FolderRule,
     )
 
+    /** Whether videos are backed up: off leaves them out whatever their folder's rule, unless picked by hand. */
+    fun videos(): Boolean
+
+    /** Sets [videos], and puts the records it covers under it ([ruledBy]). */
+    fun setVideos(on: Boolean)
+
     /** The server version and password the FAILED records were last tried with; null before the first run. */
     var server: String?
 
@@ -126,4 +132,4 @@ data class Pending(
 
 /** [record] under the rule its folder has now. What [BackupStore.save] and [BackupStore.saveScan] store. */
 fun BackupStore.ruledByNow(record: BackupRecord): BackupRecord =
-    record.ruledBy(rules()[record.media.folderId] ?: defaultRule())
+    record.ruledBy(rules()[record.media.folderId] ?: defaultRule(), videos())

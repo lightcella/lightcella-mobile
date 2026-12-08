@@ -95,6 +95,7 @@
     <string name="home_goes_charging">Backs up when charging</string>
     <string name="home_goes_charging_details">Only while charging is on in Settings.</string>
     <string name="home_goes_battery">Backs up once the battery is charged</string>
+    <string name="home_goes_minimum_details">Backups wait while the battery is under the minimum set in Settings, and go when it charges, or is well over it.</string>
     <string name="home_goes_battery_details">Android holds back backups while the battery is low.</string>
     <string name="home_goes_soon">Backs up in a few minutes</string>
     <string name="home_goes_unreachable">Server out of reach</string>
@@ -222,6 +223,17 @@
     </plurals>
     <string name="settings_charging">Only while charging</string>
     <string name="settings_charging_line">Saves battery</string>
+    <string name="settings_battery">Minimum battery</string>
+    <string name="settings_battery_line">No backup below this level unless charging</string>
+    <string name="settings_battery_off">Off</string>
+    <string name="settings_battery_value">%1$d %%</string>
+    <plurals name="settings_battery_details">
+        <item quantity="one">Backups wait for the charger when the battery is under this level, and one going stops; it goes on when the phone charges, a full battery included, or the battery is %1$d point over it. Back up now ignores it.</item>
+        <item quantity="other">Backups wait for the charger when the battery is under this level, and one going stops; it goes on when the phone charges, a full battery included, or the battery is %1$d points over it. Back up now ignores it.</item>
+    </plurals>
+    <string name="settings_battery_dialog_text">Off leaves it to Android, which holds backups back near 15 %.</string>
+    <string name="settings_videos">Back up videos</string>
+    <string name="settings_videos_line">Off sends photos only</string>
     <string name="settings_missing">Back up what\'s missing</string>
     <string name="settings_missing_line">Compares this phone with the server</string>
     <string name="settings_missing_title">Back up what\'s missing?</string>

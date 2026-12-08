@@ -27,14 +27,18 @@ sealed class FolderRule {
 
 /**
  * [this] as its [BackupRecord.pick], or else [rule], has it: PENDING if taken in, EXCLUDED if not. A FAILED item left
- * out is EXCLUDED too; the other states are not the rules' to change.
+ * out is EXCLUDED too; the other states are not the rules' to change. With no [videos], a video is left out whatever
+ * its rule, but not one picked by hand.
  */
-fun BackupRecord.ruledBy(rule: FolderRule): BackupRecord {
+fun BackupRecord.ruledBy(
+    rule: FolderRule,
+    videos: Boolean,
+): BackupRecord {
     val taken =
         when (pick) {
             Pick.ALWAYS, Pick.ANYWAY -> true
             Pick.NEVER -> false
-            null -> rule.includes(this)
+            null -> rule.includes(this) && (videos || !media.video)
         }
     val wanted = if (taken) BackupState.PENDING else BackupState.EXCLUDED
     return when (state) {

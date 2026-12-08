@@ -10,6 +10,7 @@ import com.lightcella.app.data.MediaScanner
 import com.lightcella.app.data.Problem
 import com.lightcella.app.work.Backup
 import com.lightcella.app.work.Connections
+import com.lightcella.app.work.QueueThread
 import com.lightcella.app.work.Scheduler
 import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupRunner
@@ -77,6 +78,7 @@ class BackupRepository(
                         app.store.folders(),
                         app.store.rules(),
                         app.store.defaultRule(),
+                        app.store.videos(),
                         app.store.notBackedUp(NOT_BACKED_UP_SHOWN),
                         app.store.notBackedUpCount(),
                         hints(),
@@ -108,6 +110,8 @@ class BackupRepository(
                     notBackedUpTotal = loaded.notBackedUpTotal,
                     useMobileData = app.status.useMobileData,
                     onlyWhileCharging = app.status.onlyWhileCharging,
+                    minBattery = app.status.minBattery,
+                    videos = loaded.videos,
                     waitSeconds = app.status.waiting.seconds,
                     sendingAt = loaded.sendingAt,
                     paused = app.status.paused,
@@ -172,6 +176,7 @@ class BackupRepository(
         val folders: List<Folder>,
         val rules: Map<Long, FolderRule>,
         val defaultRule: FolderRule,
+        val videos: Boolean,
         val notBackedUp: List<BackupRecord>,
         val notBackedUpTotal: Int,
         val hints: List<Hint>,
@@ -196,9 +201,11 @@ class BackupRepository(
     /** Mobile data on, then a backup now: one change, so the restart cannot cancel the backup it follows. */
     fun backUpNowOnMobileData() =
         change {
-            app.status.useMobileData = true
-            Scheduler.restart(app)
-            startNow()
+            QueueThread.run {
+                app.status.useMobileData = true
+                Scheduler.restart(app)
+                startNow()
+            }
         }
 
     private fun startNow() {
@@ -264,6 +271,23 @@ class BackupRepository(
         change {
             app.status.onlyWhileCharging = on
             Scheduler.restart(app)
+        }
+
+    /** The lowest battery level (percent) a run goes at unless charging; 0 for none. The waiting run takes it. */
+    fun setMinBattery(percent: Int) =
+        change {
+            // The same minimum confirmed again changes nothing: it must not let a run held for the charger go.
+            if (app.status.minBattery != percent) {
+                app.status.minBattery = percent
+                Scheduler.restart(app, minimum = true)
+            }
+        }
+
+    /** Whether videos are backed up: off leaves them out under any folder rule, on sends the ones the rules take in. */
+    fun setVideos(on: Boolean) =
+        change {
+            app.store.setVideos(on)
+            Scheduler.backupSoon(app, unscanned = true)
         }
 
     /** Set while [disconnect] waits for a run to stop: a second tap would leave the user on two connect screens. */

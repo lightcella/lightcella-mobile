@@ -32,6 +32,7 @@ class RealQueueTest {
     @After
     fun tearDown() {
         BackupWorker.run = Backup::run
+        RealQueue.stop()
     }
 
     private fun startRun() =
@@ -51,7 +52,8 @@ class RealQueueTest {
             RunOutcome.RETRY_LATER
         }
         startRun()
-        going.await(10, TimeUnit.SECONDS)
+        // WorkManager starts a worker from the main looper, which only a test lets run.
+        RealQueue.await(app, "backup", "the run goes") { going.count == 0L }
         release.countDown()
         RealQueue.await(app, "backup", "the hourly retry follows the run") { works ->
             works.any { it.state == WorkInfo.State.SUCCEEDED } && works.any { it.state == WorkInfo.State.ENQUEUED }

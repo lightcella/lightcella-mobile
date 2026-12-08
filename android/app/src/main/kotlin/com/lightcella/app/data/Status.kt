@@ -214,6 +214,11 @@ class Status(
         get() = prefs.getBoolean("only_charging", false)
         set(value) = prefs.edit { putBoolean("only_charging", value) }
 
+    /** No run starts below this battery level (percent) unless charging, and one going stops under it; 0 for none. */
+    var minBattery: Int
+        get() = prefs.getInt("min_battery", 0)
+        set(value) = prefs.edit { putInt("min_battery", value) }
+
     /** Forgets everything, the problem and its notification included. */
     fun clear() {
         prefs.edit { clear() }

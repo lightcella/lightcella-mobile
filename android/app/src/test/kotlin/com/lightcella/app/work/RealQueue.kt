@@ -15,16 +15,26 @@ import java.util.concurrent.Executors
  * worker runs, which the synchronous test executor does not show (it takes the result first).
  */
 internal object RealQueue {
-    fun start(context: Context) =
+    fun start(context: Context) {
+        // Not shut down after the test: an earlier test's WorkManager may still hand them a task. Daemons, so they
+        // keep nothing alive.
+        val worker = Executors.newSingleThreadExecutor(::daemon)
+        val task = Executors.newSingleThreadExecutor(::daemon)
         WorkManagerTestInitHelper.initializeTestWorkManager(
             context,
             Configuration
                 .Builder()
-                .setExecutor(Executors.newSingleThreadExecutor())
-                .setTaskExecutor(Executors.newSingleThreadExecutor())
+                .setExecutor(worker)
+                .setTaskExecutor(task)
                 .build(),
             WorkManagerTestInitHelper.ExecutorsMode.PRESERVE_EXECUTORS,
         )
+    }
+
+    private fun daemon(task: Runnable) = Thread(task).apply { isDaemon = true }
+
+    /** After a test: what it posted to the queue's thread is done before the next test starts. */
+    fun stop() = QueueThread.run {}
 
     fun works(
         context: Context,
