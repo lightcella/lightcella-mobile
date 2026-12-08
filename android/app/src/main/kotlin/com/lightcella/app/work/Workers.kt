@@ -5,6 +5,7 @@ import android.content.pm.ServiceInfo
 import android.net.Network
 import android.os.Build
 import android.provider.MediaStore
+import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
@@ -46,9 +47,11 @@ class BackupWorker(
             try {
                 run(applicationContext, network, signal)
             } catch (e: Exception) {
-                // A bug must not leave nothing queued: the failure is still thrown, and the hourly retry is set.
+                // A bug must not leave nothing queued. The hourly retry is queued behind this run, and WorkManager
+                // fails what is queued behind a run that fails: the run ends as a success, and the error is logged.
+                Log.e(TAG, "backup run failed", e)
                 Scheduler.next(applicationContext, RunOutcome.RETRY_LATER)
-                throw e
+                return Result.success()
             }
         // A run the system stopped is retried by WorkManager once its constraints hold again.
         if (outcome == RunOutcome.STOPPED && signal.stopped) return Result.retry()
@@ -75,6 +78,7 @@ class BackupWorker(
 
     companion object {
         const val MANUAL = "manual"
+        private const val TAG = "BackupWorker"
 
         /** The backup itself: [Backup.run], or in a test of the queue around it, a run that ends as the test says. */
         @VisibleForTesting

@@ -59,4 +59,17 @@ class RealQueueTest {
         val next = RealQueue.works(app, "backup").single { it.state == WorkInfo.State.ENQUEUED }
         assertEquals(TimeUnit.MINUTES.toMillis(60), next.initialDelayMillis)
     }
+
+    /** A bug in a run must not leave nothing queued: the retry would wait for the next photo or the weekly job. */
+    @Test
+    fun aRunThatThrowsLeavesItsRetryQueued() {
+        BackupWorker.run = { _, _, _ -> throw IllegalStateException("a bug") }
+        startRun()
+        RealQueue.await(app, "backup", "the run that threw is over") { works ->
+            works.any { it.state.isFinished } &&
+                works.none { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.BLOCKED }
+        }
+        val waiting = RealQueue.works(app, "backup").filter { it.state == WorkInfo.State.ENQUEUED }
+        assertEquals(listOf(TimeUnit.MINUTES.toMillis(60)), waiting.map { it.initialDelayMillis })
+    }
 }
