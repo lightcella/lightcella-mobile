@@ -12,6 +12,7 @@ import com.lightcella.core.RunQueue.Effect.Release
 import com.lightcella.core.RunQueue.Event.JobEnded
 import com.lightcella.core.RunQueue.Event.RecheckFired
 import com.lightcella.core.RunQueue.Event.RunEnded
+import com.lightcella.core.RunQueue.Event.SettingsChanged
 import com.lightcella.core.RunQueue.Event.StartCheck
 import com.lightcella.core.RunQueue.Event.Wanted
 import com.lightcella.core.RunQueue.Head
@@ -425,6 +426,106 @@ class RunQueueTest {
             assertEquals(
                 listOf(Ignored("the run going queues what follows")),
                 jobEnded(Head(Kind.PLAIN, running = true), stop),
+            )
+        }
+    }
+
+    // The user's acts.
+
+    private fun act(
+        queue: Observed,
+        event: RunQueue.Event,
+        band: Band = Band.OVER,
+        manual: Manual = Manual.NONE,
+        paused: Boolean = false,
+        runActive: Boolean = false,
+    ) = step(queue, Phone(setUp = true, paused, band, manual, runActive), event)
+
+    private fun waiting(kind: Kind) = Observed(Head(kind, running = false), emptyList(), Recheck(true, false))
+
+    private fun going(kind: Kind) = Observed(Head(kind, running = true), emptyList(), Recheck.NONE)
+
+    @Test
+    fun aSettingReplacesWhatWaitsAndWhatGoesAndKeepsAJobAJob() {
+        for (queue in listOf(Observed.EMPTY, waiting(Kind.PLAIN), going(Kind.PLAIN))) {
+            assertEquals(
+                listOf(Enqueue(Kind.PLAIN, Duration.ZERO, Mode.REPLACE), Effect.CancelJob),
+                act(queue, SettingsChanged(minimum = false)),
+            )
+        }
+        assertEquals(
+            listOf(Enqueue(Kind.PLAIN, Duration.ZERO, Mode.REPLACE), Effect.CancelJob, Effect.ScheduleJob),
+            act(Observed.EMPTY, SettingsChanged(minimum = false), manual = Manual.AS_JOB),
+        )
+        // A run held back stays held: no way out of the wait through another setting.
+        assertEquals(
+            listOf(Enqueue(Kind.FOR_CHARGER, Duration.ZERO, Mode.REPLACE), Effect.CancelJob),
+            act(waiting(Kind.FOR_CHARGER), SettingsChanged(minimum = false), Band.WITHIN),
+        )
+    }
+
+    /** U3, U9: the minimum moves only what it holds back or lets go, and forgets that a run was held. */
+    @Test
+    fun theMinimumMovesOnlyWhatItHoldsOrLetsGo() {
+        val minimum = SettingsChanged(minimum = true)
+        assertEquals(listOf(Release), act(waiting(Kind.FOR_CHARGER), minimum, Band.OVER))
+        assertEquals(listOf(Release), act(waiting(Kind.FOR_CHARGER), minimum, Band.WITHIN))
+        assertEquals(
+            listOf(Ignored("it still waits for the charger")),
+            act(waiting(Kind.FOR_CHARGER), minimum, Band.UNDER),
+        )
+        assertEquals(
+            listOf(Enqueue(Kind.FOR_CHARGER, Duration.ZERO, Mode.REPLACE)),
+            act(waiting(Kind.PLAIN), minimum, Band.UNDER),
+        )
+        assertEquals(listOf(Ignored("unchanged")), act(waiting(Kind.PLAIN), minimum, Band.WITHIN))
+        assertEquals(
+            listOf(Ignored("a Back up now goes whatever the battery")),
+            act(waiting(Kind.MANUAL), minimum, Band.UNDER),
+        )
+        assertEquals(listOf(Ignored("a run going goes on")), act(going(Kind.PLAIN), minimum, Band.WITHIN))
+        assertEquals(
+            listOf(Enqueue(Kind.FOR_CHARGER, Duration.ZERO, Mode.REPLACE), ArmRecheck(Mode.REPLACE)),
+            act(going(Kind.PLAIN), minimum, Band.UNDER),
+        )
+        assertEquals(listOf(Ignored("nothing queued")), act(Observed.EMPTY, minimum, Band.UNDER))
+    }
+
+    @Test
+    fun aPauseTakesEverythingAwayAndAResumeForgetsWhatWasHeld() {
+        assertEquals(
+            listOf(Effect.CancelQueue, Effect.CancelJob, Effect.CancelRecheck),
+            act(waiting(Kind.FOR_CHARGER), RunQueue.Event.Paused, paused = true),
+        )
+        assertEquals(
+            listOf(Effect.CancelJob, Effect.CancelRecheck),
+            act(Observed.EMPTY, RunQueue.Event.Paused, paused = true),
+        )
+        assertEquals(
+            listOf(Enqueue(Kind.PLAIN, Duration.ZERO, Mode.REPLACE)),
+            act(waiting(Kind.FOR_CHARGER), RunQueue.Event.Resumed, Band.WITHIN),
+        )
+    }
+
+    @Test
+    fun backUpNowGoesThroughTheQueueOnlyWithoutAJobAndWithNoRunGoing() {
+        assertEquals(
+            listOf(Enqueue(Kind.MANUAL, Duration.ZERO, Mode.REPLACE)),
+            act(waiting(Kind.FOR_CHARGER), RunQueue.Event.BackUpNow(asJob = false), Band.UNDER),
+        )
+        assertEquals(listOf(Ignored("the job runs it")), act(Observed.EMPTY, RunQueue.Event.BackUpNow(asJob = true)))
+        assertEquals(
+            listOf(Ignored("a run is going")),
+            act(Observed.EMPTY, RunQueue.Event.BackUpNow(asJob = false), runActive = true),
+        )
+    }
+
+    @Test
+    fun disconnectingTakesEverythingAwayWhateverTheState() {
+        for (paused in listOf(false, true)) {
+            assertEquals(
+                listOf(Effect.CancelQueue, Effect.CancelRecheck, Effect.CancelJob),
+                act(going(Kind.PLAIN), RunQueue.Event.Disconnected, paused = paused),
             )
         }
     }

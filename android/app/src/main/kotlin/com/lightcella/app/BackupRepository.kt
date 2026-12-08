@@ -277,7 +277,7 @@ class BackupRepository(
     fun setMinBattery(percent: Int) =
         change {
             app.status.minBattery = percent
-            Scheduler.restart(app)
+            Scheduler.restart(app, minimum = true)
         }
 
     /** Whether videos are backed up: off leaves them out under any folder rule, on sends the ones the rules take in. */

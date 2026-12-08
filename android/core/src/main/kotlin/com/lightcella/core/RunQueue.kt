@@ -115,6 +115,26 @@ object RunQueue {
             val next: Want,
         ) : Event
 
+        /**
+         * A setting changed. [minimum]: it was the minimum battery, which forgets that a run was held back, and leaves
+         * the rest as it is unless the new minimum holds it back; any other takes effect at once, on what waits and on
+         * what goes.
+         */
+        data class SettingsChanged(
+            val minimum: Boolean,
+        ) : Event
+
+        data object Paused : Event
+
+        data object Resumed : Event
+
+        /** *Back up now*, asked for: [asJob] when the system took it as a user-initiated job. */
+        data class BackUpNow(
+            val asJob: Boolean,
+        ) : Event
+
+        data object Disconnected : Event
+
         /** *Back up now*'s job ended, after a run outside the queue. [next]: what [Scheduling.afterRun] wants. */
         data class JobEnded(
             val outcome: RunOutcome,
@@ -185,13 +205,40 @@ object RunQueue {
         phone: Phone,
         event: Event,
     ): List<Effect> {
+        // Whatever the state: they set it.
+        when (event) {
+            Event.Paused -> {
+                return paused(queue)
+            }
+
+            Event.Disconnected -> {
+                return listOf(Effect.CancelQueue, Effect.CancelRecheck, Effect.CancelJob)
+            }
+
+            is Event.Wanted, is Event.SettingsChanged, Event.Resumed, is Event.BackUpNow, is Event.StartCheck,
+            is Event.RunEnded, is Event.JobEnded, Event.RecheckFired,
+            -> {}
+        }
         if (!phone.setUp) return listOf(Effect.Ignored("not set up")) + finishOf(event, Result.SUCCESS)
         if (phone.paused) return listOf(Effect.Ignored("paused")) + finishOf(event, Result.SUCCESS)
         return when (event) {
+            Event.Paused, Event.Disconnected -> emptyList()
+
+            is Event.SettingsChanged -> settingsChanged(queue, phone, event)
+
+            // Nothing is held after a pause: the user's act.
+            Event.Resumed -> replaceWith(queue, phone, Duration.ZERO, forgetHeld = true)
+
+            is Event.BackUpNow -> backUpNow(phone, event)
+
             is Event.Wanted -> wanted(queue, phone, event)
+
             is Event.StartCheck -> startCheck(queue, phone, event)
+
             is Event.RunEnded -> runEnded(queue, phone, event)
+
             is Event.JobEnded -> jobEnded(queue, phone, event)
+
             Event.RecheckFired -> recheckFired(queue, phone)
         }
     }
@@ -203,7 +250,10 @@ object RunQueue {
     ): List<Effect> =
         when (event) {
             is Event.StartCheck, is Event.RunEnded -> listOf(Effect.Finish(result))
-            is Event.Wanted, is Event.JobEnded, Event.RecheckFired -> emptyList()
+
+            is Event.Wanted, is Event.JobEnded, Event.RecheckFired, is Event.SettingsChanged, Event.Paused,
+            Event.Resumed, is Event.BackUpNow, Event.Disconnected,
+            -> emptyList()
         }
 
     private fun wanted(
@@ -361,14 +411,91 @@ object RunQueue {
         }
     }
 
-    /** A run in [runIn] in place of the one waiting. One held back in the band stays held: the new one stands for it. */
+    /**
+     * A run in [runIn] in place of the one waiting. One held back in the band stays held, as the new one stands for it,
+     * unless [forgetHeld].
+     */
     private fun replaceWith(
         queue: Observed,
         phone: Phone,
         runIn: Duration,
+        forgetHeld: Boolean = false,
     ): List<Effect> {
-        val kind = kindOf(queue, phone)
+        val kind = kindOf(queue, phone, forgetHeld)
         return listOf(Effect.Enqueue(kind, runIn, Mode.REPLACE)) + recheckFor(kind, queue)
+    }
+
+    /** Nothing goes, nothing waits, and nothing reads the level; the flag is written already. */
+    private fun paused(queue: Observed): List<Effect> =
+        (if (queue.head != null) listOf(Effect.CancelQueue) else emptyList()) +
+            listOf(Effect.CancelJob, Effect.CancelRecheck)
+
+    private fun settingsChanged(
+        queue: Observed,
+        phone: Phone,
+        event: Event.SettingsChanged,
+    ): List<Effect> {
+        if (!event.minimum) {
+            // The run waiting takes the new constraints, and one going stops (it goes on from the server's offset), so
+            // turning mobile data off takes effect at once. A Back up now waiting for its job stays one, with the new
+            // network.
+            val job =
+                when (phone.manual) {
+                    Manual.AS_JOB -> listOf(Effect.CancelJob, Effect.ScheduleJob)
+                    Manual.NONE, Manual.IN_QUEUE -> listOf(Effect.CancelJob)
+                }
+            return replaceWith(queue, phone, Duration.ZERO) + job
+        }
+        // The minimum: a run held under the old one goes if the level is at or over the new one; nothing else moves
+        // unless the new minimum holds it back.
+        val head = queue.head ?: return listOf(Effect.Ignored("nothing queued"))
+        val kind = kindOf(queue, phone, forgetHeld = true)
+        if (head.running) {
+            // The run going stops if the battery is now under the minimum, as its watcher would at the next reading.
+            return when (phone.band) {
+                Battery.Band.UNDER -> {
+                    if (head.kind == Kind.MANUAL) {
+                        listOf(Effect.Ignored("a Back up now goes whatever the battery"))
+                    } else {
+                        replaceWith(queue, phone, Duration.ZERO, forgetHeld = true)
+                    }
+                }
+
+                Battery.Band.WITHIN, Battery.Band.OVER -> {
+                    listOf(Effect.Ignored("a run going goes on"))
+                }
+            }
+        }
+        return when (head.kind) {
+            Kind.MANUAL -> {
+                listOf(Effect.Ignored("a Back up now goes whatever the battery"))
+            }
+
+            Kind.FOR_CHARGER -> {
+                when (kind) {
+                    Kind.FOR_CHARGER -> listOf(Effect.Ignored("it still waits for the charger"))
+
+                    // In place, at the time it had.
+                    Kind.PLAIN, Kind.MANUAL -> listOf(Effect.Release)
+                }
+            }
+
+            Kind.PLAIN -> {
+                when (kind) {
+                    Kind.FOR_CHARGER -> replaceWith(queue, phone, Duration.ZERO, forgetHeld = true)
+                    Kind.PLAIN, Kind.MANUAL -> listOf(Effect.Ignored("unchanged"))
+                }
+            }
+        }
+    }
+
+    private fun backUpNow(
+        phone: Phone,
+        event: Event.BackUpNow,
+    ): List<Effect> {
+        if (event.asJob) return listOf(Effect.Ignored("the job runs it"))
+        if (phone.runActive) return listOf(Effect.Ignored("a run is going"))
+        return listOf(Effect.Enqueue(Kind.MANUAL, Duration.ZERO, Mode.REPLACE))
     }
 
     /**
@@ -443,11 +570,12 @@ object RunQueue {
     internal fun kindOf(
         queue: Observed,
         phone: Phone,
+        forgetHeld: Boolean = false,
     ): Kind {
         if (phone.manual == Manual.IN_QUEUE) return Kind.MANUAL
         return when (phone.band) {
             Battery.Band.UNDER -> Kind.FOR_CHARGER
-            Battery.Band.WITHIN -> if (queue.held) Kind.FOR_CHARGER else Kind.PLAIN
+            Battery.Band.WITHIN -> if (queue.held && !forgetHeld) Kind.FOR_CHARGER else Kind.PLAIN
             Battery.Band.OVER -> Kind.PLAIN
         }
     }

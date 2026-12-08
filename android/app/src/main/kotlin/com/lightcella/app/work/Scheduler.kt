@@ -82,11 +82,9 @@ object Scheduler {
 
     fun disarm(context: Context): Unit =
         QueueThread.run {
+            decide(context, read(context), RunQueue.Event.Disconnected)
             val work = WorkManager.getInstance(context)
-            listOf(BACKUP, TRIGGER, KEEP_ALIVE, BATTERY_RECHECK).forEach { work.cancelUniqueWork(it).await() }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
-            }
+            listOf(TRIGGER, KEEP_ALIVE).forEach { work.cancelUniqueWork(it).await() }
         }
 
     internal fun armTrigger(
@@ -180,13 +178,7 @@ object Scheduler {
             val status = (context.applicationContext as LightcellaApp).status
             status.paused = true
             status.startRequested = false
-            WorkManager
-                .getInstance(context)
-                .cancelUniqueWork(BACKUP)
-                .await()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
-            }
+            decide(context, read(context), RunQueue.Event.Paused)
             BackupTile.refresh(context)
         }
 
@@ -195,44 +187,22 @@ object Scheduler {
             (context.applicationContext as LightcellaApp).status.paused = false
             // Queued now, rather than noted for a run that is still stopping: a stopped run starts no other. Replacing
             // also drops a run left waiting for its hour.
-            enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
+            decide(context, read(context), RunQueue.Event.Resumed)
             BackupTile.refresh(context)
         }
 
     /**
      * After a settings change: the waiting run takes the new constraints, and a run in progress stops (it goes on from
-     * the server's offset), so turning mobile data off takes effect at once.
+     * the server's offset), so turning mobile data off takes effect at once. A change of the [minimum] battery moves
+     * only what it holds back, or lets go.
      */
-    fun restart(context: Context): Unit =
-        QueueThread.run {
-            val status = (context.applicationContext as LightcellaApp).status
-            if (status.paused) return@run
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                context.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
-            }
-            // A Back up now still waiting for its job stays one, with the new network.
-            if (status.startRequested && status.startByJob) status.startByJob = scheduleUserJob(context, status)
-            enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
-        }
-
-    private fun enqueueBackup(
+    fun restart(
         context: Context,
-        delay: Duration,
-        policy: ExistingWorkPolicy,
-        mustCharge: Boolean = belowMinimum(context),
-    ) {
-        val status = (context.applicationContext as LightcellaApp).status
-        // Until the user has answered the first screen, a folder or network choice must not start a backup.
-        if (!status.setupDone) return
-        // A Back up now still waiting in the queue stays one, whatever replaces it: at once, whatever the battery.
-        val manual = status.startRequested && !status.startByJob
-        val request = backupRequest(status, delay, manual, mustCharge).build()
-        WorkManager
-            .getInstance(context)
-            .enqueueUniqueWork(BACKUP, policy, request)
-            .await()
-        if (mustCharge && !manual) recheckBattery(context)
-    }
+        minimum: Boolean = false,
+    ): Unit =
+        QueueThread.run {
+            decide(context, read(context), RunQueue.Event.SettingsChanged(minimum))
+        }
 
     private fun backupRequest(
         status: Status,
@@ -267,7 +237,7 @@ object Scheduler {
             status.sentAnywayAt = System.currentTimeMillis() / 1000
             status.startRequested = true
             status.startByJob = scheduleUserJob(context, status)
-            if (!status.startByJob) enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
+            decide(context, read(context), RunQueue.Event.BackUpNow(asJob = status.startByJob))
         }
 
     /** False below Android 14, or when the system refused the job, as it does for an app no longer in front. */
@@ -348,8 +318,6 @@ object Scheduler {
         return BatteryState.now(context)?.band(status.minBattery) ?: Battery.Band.OVER
     }
 
-    private fun belowMinimum(context: Context) = band(context) == Battery.Band.UNDER
-
     /**
      * A worker's first act: whether its run goes, or is queued again for the charger. Nothing before it: a run
      * WorkManager starts while a change replaces it finds, here, that it is no longer the head, and does nothing.
@@ -402,12 +370,12 @@ object Scheduler {
     }
 
     /**
-     * Has the level read again in [Battery.RECHECK] ([RunQueue.Event.RecheckFired]). [ExistingWorkPolicy.KEEP] leaves
-     * one already queued as it is, so that runs queued often do not put it off; a reading queues the next behind itself.
+     * Has the level read again in [Battery.RECHECK] ([RunQueue.Event.RecheckFired]): in place of none, or behind the
+     * reading going on. One already armed is left as it is, so that runs queued often do not put it off.
      */
-    internal fun recheckBattery(
+    private fun recheckBattery(
         context: Context,
-        policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
+        policy: ExistingWorkPolicy,
     ): Unit =
         QueueThread.run {
             WorkManager

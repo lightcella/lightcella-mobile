@@ -23,6 +23,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -254,5 +255,73 @@ class ChargerWaitTest {
         assertTrue(Scheduler.FOR_CHARGER in queued().tags)
         assertEquals(0L, queued().initialDelayMillis)
         assertEquals(1, waiting("battery-recheck").size)
+    }
+
+    /** Below Android 14, Back up now is a run of the queue: it goes whatever the battery. */
+    @Test
+    @Config(sdk = [33])
+    fun backUpNowIgnoresTheMinimum() {
+        battery(50)
+        runToItsEnd()
+        Scheduler.backupNow(app)
+        assertFalse(queued().constraints.requiresCharging())
+        assertTrue(Scheduler.MANUAL in queued().tags)
+    }
+
+    @Test
+    fun theMinimumTurnedOffLetsTheRunWaitingGoAtTheTimeItHad() {
+        battery(50)
+        runToItsEnd()
+        val waiting = queued().id
+        app.status.minBattery = 0
+        Scheduler.restart(app, minimum = true)
+        assertEquals(waiting, queued().id)
+        assertFalse(queued().constraints.requiresCharging())
+        assertFalse(Scheduler.FOR_CHARGER in queued().tags)
+    }
+
+    @Test
+    fun theMinimumRaisedOverTheLevelHoldsTheRunWaiting() {
+        battery(60)
+        app.status.minBattery = 50
+        BackupWorker.run = { _, _, _ -> RunOutcome.RETRY_LATER }
+        runToItsEnd()
+        assertFalse(Scheduler.FOR_CHARGER in queued().tags)
+        app.status.minBattery = 80
+        Scheduler.restart(app, minimum = true)
+        assertTrue(Scheduler.FOR_CHARGER in queued().tags)
+        assertEquals(1, waiting("battery-recheck").size)
+    }
+
+    @Test
+    fun anotherSettingKeepsTheRunWaitingForTheCharger() {
+        battery(50)
+        runToItsEnd()
+        app.status.useMobileData = true
+        Scheduler.restart(app)
+        assertTrue(Scheduler.FOR_CHARGER in queued().tags)
+        assertEquals(1, waiting("battery-recheck").size)
+    }
+
+    /** A pause drops the run and its readings of the level; a resume queues a run that waits again. */
+    @Test
+    fun aPauseStopsTheReadingsAndAResumeWaitsAgain() {
+        battery(50)
+        runToItsEnd()
+        Scheduler.pause(app)
+        assertEquals(0, waiting("backup").size)
+        assertEquals(0, waiting("battery-recheck").size)
+        Scheduler.resume(app)
+        assertTrue(Scheduler.FOR_CHARGER in queued().tags)
+        assertEquals(1, waiting("battery-recheck").size)
+    }
+
+    @Test
+    fun disconnectingStopsTheReadings() {
+        battery(50)
+        runToItsEnd()
+        Scheduler.disarm(app)
+        assertEquals(0, waiting("backup").size)
+        assertEquals(0, waiting("battery-recheck").size)
     }
 }
