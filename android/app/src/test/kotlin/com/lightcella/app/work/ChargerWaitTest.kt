@@ -2,6 +2,7 @@ package com.lightcella.app.work
 
 import android.content.Intent
 import android.os.BatteryManager
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ListenableWorker
@@ -25,6 +26,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -434,10 +436,10 @@ class ChargerWaitTest {
         battery(95)
         val stopped = LinkedBlockingQueue<Boolean>()
         val going = CountDownLatch(1)
+        val release = CountDownLatch(1)
         BackupWorker.run = { _, _, signal ->
             going.countDown()
-            val until = System.currentTimeMillis() + 2_000
-            while (!signal.stopped && System.currentTimeMillis() < until) Thread.sleep(10)
+            while (!signal.stopped) if (release.await(10, TimeUnit.MILLISECONDS)) break
             stopped.put(signal.stopped)
             if (signal.stopped) RunOutcome.STOPPED else RunOutcome.DONE
         }
@@ -449,6 +451,9 @@ class ChargerWaitTest {
             .get()
         RealQueue.await(app, "backup", "the run goes") { going.count == 0L }
         battery(82)
+        // The level reaches the run's watcher on the main looper: once it has run, the run would have been stopped.
+        shadowOf(Looper.getMainLooper()).idle()
+        release.countDown()
         RealQueue.await(app, "backup", "the run ended") { works ->
             works.any {
                 it.id == request.id &&
