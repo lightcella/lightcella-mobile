@@ -12,6 +12,7 @@ import com.lightcella.app.LightcellaApp
 import com.lightcella.core.BackupRecord
 import com.lightcella.core.FolderRule
 import com.lightcella.core.RunOutcome
+import com.lightcella.core.RunQueue
 import com.lightcella.core.ScanPosition
 import com.lightcella.core.ScannedMedia
 import org.junit.Assert.assertEquals
@@ -70,7 +71,7 @@ class SchedulerTest {
 
     @Test
     fun aRunThatLeavesFilesWaitingIsFollowedInAnHour() {
-        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        Scheduler.jobEnded(app, RunOutcome.RETRY_LATER, RunQueue.JobStop.NONE)
         assertEquals(TimeUnit.MINUTES.toMillis(60), queued().initialDelayMillis)
     }
 
@@ -78,7 +79,7 @@ class SchedulerTest {
     fun photosChangedDuringARunAreSentAtOnceAndTheFlagIsCleared() {
         pending(1, nowSeconds - 3600)
         app.status.changedDuringRun = true
-        Scheduler.next(app, RunOutcome.DONE)
+        Scheduler.jobEnded(app, RunOutcome.DONE, RunQueue.JobStop.NONE)
         assertEquals(0L, queued().initialDelayMillis)
         assertFalse(app.status.changedDuringRun)
     }
@@ -138,7 +139,7 @@ class SchedulerTest {
     @Test
     fun aRunThatEndsWithPhotosStillWaitingIsFollowedWhenTheFirstHasWaited() {
         pending(1, nowSeconds - 14 * 60)
-        Scheduler.next(app, RunOutcome.DONE)
+        Scheduler.jobEnded(app, RunOutcome.DONE, RunQueue.JobStop.NONE)
         val delay = queued().initialDelayMillis
         assertTrue(delay in 0..TimeUnit.MINUTES.toMillis(1))
     }
@@ -176,7 +177,7 @@ class SchedulerTest {
         app.status.lastRunReadyAt = nowSeconds - 900
         app.status.lastRunAt = app.status.lastRunReadyAt
         pending(1, nowSeconds - 3600)
-        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        Scheduler.jobEnded(app, RunOutcome.RETRY_LATER, RunQueue.JobStop.NONE)
         assertEquals(TimeUnit.MINUTES.toMillis(60), queued().initialDelayMillis)
     }
 
@@ -187,7 +188,7 @@ class SchedulerTest {
         app.status.lastRunAt = app.status.lastRunReadyAt
         pending(1, nowSeconds - 3600)
         pending(2, nowSeconds - 1000)
-        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        Scheduler.jobEnded(app, RunOutcome.RETRY_LATER, RunQueue.JobStop.NONE)
         assertEquals(0L, queued().initialDelayMillis)
     }
 
@@ -197,7 +198,7 @@ class SchedulerTest {
         app.status.lastRunReadyAt = nowSeconds - 3600
         app.status.lastRunAt = app.status.lastRunReadyAt
         pending(1, nowSeconds - 3 * 24 * 3600)
-        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        Scheduler.jobEnded(app, RunOutcome.RETRY_LATER, RunQueue.JobStop.NONE)
         assertEquals(TimeUnit.MINUTES.toMillis(60), queued().initialDelayMillis)
         pending(2, nowSeconds)
         Scheduler.backupSoon(app)
@@ -220,7 +221,7 @@ class SchedulerTest {
         app.status.lastRunAt = app.status.lastRunReadyAt
         pending(1, nowSeconds - 3600)
         pending(2, nowSeconds - 14 * 60)
-        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        Scheduler.jobEnded(app, RunOutcome.RETRY_LATER, RunQueue.JobStop.NONE)
         assertTrue(queued().initialDelayMillis <= TimeUnit.MINUTES.toMillis(1))
     }
 
@@ -228,7 +229,7 @@ class SchedulerTest {
     fun aPhotoThatChangedDuringARunWaitsLikeAnyOther() {
         pending(1, nowSeconds)
         app.status.changedDuringRun = true
-        Scheduler.next(app, RunOutcome.DONE)
+        Scheduler.jobEnded(app, RunOutcome.DONE, RunQueue.JobStop.NONE)
         assertTrue(queued().initialDelayMillis > TimeUnit.MINUTES.toMillis(14))
     }
 
@@ -257,7 +258,7 @@ class SchedulerTest {
         pending(1, nowSeconds - 3600)
         app.status.lastRunReadyAt = app.status.waiting.readyAt(nowSeconds)
         app.status.lastRunAt = app.status.lastRunReadyAt
-        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        Scheduler.jobEnded(app, RunOutcome.RETRY_LATER, RunQueue.JobStop.NONE)
         pending(2, nowSeconds)
         Scheduler.backupSoon(app)
         assertTrue(queued().initialDelayMillis > TimeUnit.MINUTES.toMillis(14))
@@ -266,7 +267,7 @@ class SchedulerTest {
     @Test
     fun aRetryOwedForAProblemSurvivesATriggerWithNothingPending() {
         app.status.keystoreFailures = 1
-        Scheduler.next(app, RunOutcome.RETRY_LATER)
+        Scheduler.jobEnded(app, RunOutcome.RETRY_LATER, RunQueue.JobStop.NONE)
         Scheduler.backupSoon(app)
         assertEquals(TimeUnit.MINUTES.toMillis(60), queued().initialDelayMillis)
     }

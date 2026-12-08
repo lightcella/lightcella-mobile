@@ -9,11 +9,13 @@ import com.lightcella.core.RunQueue.Effect.Ignored
 import com.lightcella.core.RunQueue.Effect.Proceed
 import com.lightcella.core.RunQueue.Effect.RecordBatteryStop
 import com.lightcella.core.RunQueue.Effect.Release
+import com.lightcella.core.RunQueue.Event.JobEnded
 import com.lightcella.core.RunQueue.Event.RecheckFired
 import com.lightcella.core.RunQueue.Event.RunEnded
 import com.lightcella.core.RunQueue.Event.StartCheck
 import com.lightcella.core.RunQueue.Event.Wanted
 import com.lightcella.core.RunQueue.Head
+import com.lightcella.core.RunQueue.JobStop
 import com.lightcella.core.RunQueue.Kind
 import com.lightcella.core.RunQueue.Manual
 import com.lightcella.core.RunQueue.Mode
@@ -374,5 +376,56 @@ class RunQueueTest {
         assertEquals(listOf(Effect.CancelQueue), wanted(waitingForCharger, Want.Nothing(drop = true)))
         assertEquals(listOf(Ignored("kept for a reason")), wanted(queued, Want.Nothing(drop = false)))
         assertEquals(listOf(Ignored("nothing queued")), wanted(null, Want.Nothing(drop = true)))
+    }
+
+    // Back up now's job ends.
+
+    private fun jobEnded(
+        head: Head?,
+        stop: JobStop,
+        next: Want = Want.RunIn(60.minutes),
+        band: Band = Band.OVER,
+    ) = step(Observed(head, emptyList(), Recheck.NONE), phone(band), JobEnded(RunOutcome.RETRY_LATER, stop, next))
+
+    /** F2: it appended behind the run waiting, which then held it back, and failed it if it failed. */
+    @Test
+    fun whatFollowsTheJobReplacesTheRunWaiting() {
+        for (head in listOf(null, Head(Kind.PLAIN, running = false))) {
+            assertEquals(listOf(Enqueue(Kind.PLAIN, 60.minutes, Mode.REPLACE)), jobEnded(head, JobStop.NONE))
+        }
+        assertEquals(
+            listOf(Enqueue(Kind.FOR_CHARGER, 60.minutes, Mode.REPLACE), ArmRecheck(Mode.REPLACE)),
+            jobEnded(waitingForCharger, JobStop.NONE, band = Band.UNDER),
+        )
+        // In the band, a run held back stays held.
+        assertEquals(
+            listOf(Enqueue(Kind.FOR_CHARGER, 60.minutes, Mode.REPLACE), ArmRecheck(Mode.REPLACE)),
+            jobEnded(waitingForCharger, JobStop.NONE, band = Band.WITHIN),
+        )
+    }
+
+    @Test
+    fun aJobThatSentEverythingDropsTheRunWaitingForNothing() {
+        val queued = Head(Kind.PLAIN, running = false)
+        assertEquals(listOf(Effect.CancelQueue), jobEnded(queued, JobStop.NONE, Want.Nothing(drop = true)))
+        assertEquals(listOf(Ignored("nothing to drop")), jobEnded(queued, JobStop.NONE, Want.Nothing(drop = false)))
+        assertEquals(listOf(Ignored("nothing to drop")), jobEnded(null, JobStop.NONE, Want.Nothing(drop = true)))
+    }
+
+    @Test
+    fun aJobStoppedLeavesWhatIsLeftToTheQueue() {
+        assertEquals(listOf(Enqueue(Kind.PLAIN, Scheduling.RETRY, Mode.REPLACE)), jobEnded(null, JobStop.USER))
+        assertEquals(listOf(Enqueue(Kind.PLAIN, Duration.ZERO, Mode.REPLACE)), jobEnded(null, JobStop.SYSTEM))
+        assertEquals(listOf(Ignored("whoever stopped it saw to the queue")), jobEnded(null, JobStop.APP))
+    }
+
+    @Test
+    fun aRunGoingInTheQueueQueuesWhatFollows() {
+        for (stop in JobStop.entries) {
+            assertEquals(
+                listOf(Ignored("the run going queues what follows")),
+                jobEnded(Head(Kind.PLAIN, running = true), stop),
+            )
+        }
     }
 }

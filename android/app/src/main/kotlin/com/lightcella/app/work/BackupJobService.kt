@@ -7,6 +7,7 @@ import androidx.annotation.RequiresApi
 import com.lightcella.app.LightcellaApp
 import com.lightcella.app.data.StopReason
 import com.lightcella.core.RunOutcome
+import com.lightcella.core.RunQueue
 import kotlin.concurrent.thread
 
 /** *Back up now* on Android 14+: a user-initiated data transfer job, which shows its own notification while it runs. */
@@ -25,11 +26,8 @@ class BackupJobService : JobService() {
         val stop = StopSignal(manual = true).also { signal = it }
         thread(name = "backup-now") {
             val outcome = Backup.run(applicationContext, params.network, stop)
-            if (!stop.stopped) {
-                Scheduler.next(applicationContext, outcome)
-                // A run queued for photos this one sent would only connect for nothing.
-                if (outcome == RunOutcome.DONE) Scheduler.dropIfNothingToDo(applicationContext)
-            }
+            // A job stopped is seen to where it was stopped.
+            if (!stop.stopped) Scheduler.jobEnded(applicationContext, outcome, RunQueue.JobStop.NONE)
             jobFinished(params, false)
         }
         return true
@@ -41,8 +39,15 @@ class BackupJobService : JobService() {
         // Stopped by the app itself (pause, a settings change, disconnect): that has seen to the queue already.
         if (params.stopReason == JobParameters.STOP_REASON_CANCELLED_BY_APP) return false
         // What is left goes with the queue, from where the server says it stopped. Posted: this is the main thread.
-        val byUser = params.stopReason == JobParameters.STOP_REASON_USER
-        QueueThread.post { Scheduler.afterJobStopped(applicationContext, byUser) }
+        val by =
+            if (params.stopReason ==
+                JobParameters.STOP_REASON_USER
+            ) {
+                RunQueue.JobStop.USER
+            } else {
+                RunQueue.JobStop.SYSTEM
+            }
+        QueueThread.post { Scheduler.jobEnded(applicationContext, RunOutcome.STOPPED, by) }
         return false
     }
 }

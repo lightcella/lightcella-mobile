@@ -153,22 +153,6 @@ object Scheduler {
             if (effects.any { it is RunQueue.Effect.Enqueue }) plan.retryDueAt?.let { app.status.retryDueAt = it }
         }
 
-    /** Stores what [plan] says is owed, then queues its run or drops the one queued. */
-    private fun apply(
-        context: Context,
-        plan: Plan,
-        policy: ExistingWorkPolicy,
-    ) {
-        plan.retryDueAt?.let { (context.applicationContext as LightcellaApp).status.retryDueAt = it }
-        plan.runIn?.let { enqueueBackup(context, it, policy) }
-        if (plan.cancel) {
-            WorkManager
-                .getInstance(context)
-                .cancelUniqueWork(BACKUP)
-                .await()
-        }
-    }
-
     /** When the photos that must still wait are sent (seconds since the epoch); null when something is ready or none. */
     fun sendingAt(app: LightcellaApp): Long? {
         val waiting = app.status.waiting
@@ -176,18 +160,6 @@ object Scheduler {
         val pending = app.store.pending(readyAt)
         return pending.firstToRipen?.takeIf { pending.ready == 0 }?.let(waiting::readyOf)
     }
-
-    /** Cancels the queued run when it has nothing to send. Not from a [BackupWorker], which it would cancel. */
-    internal fun dropIfNothingToDo(context: Context): Unit =
-        QueueThread.run {
-            val app = context.applicationContext as LightcellaApp
-            if (scheduling(app).nothingToDo(keepsARun(app))) {
-                WorkManager
-                    .getInstance(context)
-                    .cancelUniqueWork(BACKUP)
-                    .await()
-            }
-        }
 
     private fun scheduling(app: LightcellaApp) =
         Scheduling(app.store, app.status.waiting, app.status.lastRunReadyAt, app.status.lastRunAt)
@@ -242,53 +214,6 @@ object Scheduler {
             if (status.startRequested && status.startByJob) status.startByJob = scheduleUserJob(context, status)
             enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
         }
-
-    /** After the user-initiated job was stopped: the queue goes on as soon as its constraints allow, unless the user stopped it. */
-    internal fun afterJobStopped(
-        context: Context,
-        byUser: Boolean,
-    ): Unit =
-        QueueThread.run {
-            val status = (context.applicationContext as LightcellaApp).status
-            if (status.paused) return@run
-            if (byUser) {
-                status.retryDueAt = System.currentTimeMillis() / 1000 + Scheduling.RETRY.inWholeSeconds
-                enqueueBackup(context, delay = Scheduling.RETRY, ExistingWorkPolicy.APPEND_OR_REPLACE)
-            } else {
-                // In place of a run waiting for its hour, which would otherwise hold this one back.
-                enqueueBackup(context, delay = Duration.ZERO, ExistingWorkPolicy.REPLACE)
-            }
-        }
-
-    /**
-     * The next run after this one: the retry this outcome owes is stored, and the run is queued for the sooner of it and
-     * the time the first photo still waiting is ready. Photos that changed meanwhile were not scanned (a run holds the
-     * scan): they are now. Called from *Back up now*'s job when its run ends.
-     */
-    internal fun next(
-        context: Context,
-        outcome: RunOutcome,
-    ) {
-        val app = context.applicationContext as LightcellaApp
-        val status = app.status
-        val changed =
-            QueueThread.run {
-                val changed = status.changedDuringRun
-                status.changedDuringRun = false
-                // Owed before anything else reads it: the scan below may take a while.
-                status.retryDueAt = Scheduling.retryDueAt(outcome, System.currentTimeMillis() / 1000, status.paused)
-                changed
-            }
-        // Photos that waited enough while it ran, or changed meanwhile, are due; the rest of the files left are for the
-        // retry, and only a photo still waiting can come sooner. Not on the queue's thread: the scan holds the lock.
-        if (changed && !status.paused && (outcome == RunOutcome.DONE || outcome == RunOutcome.RETRY_LATER)) {
-            runCatching { Backup.scanIfIdle(app, schedule = false) }
-        }
-        QueueThread.run {
-            val plan = scheduling(app).afterRun(outcome, System.currentTimeMillis() / 1000, status.paused)
-            apply(context, plan.copy(retryDueAt = null), ExistingWorkPolicy.APPEND_OR_REPLACE)
-        }
-    }
 
     private fun enqueueBackup(
         context: Context,
@@ -495,6 +420,43 @@ object Scheduler {
                         .build(),
                 ).await()
         }
+
+    /**
+     * *Back up now*'s job ended ([stop] [RunQueue.JobStop.NONE]: on its own, after a run that ended with [outcome]):
+     * what follows it. Photos that changed meanwhile are scanned first, outside the queue's thread.
+     */
+    internal fun jobEnded(
+        context: Context,
+        outcome: RunOutcome,
+        stop: RunQueue.JobStop,
+    ): List<RunQueue.Effect> {
+        val app = context.applicationContext as LightcellaApp
+        val status = app.status
+        val ended = stop == RunQueue.JobStop.NONE
+        if (ended && status.changedDuringRun && !status.paused &&
+            (outcome == RunOutcome.DONE || outcome == RunOutcome.RETRY_LATER)
+        ) {
+            runCatching { Backup.scanIfIdle(app, schedule = false) }
+        }
+        return QueueThread.run {
+            val now = System.currentTimeMillis() / 1000
+            val next =
+                if (ended) {
+                    status.changedDuringRun = false
+                    status.retryDueAt = Scheduling.retryDueAt(outcome, now, status.paused)
+                    val runIn = scheduling(app).afterRun(outcome, now, status.paused).runIn
+                    val drop = outcome == RunOutcome.DONE && scheduling(app).nothingToDo(keepsARun(app))
+                    runIn?.let { RunQueue.Want.RunIn(it) } ?: RunQueue.Want.Nothing(drop)
+                } else {
+                    RunQueue.Want.Nothing(drop = false)
+                }
+            val effects = decide(context, read(context), RunQueue.Event.JobEnded(outcome, stop, next))
+            if (stop == RunQueue.JobStop.USER && effects.any { it is RunQueue.Effect.Enqueue }) {
+                status.retryDueAt = now + Scheduling.RETRY.inWholeSeconds
+            }
+            effects
+        }
+    }
 
     /** The battery recheck's first act: what a reading of the level does with a run that waits for the charger. */
     internal fun recheckFired(context: Context) {

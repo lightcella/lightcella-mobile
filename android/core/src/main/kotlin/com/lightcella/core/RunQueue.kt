@@ -83,6 +83,9 @@ object RunQueue {
         ) : Want
     }
 
+    /** How *Back up now*'s job ended: on its own, or stopped by the user, by the system, or by the app. */
+    enum class JobStop { NONE, USER, SYSTEM, APP }
+
     sealed interface Event {
         /**
          * The store wants a run: a photo changed, a rule changed, the wait changed, a scan, the weekly job. [keep]: a
@@ -109,6 +112,13 @@ object RunQueue {
             val batteryStopped: Boolean,
             val threw: Boolean,
             /** What [Scheduling.afterRun] wants after [outcome]. */
+            val next: Want,
+        ) : Event
+
+        /** *Back up now*'s job ended, after a run outside the queue. [next]: what [Scheduling.afterRun] wants. */
+        data class JobEnded(
+            val outcome: RunOutcome,
+            val stop: JobStop,
             val next: Want,
         ) : Event
 
@@ -181,6 +191,7 @@ object RunQueue {
             is Event.Wanted -> wanted(queue, phone, event)
             is Event.StartCheck -> startCheck(queue, phone, event)
             is Event.RunEnded -> runEnded(queue, phone, event)
+            is Event.JobEnded -> jobEnded(queue, phone, event)
             Event.RecheckFired -> recheckFired(queue, phone)
         }
     }
@@ -192,7 +203,7 @@ object RunQueue {
     ): List<Effect> =
         when (event) {
             is Event.StartCheck, is Event.RunEnded -> listOf(Effect.Finish(result))
-            is Event.Wanted, Event.RecheckFired -> emptyList()
+            is Event.Wanted, is Event.JobEnded, Event.RecheckFired -> emptyList()
         }
 
     private fun wanted(
@@ -211,9 +222,7 @@ object RunQueue {
                 if (head != null && event.keep) {
                     listOf(Effect.Ignored("a queued run stays"))
                 } else {
-                    // In place of the one waiting: one held back in the band stays held, as the new one stands for it.
-                    val kind = kindOf(queue, phone)
-                    listOf(Effect.Enqueue(kind, want.delay, Mode.REPLACE)) + recheckFor(kind, queue)
+                    replaceWith(queue, phone, want.delay)
                 }
             }
 
@@ -301,6 +310,65 @@ object RunQueue {
                 next(queue, phone, event.next)
             }
         }
+    }
+
+    /**
+     * What follows *Back up now*'s job. It ran outside the queue: what follows it replaces the run waiting there, which
+     * would else hold it back, and never queues behind it, which would make a chain.
+     */
+    private fun jobEnded(
+        queue: Observed,
+        phone: Phone,
+        event: Event.JobEnded,
+    ): List<Effect> {
+        if (queue.head?.running == true) return listOf(Effect.Ignored("the run going queues what follows"))
+        return when (event.stop) {
+            // Whoever stopped it (pause, a settings change, disconnecting) saw to the queue.
+            JobStop.APP -> {
+                listOf(Effect.Ignored("whoever stopped it saw to the queue"))
+            }
+
+            // The user stopped it from its notification: what is left goes with the hourly retry.
+            JobStop.USER -> {
+                replaceWith(queue, phone, Scheduling.RETRY)
+            }
+
+            // What is left goes with the queue, as soon as its constraints allow.
+            JobStop.SYSTEM -> {
+                replaceWith(queue, phone, Duration.ZERO)
+            }
+
+            JobStop.NONE -> {
+                when (val next = event.next) {
+                    is Want.RunIn -> {
+                        replaceWith(queue, phone, next.delay)
+                    }
+
+                    // A run queued for photos the job sent would only connect for nothing.
+                    is Want.Nothing -> {
+                        val head = queue.head
+                        if (head == null || !next.drop) {
+                            listOf(Effect.Ignored("nothing to drop"))
+                        } else {
+                            when (head.kind) {
+                                Kind.PLAIN, Kind.FOR_CHARGER -> listOf(Effect.CancelQueue)
+                                Kind.MANUAL -> listOf(Effect.Ignored("a Back up now waits"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** A run in [runIn] in place of the one waiting. One held back in the band stays held: the new one stands for it. */
+    private fun replaceWith(
+        queue: Observed,
+        phone: Phone,
+        runIn: Duration,
+    ): List<Effect> {
+        val kind = kindOf(queue, phone)
+        return listOf(Effect.Enqueue(kind, runIn, Mode.REPLACE)) + recheckFor(kind, queue)
     }
 
     /**

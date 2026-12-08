@@ -13,6 +13,7 @@ import com.lightcella.app.LightcellaApp
 import com.lightcella.core.Battery
 import com.lightcella.core.FolderRule
 import com.lightcella.core.RunOutcome
+import com.lightcella.core.RunQueue
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -228,5 +229,30 @@ class ChargerWaitTest {
         assertEquals(request.id, queued().id)
         release.countDown()
         RealQueue.await(app, "backup", "the run ended") { works -> works.none { it.state == WorkInfo.State.RUNNING } }
+    }
+
+    /** Back up now's job ends while a run waits for the charger: what follows replaces it, never queues behind it. */
+    @Test
+    fun backUpNowEndingWhileARunWaitsForTheChargerReplacesIt() {
+        battery(50)
+        runToItsEnd()
+        Scheduler.jobEnded(app, RunOutcome.RETRY_LATER, RunQueue.JobStop.NONE)
+        assertEquals(WorkInfo.State.ENQUEUED, queued().state)
+        assertTrue(Scheduler.FOR_CHARGER in queued().tags)
+        assertEquals(TimeUnit.MINUTES.toMillis(60), queued().initialDelayMillis)
+        assertEquals(1, waiting("battery-recheck").size)
+    }
+
+    @Test
+    fun backUpNowStoppedUnderTheMinimumLeavesOneRunForTheCharger() {
+        battery(50)
+        runToItsEnd()
+        Scheduler.jobEnded(app, RunOutcome.STOPPED, RunQueue.JobStop.USER)
+        assertTrue(Scheduler.FOR_CHARGER in queued().tags)
+        assertEquals(TimeUnit.MINUTES.toMillis(60), queued().initialDelayMillis)
+        Scheduler.jobEnded(app, RunOutcome.STOPPED, RunQueue.JobStop.SYSTEM)
+        assertTrue(Scheduler.FOR_CHARGER in queued().tags)
+        assertEquals(0L, queued().initialDelayMillis)
+        assertEquals(1, waiting("battery-recheck").size)
     }
 }
