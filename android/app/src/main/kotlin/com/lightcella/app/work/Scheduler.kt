@@ -297,8 +297,9 @@ object Scheduler {
                 WaitingFor.CHARGING
             }
 
-            // The user's own minimum, before Android's: what they can change. Not for Back up now, which ignores it.
-            !app.status.startRequested && band(app) == Battery.Band.UNDER -> {
+            // The user's own minimum, before Android's: what they can change. Not for Back up now, which ignores it. A
+            // run held under it waits until the battery is well over it, as the queue says.
+            !app.status.startRequested && waitsForMinimum(app) -> {
                 WaitingFor.MINIMUM_BATTERY
             }
 
@@ -312,6 +313,13 @@ object Scheduler {
             }
         }
     }
+
+    private fun waitsForMinimum(app: LightcellaApp) =
+        when (band(app)) {
+            Battery.Band.UNDER -> true
+            Battery.Band.WITHIN -> observe(app).held
+            Battery.Band.OVER -> false
+        }
 
     /**
      * Where the battery stands against the minimum the user set: under it and not charging, a run waits for the charger
