@@ -45,6 +45,7 @@ class QueueInvariantTest {
     @Volatile
     private var started = 0
     private var ended = 0
+    private var readings = 0
 
     @Before
     fun setUp() {
@@ -193,7 +194,19 @@ class QueueInvariantTest {
             }
 
             8 -> {
-                Scheduler.recheckFired(app)
+                // The reading armed, run by WorkManager as at its time; with none, one as a late one would. Not while a
+                // run is held: WorkManager's one thread here is that run's.
+                val armed =
+                    RealQueue.works(app, "battery-recheck").singleOrNull { it.state == WorkInfo.State.ENQUEUED }
+                if (armed == null || going != null) {
+                    Scheduler.recheckFired(app)
+                    return "late reading"
+                }
+                WorkManagerTestInitHelper.getTestDriver(app)!!.setInitialDelayMet(armed.id)
+                RealQueue.await(app, "battery-recheck", "the reading ran") { works ->
+                    works.none { it.id == armed.id && !it.state.isFinished }
+                }
+                readings++
                 return "reading"
             }
 
@@ -273,5 +286,6 @@ class QueueInvariantTest {
             settle()
         }
         assertTrue("runs went: $started, ended: $ended", started > 20 && ended > 10)
+        assertTrue("readings WorkManager ran: $readings", readings > 3)
     }
 }
