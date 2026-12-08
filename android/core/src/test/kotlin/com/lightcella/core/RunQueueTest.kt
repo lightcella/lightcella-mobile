@@ -210,7 +210,7 @@ class RunQueueTest {
         )
     }
 
-    /** The watcher stopped it as it was ending anyway: it is taken as it ended (U6). */
+    /** The watcher stopped it as it was ending anyway: it is taken as it ended */
     @Test
     fun aBatteryStopOfARunThatEndedAnywayIsTakenAsItEnded() {
         assertEquals(
@@ -348,7 +348,7 @@ class RunQueueTest {
         )
     }
 
-    /** A queued run that stays needs nothing more: no reading of the level for a plain run (F9). */
+    /** A queued run that stays needs nothing more: no reading of the level for a plain run */
     @Test
     fun aKeptRunStaysAsItIs() {
         for (kind in Kind.entries) {
@@ -393,7 +393,7 @@ class RunQueueTest {
         band: Band = Band.OVER,
     ) = step(Observed(head, emptyList(), Recheck.NONE), phone(band), JobEnded(RunOutcome.RETRY_LATER, stop, next))
 
-    /** F2: it appended behind the run waiting, which then held it back, and failed it if it failed. */
+    /** Queued behind the run waiting, what follows the job would be held back by it, and failed with it. */
     @Test
     fun whatFollowsTheJobReplacesTheRunWaiting() {
         for (head in listOf(null, Head(Kind.PLAIN, running = false))) {
@@ -469,7 +469,7 @@ class RunQueueTest {
         )
     }
 
-    /** U3, U9: the minimum moves only what it holds back or lets go, and forgets that a run was held. */
+    /** The minimum moves only what it holds back or lets go, and forgets that a run was held. */
     @Test
     fun theMinimumMovesOnlyWhatItHoldsOrLetsGo() {
         val minimum = SettingsChanged(minimum = true)
@@ -563,7 +563,7 @@ class RunQueueTest {
         assertEquals(listOf(Effect.CancelRecheck), reconcile(Observed(null, emptyList(), Recheck(true, false))))
     }
 
-    /** F7: a run queued again after Android stopped it, with what its end queued behind it. */
+    /** A run queued again after Android stopped it, with what its end queued behind it. */
     @Test
     fun aChainIsBroughtBackToOneRunUnlessARunGoes() {
         val chain = Observed(Head(Kind.PLAIN, running = false), listOf(Kind.PLAIN), Recheck.NONE)

@@ -9,8 +9,8 @@ import kotlin.time.Duration.Companion.minutes
  */
 object Battery {
     /**
-     * The ends of the setting. At [LOWEST] there is no minimum of the user's (Android's own "battery not low" still
-     * holds runs back near 15 %): the lowest real one is the step above it.
+     * The ends of the setting. At [LOWEST] there is no minimum of the user's (Android's own "battery not low"
+     * constraint still holds runs back on a low battery): the lowest real one is the step above it.
      */
     const val LOWEST = 15
     const val HIGHEST = 90
@@ -21,7 +21,7 @@ object Battery {
     /**
      * How far over the minimum the level must be before a run that waits for the charger goes without it, so that a
      * level coming back by a point or two once a run stops does not start it again, and stop again. One step of the
-     * setting; the highest minimum still lets go at 95.
+     * setting, so that the highest minimum still lets a run go short of a full battery.
      */
     const val MARGIN = 5
 
@@ -30,7 +30,10 @@ object Battery {
         /** Under the minimum, not charging: no run starts, and one going stops. */
         UNDER,
 
-        /** From the minimum to under the minimum and [MARGIN], not charging: what goes goes on, what waits waits. */
+        /**
+         * From the minimum to under the minimum and [MARGIN], not charging: a run going goes on; one held waits, unless
+         * Android starts it on a charger.
+         */
         WITHIN,
 
         /** At or over the minimum and [MARGIN], or charging, or no minimum, or no level known. */

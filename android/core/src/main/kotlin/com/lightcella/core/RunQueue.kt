@@ -211,7 +211,7 @@ object RunQueue {
         phone: Phone,
         event: Event,
     ): List<Effect> {
-        // Whatever the state: they set it.
+        // Before the guards: a pause and a disconnection cancel whatever the state, and Reconcile mends it.
         when (event) {
             Event.Paused -> {
                 return paused(queue)

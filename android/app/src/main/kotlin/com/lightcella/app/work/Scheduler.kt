@@ -522,7 +522,8 @@ object Scheduler {
     ): List<RunQueue.Effect> {
         val effects = actOn(context, read, event)
         decided?.invoke(event, effects)
-        // What it left, in order.
+        // Then the queue is put back in order, whatever the event left (a change cut short, or decided on a stale
+        // read).
         if (event != RunQueue.Event.Reconcile) actOn(context, read(context), RunQueue.Event.Reconcile)
         return effects
     }
@@ -646,7 +647,7 @@ object Scheduler {
             try {
                 WorkManager.getInstance(app).updateWork(request.build()).get()
             } catch (e: ExecutionException) {
-                // It no longer exists.
+                // updateWork throws for a work deleted since it was read.
                 Log.w(TAG, "the run to update is gone", e.cause)
                 return false
             }

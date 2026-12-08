@@ -280,7 +280,7 @@ class QueueInvariantTest {
                 settle()
                 check { "seed $seed after ${log.joinToString(", ")}" }
             }
-            // The next test starts from nothing.
+            // The next seed starts from an empty queue.
             going?.stop()
             Scheduler.pause(app)
             settle()

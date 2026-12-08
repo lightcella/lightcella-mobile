@@ -214,7 +214,7 @@ class ChargerWaitTest {
         assertEquals(1, waiting("battery-recheck").size)
     }
 
-    /** A plain run queued over the minimum and kept as it is under it: nothing reads the level for it (F9). */
+    /** A plain run queued over the minimum and kept as it is under it: nothing reads the level for it */
     @Test
     fun aKeptPlainRunHasNoReadingOfTheLevel() {
         battery(95)
@@ -346,7 +346,7 @@ class ChargerWaitTest {
     }
 
     /**
-     * A run waiting with another behind it (Android stopped it after its end queued the next, F7): WorkManager would
+     * A run waiting with another behind it (Android stopped it after its end queued the next): WorkManager would
      * fail them as one. One run in its place, waiting for the charger as the battery says.
      */
     @Test
@@ -419,7 +419,7 @@ class ChargerWaitTest {
         assertFalse(Scheduler.FOR_CHARGER in queued().tags)
     }
 
-    /** U9: the minimum lowered so that the level is now in the band lets the run held under the old one go. */
+    /** The minimum lowered so that the level is now in the band lets the run held under the old one go. */
     @Test
     fun theMinimumLoweredIntoTheBandLetsTheRunGo() {
         battery(50)
