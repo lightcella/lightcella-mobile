@@ -279,7 +279,10 @@ class RunQueueTest {
             assertEquals(listOf(ArmRecheck(Mode.BEHIND_RUNNING)), recheck(waitingForCharger, band))
         }
         // One reading armed already, by a run queued meanwhile: not two.
-        assertEquals(emptyList<Effect>(), recheck(waitingForCharger, Band.UNDER, recheck = Recheck(true, true)))
+        assertEquals(
+            listOf(Ignored("a reading is armed already")),
+            recheck(waitingForCharger, Band.UNDER, recheck = Recheck(true, true)),
+        )
     }
 
     /** Behind a run going on, it is not released: replacing that run would stop it, and it reads the level itself. */

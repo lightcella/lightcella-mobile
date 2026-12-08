@@ -559,7 +559,7 @@ object RunQueue {
         if (head.running) {
             // Behind a run going on, which reads the level as it goes; replacing it would stop that one.
             return if (Kind.FOR_CHARGER in queue.tail) {
-                recheckFor(Kind.FOR_CHARGER, queue)
+                readAgain(queue)
             } else {
                 listOf(Effect.Ignored("nothing waits for the charger"))
             }
@@ -574,7 +574,7 @@ object RunQueue {
                     // It goes without the charger, at the time it had.
                     Battery.Band.OVER -> listOf(Effect.Release)
 
-                    Battery.Band.UNDER, Battery.Band.WITHIN -> recheckFor(Kind.FOR_CHARGER, queue)
+                    Battery.Band.UNDER, Battery.Band.WITHIN -> readAgain(queue)
                 }
             }
         }
@@ -628,6 +628,10 @@ object RunQueue {
             Battery.Band.OVER -> Kind.PLAIN
         }
     }
+
+    /** The next reading of the level, unless one is armed already. */
+    private fun readAgain(queue: Observed): List<Effect> =
+        recheckFor(Kind.FOR_CHARGER, queue).ifEmpty { listOf(Effect.Ignored("a reading is armed already")) }
 
     /** The level read again while a run of [kind] waits for the charger: one reading armed, not two. */
     private fun recheckFor(
