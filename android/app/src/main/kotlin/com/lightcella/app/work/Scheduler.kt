@@ -241,7 +241,9 @@ object Scheduler {
             status.sentAnywayAt = System.currentTimeMillis() / 1000
             status.startRequested = true
             status.startByJob = scheduleUserJob(context, status)
-            decide(context, read(context), RunQueue.Event.BackUpNow(asJob = status.startByJob))
+            val effects = decide(context, read(context), RunQueue.Event.BackUpNow(asJob = status.startByJob))
+            // A run started meanwhile, which takes this one's place: nothing is on its way that would say it started.
+            if (!status.startByJob && effects.none { it is RunQueue.Effect.Enqueue }) status.startRequested = false
         }
 
     /** False below Android 14, or when the system refused the job, as it does for an app no longer in front. */
@@ -342,7 +344,10 @@ object Scheduler {
     ): List<RunQueue.Effect> =
         QueueThread.run {
             val read = read(context)
-            decide(context, read, RunQueue.Event.StartCheck(origin, read.isRunning(id) && !stopped()))
+            val current = read.isRunning(id) && !stopped()
+            val effects = decide(context, read, RunQueue.Event.StartCheck(origin, current))
+            if (current && RunQueue.Effect.Proceed !in effects) finished = id
+            effects
         }
 
     /**
@@ -361,25 +366,46 @@ object Scheduler {
         val app = context.applicationContext as LightcellaApp
         val status = app.status
         // Photos that waited enough while it ran, or changed meanwhile, are due; the rest of the files left are for the
-        // retry, and only a photo still waiting can come sooner.
-        if (status.changedDuringRun && !status.paused &&
-            (outcome == RunOutcome.DONE || outcome == RunOutcome.RETRY_LATER)
-        ) {
-            runCatching { Backup.scanIfIdle(app, schedule = false) }
-        }
-        return QueueThread.run {
-            val read = read(context)
-            val current = read.isRunning(id) && !stopped()
-            val now = System.currentTimeMillis() / 1000
-            if (current && outcome != RunOutcome.STOPPED) {
-                status.changedDuringRun = false
-                status.retryDueAt = Scheduling.retryDueAt(outcome, now, status.paused)
-            }
-            val next = scheduling(app).afterRun(outcome, now, status.paused).runIn
-            val want = next?.let { RunQueue.Want.RunIn(it) } ?: RunQueue.Want.Nothing(drop = false)
-            decide(context, read, RunQueue.Event.RunEnded(current, outcome, batteryStopped, threw, want))
-        }
+        // retry, and only a photo still waiting can come sooner. The change is taken on the queue's thread, so one
+        // noted from now on is seen below.
+        val scan =
+            (outcome == RunOutcome.DONE || outcome == RunOutcome.RETRY_LATER) &&
+                QueueThread.run {
+                    val changed = status.changedDuringRun && !status.paused && read(context).isRunning(id) && !stopped()
+                    if (changed) status.changedDuringRun = false
+                    changed
+                }
+        if (scan) runCatching { Backup.scanIfIdle(app, schedule = false) }
+        endsAt?.invoke(RunEnd.SCANNED)
+        return QueueThread
+            .run {
+                val read = read(context)
+                val current = read.isRunning(id) && !stopped()
+                val now = System.currentTimeMillis() / 1000
+                // A change noted since, which this run did not look at: the next run looks at once.
+                var changedSince = false
+                if (current && outcome != RunOutcome.STOPPED) {
+                    changedSince = status.changedDuringRun && !status.paused
+                    status.changedDuringRun = false
+                    status.retryDueAt = Scheduling.retryDueAt(outcome, now, status.paused)
+                }
+                val after = scheduling(app).afterRun(outcome, now, status.paused).runIn
+                val next = if (changedSince) Duration.ZERO else after
+                val want = next?.let { RunQueue.Want.RunIn(it) } ?: RunQueue.Want.Nothing(drop = false)
+                val effects =
+                    decide(context, read, RunQueue.Event.RunEnded(current, outcome, batteryStopped, threw, want))
+                if (current) finished = id
+                effects
+            }.also { endsAt?.invoke(RunEnd.ANSWERED) }
     }
+
+    /** Where a run's end is: after its scan, or with its answer given and WorkManager yet to take it. */
+    @VisibleForTesting
+    internal enum class RunEnd { SCANNED, ANSWERED }
+
+    /** What a test does at each [RunEnd]. */
+    @VisibleForTesting
+    internal var endsAt: ((RunEnd) -> Unit)? = null
 
     /**
      * Has the level read again in [Battery.RECHECK] ([RunQueue.Event.RecheckFired]): in place of none, or behind the
@@ -454,8 +480,18 @@ object Scheduler {
         fun isRunning(id: UUID) = head?.id == id && head.state == WorkInfo.State.RUNNING
     }
 
+    /**
+     * The run that has given WorkManager its answer, which WorkManager still shows running until it takes it: the queue
+     * is read without it, so that a change then queues a run rather than be noted for one that no longer looks.
+     */
+    @Volatile
+    private var finished: UUID? = null
+
     private fun read(context: Context): Read {
-        val backup = works(context, BACKUP)
+        val all = works(context, BACKUP)
+        val ended = finished
+        if (ended != null && all.none { it.id == ended && it.state == WorkInfo.State.RUNNING }) finished = null
+        val backup = all.filter { it.id != finished }
         return Read(observed(backup, works(context, BATTERY_RECHECK)), headOf(backup))
     }
 
@@ -485,6 +521,7 @@ object Scheduler {
         event: RunQueue.Event,
     ): List<RunQueue.Effect> {
         val effects = actOn(context, read, event)
+        decided?.invoke(event, effects)
         // What it left, in order.
         if (event != RunQueue.Event.Reconcile) actOn(context, read(context), RunQueue.Event.Reconcile)
         return effects
@@ -516,6 +553,10 @@ object Scheduler {
     internal fun reconcile(context: Context) {
         QueueThread.run { decide(context, read(context), RunQueue.Event.Reconcile) }
     }
+
+    /** What a test learns of each event's own answer, before [RunQueue.Event.Reconcile] mends what it left. */
+    @VisibleForTesting
+    internal var decided: ((RunQueue.Event, List<RunQueue.Effect>) -> Unit)? = null
 
     /** What to do with a cell the queue should not reach: logged on a phone, failed on in a test. */
     @VisibleForTesting
@@ -624,13 +665,15 @@ object Scheduler {
     /** The work that goes next, or is going: the one not finished and not waiting for another. */
     private fun headOf(backup: List<WorkInfo>): WorkInfo? =
         backup.firstOrNull { !it.state.isFinished && it.state != WorkInfo.State.BLOCKED }
+            // Behind a run that has ended, before WorkManager lets it go.
+            ?: backup.firstOrNull { it.state == WorkInfo.State.BLOCKED }
 
     private fun observed(
         backup: List<WorkInfo>,
         recheck: List<WorkInfo>,
     ) = RunQueue.Observed(
         head = headOf(backup)?.let { RunQueue.Head(kindOf(it), running = it.state == WorkInfo.State.RUNNING) },
-        tail = backup.filter { it.state == WorkInfo.State.BLOCKED }.map(::kindOf),
+        tail = backup.filter { it.state == WorkInfo.State.BLOCKED && it != headOf(backup) }.map(::kindOf),
         recheck =
             RunQueue.Recheck(
                 pending = recheck.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED },

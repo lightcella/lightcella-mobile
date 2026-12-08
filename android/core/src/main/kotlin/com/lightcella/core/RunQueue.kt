@@ -292,10 +292,8 @@ object RunQueue {
                 } else if (!want.drop) {
                     listOf(Effect.Ignored("kept for a reason"))
                 } else {
-                    when (head.kind) {
-                        Kind.PLAIN, Kind.FOR_CHARGER -> listOf(Effect.CancelQueue)
-                        Kind.MANUAL -> listOf(Effect.Unreachable("a Back up now waiting is a reason to keep it"))
-                    }
+                    // A Back up now queued again after Android stopped it is a run as any other once it started.
+                    listOf(Effect.CancelQueue)
                 }
             }
         }
