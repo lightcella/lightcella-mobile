@@ -9,6 +9,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.TestWorkerBuilder
+import androidx.work.testing.WorkManagerTestInitHelper
 import com.lightcella.app.LightcellaApp
 import com.lightcella.core.Battery
 import com.lightcella.core.FolderRule
@@ -48,6 +49,7 @@ class ChargerWaitTest {
         executor.shutdown()
         BackupWorker.run = Backup::run
         RealQueue.stop()
+        Scheduler.decided = null
     }
 
     // The sticky broadcast is what the app reads the battery from: Android sends it, and only a test may.
@@ -121,19 +123,31 @@ class ChargerWaitTest {
         assertEquals(0, waiting("battery-recheck").size)
     }
 
+    /** What [event] answered itself, before the queue is mended after it. */
+    private fun answersTo(event: RunQueue.Event): List<List<RunQueue.Effect>> {
+        val answers = mutableListOf<List<RunQueue.Effect>>()
+        Scheduler.decided = { e, effects -> if (e == event) answers += effects }
+        return answers
+    }
+
+    /** The reading queued, run by WorkManager: the next is queued behind it, and the run still waits. */
     @Test
     fun aBatteryStillLowKeepsTheRunWaitingAndIsReadAgain() {
         battery(50)
         runToItsEnd()
-        // The worker below stands for the one queued, which is no longer waiting once it runs.
-        WorkManager
-            .getInstance(app)
-            .cancelUniqueWork("battery-recheck")
-            .result
-            .get()
-        TestWorkerBuilder<BatteryRecheckWorker>(app, executor).build().doWork()
+        val answers = answersTo(RunQueue.Event.RecheckFired)
+        val reading = waiting("battery-recheck").single().id
+        WorkManagerTestInitHelper.getTestDriver(app)!!.setInitialDelayMet(reading)
+        RealQueue.await(app, "battery-recheck", "the reading ran, the next queued") { works ->
+            works.any { it.id == reading && it.state.isFinished } &&
+                works.count { it.id != reading && it.state == WorkInfo.State.ENQUEUED } == 1
+        }
+        RealQueue.stop()
+        assertEquals(
+            listOf(listOf(RunQueue.Effect.ArmRecheck(RunQueue.Mode.BEHIND_RUNNING))),
+            answers,
+        )
         assertTrue(queued().constraints.requiresCharging())
-        assertEquals(1, waiting("battery-recheck").size)
     }
 
     /** Charged where the run could not go, then unplugged: it goes without the charger, at the time it had. */
@@ -172,7 +186,9 @@ class ChargerWaitTest {
             .cancelUniqueWork("battery-recheck")
             .result
             .get()
+        val answers = answersTo(RunQueue.Event.RecheckFired)
         val reading = TestWorkerBuilder<BatteryRecheckWorker>(app, executor).build().doWork()
+        assertEquals(listOf(listOf(RunQueue.Effect.Ignored("nothing waits for the charger"))), answers)
         assertEquals(
             androidx.work.ListenableWorker.Result
                 .success(),
