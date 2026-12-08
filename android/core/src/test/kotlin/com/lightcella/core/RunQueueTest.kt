@@ -375,6 +375,8 @@ class RunQueueTest {
         val queued = Head(Kind.PLAIN, running = false)
         assertEquals(listOf(Effect.CancelQueue), wanted(queued, Want.Nothing(drop = true)))
         assertEquals(listOf(Effect.CancelQueue), wanted(waitingForCharger, Want.Nothing(drop = true)))
+        // A Back up now that started, stopped by Android and queued again: no longer the user's ask.
+        assertEquals(listOf(Effect.CancelQueue), wanted(Head(Kind.MANUAL, running = false), Want.Nothing(drop = true)))
         assertEquals(listOf(Ignored("kept for a reason")), wanted(queued, Want.Nothing(drop = false)))
         assertEquals(listOf(Ignored("nothing queued")), wanted(null, Want.Nothing(drop = true)))
     }
