@@ -1,0 +1,9 @@
+rules:
+  unpinned-uses:
+    config:
+      # As docs/adr/0001-architecture.md has it: only official actions, pinned by version tag. Any other action is
+      # refused unless pinned by commit.
+      policies:
+        actions/*: ref-pin
+        gradle/actions/*: ref-pin
+        "*": hash-pin

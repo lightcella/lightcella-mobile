@@ -271,7 +271,8 @@ server whether it can pair; it tries.
 - CI on each pull request: `:core:test`, `:app:testDebugUnitTest`, `:app:lintDebug`, ktlint, `:app:assembleDebug`.
   Gradle dependency verification, wrapper validation, minimal permissions. Only official actions
   (`actions/*` from GitHub, `gradle/actions` from Gradle), pinned by version tag; signing uses the SDK's `apksigner`
-  and publishing uses the `gh` CLI, so no third-party action is needed.
+  and publishing uses the `gh` CLI, so no third-party action is needed. When `.github/` changes, actionlint and zizmor
+  check the workflows; zizmor also holds them to that pinning rule (`.github/zizmor.yml`).
 - Artifacts: a debug APK only when the workflow is run by hand on a branch, kept 1 day; test reports only when a job
   fails, kept 3 days. A tag publishes the release.
 - The end-to-end test runs against a pinned server release that supports pairing (v0.4.0 or later).
