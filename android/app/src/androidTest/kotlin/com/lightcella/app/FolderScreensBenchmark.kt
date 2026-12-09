@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -115,9 +116,12 @@ class FolderScreensBenchmark {
                 val entries = model.entries.collectAsLazyPagingItems()
                 val counts by model.counts.collectAsStateWithLifecycle()
                 // The first frame with photos in it, not the one before the first page is read.
+                // Read here, in the composition, so that it runs again when the items arrive.
+                val loaded = entries.itemCount > 0
+                val refresh = entries.loadState.refresh
                 SideEffect {
-                    seen.set("${entries.itemCount} items, ${entries.loadState.refresh}")
-                    if (entries.itemCount > 0) shown.value = true
+                    seen.set("${entries.itemCount} items, $refresh")
+                    if (loaded) shown.value = true
                 }
                 FolderContent(
                     state = state,
@@ -137,6 +141,46 @@ class FolderScreensBenchmark {
         }
     }
 
+    /** The queries of a folder's page one by one, with the plan SQLite picks for each: where its time goes. */
+    @Test
+    fun folderQueries() {
+        val db = app.store.readableDatabase
+        val id = LARGEST.toString()
+        val count = "SELECT COUNT(*) FROM records WHERE folder_id = ?"
+        val window =
+            """SELECT media_id, volume, video, generation, taken, state, pick FROM records
+               WHERE folder_id = ? ORDER BY taken DESC, media_id LIMIT 200 OFFSET %d"""
+        val queries =
+            listOf(
+                "count" to count,
+                "window at 0" to window.format(0),
+                "window at ${items / 8}" to window.format(items / 8),
+            )
+        val counted =
+            List(11) {
+                val start = System.nanoTime()
+                app.store.folderCounts(LARGEST)
+                (System.nanoTime() - start) / 1e6
+            }.drop(1).sorted()
+        Log.i(TAG, "folderCounts: median %.1f ms, max %.1f ms".format(counted[counted.size / 2], counted.last()))
+        for ((name, sql) in queries) {
+            val plan =
+                db.rawQuery("EXPLAIN QUERY PLAN $sql", arrayOf(id)).use { c ->
+                    buildList { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("detail"))) }
+                }
+            val times =
+                List(21) {
+                    val start = System.nanoTime()
+                    db.rawQuery(sql, arrayOf(id)).use { c -> while (c.moveToNext()) c.getLong(0) }
+                    (System.nanoTime() - start) / 1e6
+                }.drop(1).sorted()
+            Log.i(
+                TAG,
+                "%s: median %.1f ms, max %.1f ms; plan %s".format(name, times[times.size / 2], times.last(), plan),
+            )
+        }
+    }
+
     /**
      * Shows the screen that [read] returns, in a new activity with nothing on it, [RUNS] times, and logs for each run:
      * the time to read and work out what it shows (on this thread, as the ViewModels do on theirs; a screen that
@@ -152,6 +196,7 @@ class FolderScreensBenchmark {
         read: () -> @Composable () -> Unit,
     ) {
         Log.i(TAG, "$name, library of $items items")
+        warmUp()
         val totals = ArrayList<Double>()
         repeat(RUNS) { run ->
             ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
@@ -200,6 +245,28 @@ class FolderScreensBenchmark {
             }
         }
         Log.i(TAG, "$name: median total %.0f ms".format(totals.sorted()[RUNS / 2]))
+    }
+
+    /**
+     * An empty activity first, until it draws. The first window after the phone wakes can take tens of seconds to
+     * get a frame, whatever it shows; that is the phone's, not the screen's, and not a run's to time.
+     */
+    private fun warmUp() {
+        val start = System.nanoTime()
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            val drawn = CountDownLatch(1)
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    Box(
+                        Modifier.fillMaxSize().drawWithContent { drawContent().also { drawn.countDown() } },
+                    )
+                }
+            }
+            check(
+                drawn.await(2, TimeUnit.MINUTES),
+            ) { "No frame drawn by an empty activity: is the screen on and unlocked?" }
+        }
+        Log.i(TAG, "warm-up: %.0f ms".format((System.nanoTime() - start) / 1e6))
     }
 
     /** The heap in use once what can be collected is: what is still held. */
