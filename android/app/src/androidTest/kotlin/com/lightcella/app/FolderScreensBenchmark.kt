@@ -5,7 +5,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -28,7 +30,7 @@ import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * How long the folders list and the largest folder take from reading the database to their first frame, and how much
@@ -40,6 +42,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class FolderScreensBenchmark {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as LightcellaApp
+
+    /** What the grid last had, for the message of a run that shows nothing. */
+    private val seen = AtomicReference("")
     private val items = InstrumentationRegistry.getArguments().getString("items")?.toInt() ?: 200_000
 
     @Before
@@ -98,17 +103,22 @@ class FolderScreensBenchmark {
         // As the folders list would show it.
         val folders = app.store.folders()
         val state = AppState(folders = folders)
-        val shown = AtomicBoolean()
-        measure("Largest folder, ${folders.first { it.id == LARGEST }.items} items", ready = shown::get) {
+        // Read when the screen is drawn, so that the draw runs again when it changes.
+        val shown = mutableStateOf(false)
+        seen.set("never composed")
+        measure("Largest folder, ${folders.first { it.id == LARGEST }.items} items", ready = { shown.value }) {
             // Each run starts again from a screen with no photos.
-            shown.set(false)
+            shown.value = false
             return@measure {
                 // The folder's own model and pager, which read the first pages once the screen is up.
                 val model = remember { FolderViewModel(app.repository, app.store, LARGEST, Dispatchers.IO) }
                 val entries = model.entries.collectAsLazyPagingItems()
                 val counts by model.counts.collectAsStateWithLifecycle()
                 // The first frame with photos in it, not the one before the first page is read.
-                if (entries.itemCount > 0) shown.set(true)
+                SideEffect {
+                    seen.set("${entries.itemCount} items, ${entries.loadState.refresh}")
+                    if (entries.itemCount > 0) shown.value = true
+                }
                 FolderContent(
                     state = state,
                     folderId = LARGEST,
@@ -166,7 +176,7 @@ class FolderScreensBenchmark {
                             }
                         }
                     }
-                    check(drawn.await(1, TimeUnit.MINUTES)) { "No frame drawn" }
+                    check(drawn.await(1, TimeUnit.MINUTES)) { "No frame drawn; the grid had ${seen.get()}" }
                     val frameEnd = System.nanoTime()
                     val peak = sampler.finish()
                     // The activity still shows the screen: what it holds is part of what is held.
