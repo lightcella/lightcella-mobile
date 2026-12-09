@@ -538,31 +538,26 @@ class BackupDatabase(
         folderId: Long,
         a: Long,
         b: Long,
-    ): Set<Long> {
-        val db = readableDatabase
-        val (first, last) =
-            listOf(a, b)
-                .map { takenOf(db, folderId, it) ?: return emptySet() }
-                .zip(listOf(a, b))
-                .sortedWith(compareByDescending<Pair<Long, Long>> { it.first }.thenBy { it.second })
-        val (firstTaken, firstId) = first
-        val (lastTaken, lastId) = last
-        return db
-            .rawQuery(
+    ): Set<Long> =
+        // One snapshot: the ends and the range between them cannot disagree.
+        readableDatabase.transaction(exclusive = false) {
+            val db = this
+            val (first, last) =
+                listOf(a, b)
+                    .map { takenOf(db, folderId, it) ?: return@transaction emptySet() }
+                    .zip(listOf(a, b))
+                    .sortedWith(compareByDescending<Pair<Long, Long>> { it.first }.thenBy { it.second })
+            val (firstTaken, firstId) = first
+            val (lastTaken, lastId) = last
+            rawQuery(
                 """SELECT media_id FROM records WHERE folder_id = ?
                    AND (taken < ? OR (taken = ? AND media_id >= ?))
                    AND (taken > ? OR (taken = ? AND media_id <= ?))""",
-                arrayOf(
-                    folderId,
-                    firstTaken,
-                    firstTaken,
-                    firstId,
-                    lastTaken,
-                    lastTaken,
-                    lastId,
-                ).map { it.toString() }.toTypedArray(),
+                arrayOf(folderId, firstTaken, firstTaken, firstId, lastTaken, lastTaken, lastId)
+                    .map { it.toString() }
+                    .toTypedArray(),
             ).use { c -> buildSet { while (c.moveToNext()) add(c.getLong(0)) } }
-    }
+        }
 
     private fun takenOf(
         db: SQLiteDatabase,

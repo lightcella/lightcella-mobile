@@ -5,7 +5,6 @@ import android.provider.MediaStore
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
-import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.lightcella.app.BackupRepository
@@ -179,7 +178,4 @@ class FolderViewModelTest {
         scheduler.runCurrent()
         assertEquals(1, model.counts.value!!.picked)
     }
-
-    @Suppress("unused")
-    private val work get() = WorkManager.getInstance(app)
 }

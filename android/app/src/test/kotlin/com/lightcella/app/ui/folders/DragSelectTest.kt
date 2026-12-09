@@ -1,6 +1,8 @@
 package com.lightcella.app.ui.folders
 
 import android.net.Uri
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -22,6 +24,7 @@ import com.lightcella.app.data.Thumbnail
 import com.lightcella.app.ui.common.LightcellaTheme
 import com.lightcella.core.BackupState
 import com.lightcella.core.Pick
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -60,6 +63,9 @@ class DragSelectTest {
     private fun show(
         shown: List<FolderItem> = items,
         asking: DeletedQuestion? = null,
+        selected: MutableState<Set<Long>> = mutableStateOf(emptySet()),
+        /** What the database says is between two photos; the test can hold it back. */
+        range: suspend (Long, Long) -> Set<Long> = { a, b -> inOrder(shown, a, b) },
     ) {
         rule.setContent {
             val entries =
@@ -82,19 +88,22 @@ class DragSelectTest {
                     onRule = { _, _ -> },
                     onPick = { picks += it },
                     onAnswer = { answers += it },
-                    // The grid's order, as the database gives it.
-                    between = { a, b ->
-                        val ids = shown.map { it.id }
-                        ids
-                            .subList(
-                                minOf(ids.indexOf(a), ids.indexOf(b)),
-                                maxOf(ids.indexOf(a), ids.indexOf(b)) + 1,
-                            ).toSet()
-                    },
+                    between = range,
+                    selected = selected,
                 )
             }
         }
         rule.waitForIdle()
+    }
+
+    /** The items from [a] to [b] in the grid's order, as the database gives them. */
+    private fun inOrder(
+        shown: List<FolderItem>,
+        a: Long,
+        b: Long,
+    ): Set<Long> {
+        val ids = shown.map { it.id }
+        return ids.subList(minOf(ids.indexOf(a), ids.indexOf(b)), maxOf(ids.indexOf(a), ids.indexOf(b)) + 1).toSet()
     }
 
     private fun photos() = rule.onAllNodesWithContentDescription("Photo", substring = true)
@@ -133,6 +142,29 @@ class DragSelectTest {
         photos()[1].assertIsOn()
         photos()[6].assertIsOn()
         photos()[7].assertIsOff()
+    }
+
+    @Test
+    fun aRangeStillBeingReadWhenTheSelectionIsClearedDoesNotBringItBack() {
+        val selected = mutableStateOf(emptySet<Long>())
+        val held = CompletableDeferred<Unit>()
+        show(selected = selected) { a, b ->
+            held.await()
+            inOrder(items, a, b)
+        }
+        val from = photos()[1].fetchSemanticsNode().boundsInRoot.center
+        val to = photos()[6].fetchSemanticsNode().boundsInRoot.center
+        rule.onRoot().performTouchInput {
+            down(from)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveTo(to)
+            up()
+        }
+        // The finger is up, the range is not back yet: Back clears the selection.
+        rule.runOnIdle { selected.value = emptySet() }
+        held.complete(Unit)
+        rule.waitForIdle()
+        assertEquals(emptySet<Long>(), selected.value)
     }
 
     @Test

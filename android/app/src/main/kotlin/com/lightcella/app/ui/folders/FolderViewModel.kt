@@ -15,12 +15,14 @@ import com.lightcella.app.data.FolderItemsSource
 import com.lightcella.core.FolderRule
 import com.lightcella.core.Pick
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -42,9 +44,14 @@ class FolderViewModel(
 
     private val readCount = repository.state.map { it.readCount }.distinctUntilChanged()
 
+    /**
+     * The source the pager reads now: set on the pager's thread when it makes one, read on the main thread to
+     * invalidate it, so that a change to the store cannot reach only the source before it.
+     */
+    @Volatile
     private var source: FolderItemsSource? = null
 
-    private val pages =
+    private val pager =
         Pager(
             PagingConfig(
                 pageSize = PAGE,
@@ -56,15 +63,20 @@ class FolderViewModel(
             ),
         ) { FolderItemsSource(store, folderId, io).also { source = it } }
             .flow
-            .cachedIn(viewModelScope)
 
     private val since =
         repository.state
             .map { ((it.rules[folderId] ?: it.defaultRule) as? FolderRule.Since)?.sinceMillis }
             .distinctUntilChanged()
 
-    /** The grid: the folder's items, with its months and the line of a Since rule. */
-    val entries: Flow<PagingData<GridEntry>> = combine(pages, since) { data, since -> data.withSeparators(since) }
+    /**
+     * The grid: the folder's items, with its months and the line of a Since rule. The separators are put in before
+     * the cache, so that a rotation shows what was worked out and does not work it out again; a new rule reads the
+     * folder again from its start, which is where its rule is chosen.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val entries: Flow<PagingData<GridEntry>> =
+        since.flatMapLatest { rule -> pager.map { it.withSeparators(rule) } }.cachedIn(viewModelScope)
 
     private val _counts = MutableStateFlow<FolderCounts?>(null)
 

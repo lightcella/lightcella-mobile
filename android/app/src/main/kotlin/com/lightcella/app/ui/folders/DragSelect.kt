@@ -93,7 +93,13 @@ internal class DragSelect(
         current = to
         asking?.cancel()
         val chosen = before
-        asking = scope.launch { selected.value = chosen + between(from, to) }
+        // What the selection was when asked: if it is not that, the user cleared or changed it since (Back, a tap).
+        val asked = selected.value
+        asking =
+            scope.launch {
+                val range = chosen + between(from, to)
+                if (selected.value == asked) selected.value = range
+            }
     }
 
     private fun idAt(point: Offset): Long? =
