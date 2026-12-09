@@ -15,6 +15,7 @@ camerax = "1.7.0"
 zxing = "3.5.4"
 core-ktx = "1.19.1"
 coil = "3.6.3"
+paging = "3.5.3"
 robolectric = "4.18.1"
 androidx-test-core = "1.7.0"
 androidx-test-runner = "1.7.0"
@@ -39,6 +40,7 @@ camerax-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref =
 camerax-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 core-ktx = { module = "androidx.core:core-ktx", version.ref = "core-ktx" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
+paging-compose = { module = "androidx.paging:paging-compose", version.ref = "paging" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 # The Android frameworks Robolectric runs, SDK 28, 33 and 36: the builds of them that this Robolectric version names.

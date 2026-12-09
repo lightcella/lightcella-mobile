@@ -112,6 +112,7 @@ dependencies {
     implementation(libs.camerax.view)
     implementation(libs.zxing.core)
     implementation(libs.coil.compose)
+    implementation(libs.paging.compose)
     implementation(libs.core.ktx)
     // Compose rules for Android Lint: modifier parameters, state hoisting, stability, naming.
     lintChecks(libs.compose.lint.checks)
