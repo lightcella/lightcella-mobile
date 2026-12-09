@@ -64,7 +64,8 @@ class MediaScanner(
         nowSeconds: Long,
     ): Long =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // A volume that went away since it was listed is a listing that failed, as when its query does.
+            // A volume that went away since it was listed is a listing that failed, as when its query does. The volumes
+            // share one counter (docs/adr/0002-photo-identity.md): the highest is the one they all stand at.
             try {
                 volumes.maxOfOrNull { MediaStore.getGeneration(context, it) } ?: 0
             } catch (e: RuntimeException) {
