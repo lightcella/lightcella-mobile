@@ -1,15 +1,14 @@
 package com.lightcella.app
 
 import android.util.Log
-import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
-import com.lightcella.app.data.Folder
 import com.lightcella.app.ui.common.LightcellaTheme
 import com.lightcella.app.ui.folders.FolderContent
 import com.lightcella.app.ui.folders.FoldersContent
@@ -21,7 +20,6 @@ import com.lightcella.core.Pick
 import com.lightcella.core.ScanPosition
 import com.lightcella.core.ScannedMedia
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -35,14 +33,8 @@ import java.util.concurrent.TimeUnit
  * the thumbnails, which Coil loads after the first frame, then fail to load.
  */
 class FolderScreensBenchmark {
-    @get:Rule
-    val compose = createAndroidComposeRule<ComponentActivity>()
-
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as LightcellaApp
     private val items = InstrumentationRegistry.getArguments().getString("items")?.toInt() ?: 200_000
-
-    /** What the activity shows; changed to measure a screen from nothing. */
-    private var shown: (@Composable () -> Unit)? by mutableStateOf(null)
 
     @Before
     fun fill() {
@@ -86,8 +78,6 @@ class FolderScreensBenchmark {
                 }
             store.saveScan(records, emptyList(), ScanPosition("benchmark", 0, now), emptyMap())
         }
-        compose.setContent { LightcellaTheme { shown?.invoke() } }
-        compose.waitForIdle()
     }
 
     @Test
@@ -109,9 +99,12 @@ class FolderScreensBenchmark {
     }
 
     /**
-     * Shows the screen that [read] returns, from nothing, [RUNS] times, and logs for each run: the time to read and
-     * work out what it shows (on this thread, as the ViewModels do on theirs), the time from then to its first frame,
-     * the peak of the heap in use and what is still held once the screen shows.
+     * Shows the screen that [read] returns, in a new activity with nothing on it, [RUNS] times, and logs for each run:
+     * the time to read and work out what it shows (on this thread, as the ViewModels do on theirs), the time from
+     * then to its first frame, the peak of the heap in use and what is still held once the screen shows.
+     *
+     * A plain activity, not Compose's test rule: the rule runs Compose on its own clock, which moves only when the
+     * test says so, so a wait for a real frame never ended.
      */
     private fun measure(
         name: String,
@@ -120,40 +113,50 @@ class FolderScreensBenchmark {
         Log.i(TAG, "$name, library of $items items")
         val totals = ArrayList<Double>()
         repeat(RUNS) { run ->
-            compose.runOnUiThread { shown = null }
-            compose.waitForIdle()
-            val before = heldBytes()
-            val sampler = HeapSampler().apply { start() }
-            val start = System.nanoTime()
-            val screen = read()
-            val readEnd = System.nanoTime()
-            val drawn = CountDownLatch(1)
-            val onDraw = ViewTreeObserver.OnDrawListener { drawn.countDown() }
-            val decor = compose.activity.window.decorView
-            compose.runOnUiThread {
-                decor.viewTreeObserver.addOnDrawListener(onDraw)
-                shown = screen
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                val before = heldBytes()
+                val sampler = HeapSampler().apply { start() }
+                try {
+                    val start = System.nanoTime()
+                    val screen = read()
+                    val readEnd = System.nanoTime()
+                    val drawn = CountDownLatch(1)
+                    scenario.onActivity { activity ->
+                        activity.setContent {
+                            LightcellaTheme {
+                                // Drawn once the screen and all it holds is, in the frame that composes and lays it
+                                // out: the first draw of this screen, not any draw of the window.
+                                Box(
+                                    Modifier.drawWithContent {
+                                        drawContent()
+                                        drawn.countDown()
+                                    },
+                                ) { screen() }
+                            }
+                        }
+                    }
+                    check(drawn.await(1, TimeUnit.MINUTES)) { "No frame drawn" }
+                    val frameEnd = System.nanoTime()
+                    val peak = sampler.finish()
+                    // The activity still shows the screen: what it holds is part of what is held.
+                    val held = heldBytes() - before
+                    val total = (frameEnd - start) / 1e6
+                    totals += total
+                    Log.i(
+                        TAG,
+                        RUN_LINE.format(
+                            run + 1,
+                            (readEnd - start) / 1e6,
+                            (frameEnd - readEnd) / 1e6,
+                            total,
+                            (peak - before) / MB,
+                            held / MB,
+                        ),
+                    )
+                } finally {
+                    sampler.finish()
+                }
             }
-            // The first draw after the change: Compose composes and lays out in the frame that draws it.
-            check(drawn.await(1, TimeUnit.MINUTES)) { "No frame drawn" }
-            val frameEnd = System.nanoTime()
-            val peak = sampler.finish()
-            compose.runOnUiThread { decor.viewTreeObserver.removeOnDrawListener(onDraw) }
-            compose.waitForIdle()
-            val held = heldBytes() - before
-            val total = (frameEnd - start) / 1e6
-            totals += total
-            Log.i(
-                TAG,
-                "run ${run + 1}: read %.0f ms, to first frame %.0f ms, total %.0f ms; heap peak +%.1f MB, held +%.1f MB"
-                    .format(
-                        (readEnd - start) / 1e6,
-                        (frameEnd - readEnd) / 1e6,
-                        total,
-                        (peak - before) / MB,
-                        held / MB,
-                    ),
-            )
         }
         Log.i(TAG, "$name: median total %.0f ms".format(totals.sorted()[RUNS / 2]))
     }
@@ -185,6 +188,7 @@ class FolderScreensBenchmark {
             }
         }
 
+        /** Stops it, and gives the peak; safe to call again. */
         fun finish(): Long {
             running = false
             join()
@@ -194,6 +198,8 @@ class FolderScreensBenchmark {
 
     private companion object {
         const val TAG = "FolderScreensBenchmark"
+        const val RUN_LINE =
+            "run %d: read %.0f ms, to first frame %.0f ms, total %.0f ms; heap peak +%.1f MB, held +%.1f MB"
         const val LARGEST = 1L
         const val RUNS = 5
         const val FILL_BATCH = 5_000
