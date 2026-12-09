@@ -21,6 +21,10 @@ What MediaStore gives, and what is known of it:
   cannot be seen.
 - **Generations** (Android 11+, `generation_modified`) go up only while the version stays the same, and are more
   robust than the dates, which change with `setLastModified()` or the clock.
+- **One counter for every external volume.** `getGeneration()` and `getVersion()` take a volume, but MediaProvider
+  answers both from the database the volume is in, and the phone's storage and every SD card are in one,
+  `external.db` (`getDatabaseForUri`; the generation is a single row of `local_metadata`). Read in the
+  `android11-release`, `android12-release` and `main` sources, not measured on a phone (issue #8).
 - **`DOCUMENT_ID`, `INSTANCE_ID`, `ORIGINAL_DOCUMENT_ID`** are read from XMP metadata inside the file, and are null
   when it has none. They are not assigned by the system.
 - **Other apps.** Immich keys a local photo by `_id`, with the version and a generation per volume; Nextcloud keys it
@@ -64,6 +68,5 @@ What MediaStore gives, and what is known of it:
 
 ## Not decided here
 
-- Generations (and perhaps the version) are counted per volume. The scan position is one number (issue #8).
 - A stronger check of what is at an id (the taken date, the XMP instance id). It would only matter if ids were
   reused within one index version, which the schema above rules out; it should be taken up if that is seen.

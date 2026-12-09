@@ -292,7 +292,6 @@ server whether it can pair; it tries.
 
 ## Not verified
 
-- Whether each MediaStore volume has its own version and generation counter on Android 11+.
 - When MediaStore resets `DATE_ADDED`, and whether Android 8 and 9 fill `DATE_TAKEN` without EXIF.
 - OkHttp's resend after a connection failure, and its handling of a 307 redirect.
 - Android 16's job quotas, and whether transcoding is on by default.
