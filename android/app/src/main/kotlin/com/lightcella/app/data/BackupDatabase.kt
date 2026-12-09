@@ -5,6 +5,8 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import androidx.core.database.sqlite.transaction
 import com.lightcella.app.LightcellaApp
 import com.lightcella.core.BackupRecord
@@ -538,6 +540,8 @@ class BackupDatabase(
         folderId: Long,
         a: Long,
         b: Long,
+        /** Cancelled when the answer is not wanted any more: the query stops, with an [OperationCanceledException]. */
+        cancel: CancellationSignal? = null,
     ): Set<Long> =
         // One snapshot: the ends and the range between them cannot disagree.
         readableDatabase.transaction(exclusive = false) {
@@ -556,6 +560,7 @@ class BackupDatabase(
                 arrayOf(folderId, firstTaken, firstTaken, firstId, lastTaken, lastTaken, lastId)
                     .map { it.toString() }
                     .toTypedArray(),
+                cancel,
             ).use { c -> buildSet { while (c.moveToNext()) add(c.getLong(0)) } }
         }
 

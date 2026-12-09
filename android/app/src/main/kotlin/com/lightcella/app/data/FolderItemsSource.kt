@@ -17,7 +17,7 @@ class FolderItemsSource(
     override val jumpingSupported get() = true
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, FolderItem> {
-        val (offset, limit) =
+        val (start, limit) =
             when (params) {
                 is LoadParams.Refresh -> (params.key ?: 0) to params.loadSize
 
@@ -26,7 +26,13 @@ class FolderItemsSource(
                 // Up to what is already loaded, and no further than the first item.
                 is LoadParams.Prepend -> maxOf(0, params.key - params.loadSize).let { it to params.key - it }
             }
-        val page = withContext(io) { store.folderPage(folderId, offset, limit) }
+        var offset = start
+        var page = withContext(io) { store.folderPage(folderId, offset, limit) }
+        // The folder shrank since the window was chosen, and it starts past the end: the last window instead.
+        if (params is LoadParams.Refresh && page.items.isEmpty() && offset > 0 && page.total > 0) {
+            offset = maxOf(0, page.total - limit)
+            page = withContext(io) { store.folderPage(folderId, offset, limit) }
+        }
         val end = offset + page.items.size
         return LoadResult.Page(
             data = page.items,

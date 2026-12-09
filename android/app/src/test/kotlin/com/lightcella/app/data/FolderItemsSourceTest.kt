@@ -122,6 +122,29 @@ class FolderItemsSourceTest {
     }
 
     @Test
+    fun aReloadStartingPastTheEndOfAFolderThatShrankReadsItsLastWindow() =
+        runTest {
+            val db = database(10)
+            // The window was chosen when the folder had more: item 100 of 10.
+            val page = source(db).load(PagingSource.LoadParams.Refresh(100, 4, true)).page()
+            assertEquals(listOf(4L, 3L, 2L, 1L), page.data.map { it.id })
+            assertEquals(6, page.itemsBefore)
+            assertEquals(0, page.itemsAfter)
+            assertEquals(null, page.nextKey)
+            db.close()
+        }
+
+    @Test
+    fun aReloadOfAnEmptyFolderStaysEmptyWhateverTheKey() =
+        runTest {
+            val db = database(0)
+            val page = source(db).load(PagingSource.LoadParams.Refresh(100, 4, true)).page()
+            assertTrue(page.data.isEmpty())
+            assertEquals(0, page.itemsAfter)
+            db.close()
+        }
+
+    @Test
     fun theSourceCanJump() {
         val db = database(0)
         assertTrue(source(db).jumpingSupported)

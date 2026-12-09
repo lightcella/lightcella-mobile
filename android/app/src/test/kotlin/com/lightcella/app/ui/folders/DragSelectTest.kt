@@ -14,6 +14,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.paging.LoadState
+import androidx.paging.LoadState.NotLoading
+import androidx.paging.LoadStates
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.lightcella.app.AppState
@@ -63,19 +66,16 @@ class DragSelectTest {
     private fun show(
         shown: List<FolderItem> = items,
         asking: DeletedQuestion? = null,
+        /** What the grid is given instead of the photos, to show a folder that has none or could not be read. */
+        data: PagingData<GridEntry>? = null,
         selected: MutableState<Set<Long>> = mutableStateOf(emptySet()),
         /** What the database says is between two photos; the test can hold it back. */
         range: suspend (Long, Long) -> Set<Long> = { a, b -> inOrder(shown, a, b) },
     ) {
         rule.setContent {
             val entries =
-                flowOf(
-                    PagingData.from(
-                        shown.map<FolderItem, GridEntry> {
-                            GridEntry.Item(it)
-                        },
-                    ),
-                ).collectAsLazyPagingItems()
+                flowOf(data ?: PagingData.from(shown.map<FolderItem, GridEntry> { GridEntry.Item(it) }))
+                    .collectAsLazyPagingItems()
             LightcellaTheme {
                 FolderContent(
                     state = state,
@@ -165,6 +165,20 @@ class DragSelectTest {
         held.complete(Unit)
         rule.waitForIdle()
         assertEquals(emptySet<Long>(), selected.value)
+    }
+
+    @Test
+    fun aFolderWithNoPhotosSaysSo() {
+        show(data = PagingData.empty(LoadStates(NotLoading(true), NotLoading(true), NotLoading(true))))
+        rule.onNodeWithText("No photos here any more.").assertExists()
+    }
+
+    @Test
+    fun aFolderThatCouldNotBeReadIsNotSaidToBeEmpty() {
+        val failed = LoadState.Error(IllegalStateException("disk"))
+        show(data = PagingData.empty(LoadStates(failed, NotLoading(false), NotLoading(false))))
+        rule.onNodeWithText("No photos here any more.").assertDoesNotExist()
+        rule.onNodeWithText("This folder could not be read. Try again later.").assertExists()
     }
 
     @Test

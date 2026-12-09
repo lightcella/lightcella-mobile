@@ -1,5 +1,7 @@
 package com.lightcella.app.ui.folders
 
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
@@ -14,8 +16,10 @@ import com.lightcella.app.data.FolderCounts
 import com.lightcella.app.data.FolderItemsSource
 import com.lightcella.core.FolderRule
 import com.lightcella.core.Pick
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,8 +28,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 
 /** The question before items deleted in the web app are backed up: what was chosen, and which of it was deleted. */
 class DeletedQuestion(
@@ -43,6 +49,9 @@ class FolderViewModel(
     val state = repository.state
 
     private val readCount = repository.state.map { it.readCount }.distinctUntilChanged()
+
+    /** The read of the store that the source now loading was made after. */
+    private var sourceRead = repository.state.value.readCount
 
     /**
      * The source the pager reads now: set on the pager's thread when it makes one, read on the main thread to
@@ -99,8 +108,12 @@ class FolderViewModel(
     init {
         viewModelScope.launch {
             // The latest read only: one still going when the store is read again is dropped.
-            readCount.collectLatest {
-                source?.invalidate()
+            readCount.collectLatest { read ->
+                // Not for the read the first source was made after: it would load the folder twice on opening.
+                if (read != sourceRead) {
+                    sourceRead = read
+                    source?.invalidate()
+                }
                 _counts.value = withContext(io) { store.folderCounts(folderId) }
             }
         }
@@ -118,36 +131,53 @@ class FolderViewModel(
         }
     }
 
+    private var picking: Job? = null
+
     fun setRule(rule: FolderRule) = repository.setRule(folderId, rule)
 
     /** The items from [a] to [b] in the order of the grid, both included. */
     suspend fun between(
         a: Long,
         b: Long,
-    ): Set<Long> = withContext(io) { store.folderIdsBetween(folderId, a, b) }
+    ): Set<Long> =
+        withContext(io) {
+            // A drag asks again at each photo it reaches: the one it no longer waits for stops, not just is ignored.
+            val signal = CancellationSignal()
+            val watch = coroutineContext.job.invokeOnCompletion { if (it != null) signal.cancel() }
+            try {
+                store.folderIdsBetween(folderId, a, b, signal)
+            } catch (e: OperationCanceledException) {
+                throw CancellationException("The range is not wanted any more", e)
+            } finally {
+                watch.dispose()
+            }
+        }
 
     /**
      * Picks the items selected by hand, or lets them follow their folder again with null. Always backing up items
      * deleted in the web app is asked first, about those.
      */
     fun pick(pick: Pick?) {
-        viewModelScope.launch {
-            val chosen = selection.value
-            val deleted =
-                if (pick ==
-                    Pick.ALWAYS
-                ) {
-                    withContext(io) { store.selectionFacts(folderId, chosen).blocked }
+        // What was selected when asked, and one ask at a time: a second tap waits for the first.
+        val chosen = selection.value
+        if (chosen.isEmpty() || picking?.isActive == true || _asking.value != null) return
+        picking =
+            viewModelScope.launch {
+                val deleted =
+                    if (pick ==
+                        Pick.ALWAYS
+                    ) {
+                        withContext(io) { store.selectionFacts(folderId, chosen).blocked }
+                    } else {
+                        emptyList()
+                    }
+                if (deleted.isEmpty()) {
+                    repository.setPick(chosen, pick)
+                    selection.value = emptySet()
                 } else {
-                    emptyList()
+                    _asking.value = DeletedQuestion(chosen, deleted.toSet())
                 }
-            if (deleted.isEmpty()) {
-                repository.setPick(chosen, pick)
-                selection.value = emptySet()
-            } else {
-                _asking.value = DeletedQuestion(chosen, deleted.toSet())
             }
-        }
     }
 
     /** The answer to [asking]: back up the deleted items anyway, with the rest as chosen, or leave it all as it was. */

@@ -204,6 +204,11 @@ fun FolderContent(
                 header()
             }
 
+            entries.itemCount == 0 && entries.loadState.refresh is LoadState.Error -> {
+                header()
+                EmptyLine(stringResource(R.string.folder_not_read))
+            }
+
             entries.itemCount == 0 -> {
                 header()
                 EmptyLine(stringResource(R.string.folder_empty))

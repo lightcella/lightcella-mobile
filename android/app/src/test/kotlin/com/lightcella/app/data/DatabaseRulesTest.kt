@@ -3,6 +3,8 @@ package com.lightcella.app.data
 import android.app.Application
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import androidx.test.core.app.ApplicationProvider
 import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupState
@@ -11,6 +13,7 @@ import com.lightcella.core.Pick
 import com.lightcella.core.ScanPosition
 import com.lightcella.core.ScannedMedia
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -246,6 +249,17 @@ class DatabaseRulesTest {
     }
 
     /** Items 1..[n] in folder 2, and the item 10000 in folder 3. */
+    @Test
+    fun aRangeReadForAnswerNoLongerWantedStops() {
+        val db = BackupDatabase(context)
+        db.fill(5)
+        val signal = CancellationSignal().apply { cancel() }
+        assertThrows(OperationCanceledException::class.java) { db.folderIdsBetween(2, 1, 5, signal) }
+        // Asked again without it, the range is read as before.
+        assertEquals(setOf(1L, 2L, 3L, 4L, 5L), db.folderIdsBetween(2, 1, 5))
+        db.close()
+    }
+
     private fun BackupDatabase.fill(n: Long) {
         saveScan(
             (1L..n).map { BackupRecord(media(it, 2), 0) } + BackupRecord(media(10_000, 3), 0),
