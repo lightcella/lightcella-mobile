@@ -20,6 +20,11 @@ android {
     }
 
     buildTypes {
+        // Installed beside the release app, not over it: its own id, so its own data, and its own name
+        // (src/debug/res), so the two icons can be told apart.
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

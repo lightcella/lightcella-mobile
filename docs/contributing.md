@@ -27,6 +27,9 @@ Which kind of test goes where is in [testing.md](testing.md); how to publish a r
 CI runs all of the above on each pull request, and `main` needs it to pass. To get a debug APK for a branch from
 CI, run the *Android CI* workflow by hand on it from the Actions tab.
 
+The debug build installs beside the release app, not over it: it is `com.lightcella.app.debug`, named "Lightcella
+(debug)", with its own data and its own connection to set up.
+
 `core` holds the code that does not need Android (content hash, upload protocol, retries, pairing) and is tested on
 the JVM. Keep Android types out of it.
 
