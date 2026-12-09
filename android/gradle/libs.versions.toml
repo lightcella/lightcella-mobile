@@ -15,8 +15,10 @@ camerax = "1.7.0"
 zxing = "3.5.4"
 core-ktx = "1.19.1"
 coil = "3.6.3"
+paging = "3.5.3"
 robolectric = "4.18.1"
 androidx-test-core = "1.7.0"
+androidx-test-runner = "1.7.0"
 coroutines = "1.10.2"
 
 [libraries]
@@ -38,6 +40,7 @@ camerax-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref =
 camerax-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 core-ktx = { module = "androidx.core:core-ktx", version.ref = "core-ktx" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
+paging-compose = { module = "androidx.paging:paging-compose", version.ref = "paging" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 # The Android frameworks Robolectric runs, SDK 28, 33 and 36: the builds of them that this Robolectric version names.
@@ -45,6 +48,7 @@ robolectric-android28 = { module = "org.robolectric:android-all-instrumented", v
 robolectric-android33 = { module = "org.robolectric:android-all-instrumented", version = "13-robolectric-9030017-i7" }
 robolectric-android36 = { module = "org.robolectric:android-all-instrumented", version = "16-robolectric-13921718-2-i7" }
 androidx-test-core = { module = "androidx.test:core", version.ref = "androidx-test-core" }
+androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test-runner" }
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 work-testing = { module = "androidx.work:work-testing", version.ref = "work" }
 compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }

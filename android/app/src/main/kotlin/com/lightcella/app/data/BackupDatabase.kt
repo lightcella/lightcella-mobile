@@ -5,6 +5,8 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import androidx.core.database.sqlite.transaction
 import com.lightcella.app.LightcellaApp
 import com.lightcella.core.BackupRecord
@@ -484,28 +486,122 @@ class BackupDatabase(
                 }
             }
 
-    /** The items of [folderId], newest first. */
-    fun folderItems(folderId: Long): List<FolderItem> =
+    /** [limit] items of [folderId] from the [offset]th, newest first, and how many it has in all. */
+    fun folderPage(
+        folderId: Long,
+        offset: Int,
+        limit: Int,
+    ): FolderPage =
+        // One snapshot: the total and the window cannot disagree.
+        readableDatabase.transaction(exclusive = false) {
+            val total =
+                rawQuery("SELECT COUNT(*) FROM records WHERE folder_id = ?", arrayOf(folderId.toString())).use { c ->
+                    if (c.moveToFirst()) c.getInt(0) else 0
+                }
+            val items =
+                rawQuery(
+                    """SELECT media_id, volume, video, generation, taken, state, pick FROM records
+                       WHERE folder_id = ? ORDER BY taken DESC, media_id LIMIT ? OFFSET ?""",
+                    arrayOf(folderId.toString(), limit.toString(), offset.toString()),
+                ).use { c ->
+                    buildList {
+                        while (c.moveToNext()) {
+                            add(
+                                FolderItem(
+                                    id = c.getLong(0),
+                                    thumbnail = thumbnail(c, 0),
+                                    takenMillis = c.getLong(4),
+                                    state = BackupState.of(c.getInt(5)),
+                                    pick = if (c.isNull(6)) null else Pick.of(c.getInt(6)),
+                                ),
+                            )
+                        }
+                    }
+                }
+            FolderPage(total, items)
+        }
+
+    /** How many items of [folderId] wait, failed or were picked by hand. */
+    fun folderCounts(folderId: Long): FolderCounts =
         readableDatabase
             .rawQuery(
-                """SELECT media_id, volume, video, generation, taken, state, pick FROM records
-                   WHERE folder_id = ? ORDER BY taken DESC, media_id""",
-                arrayOf(folderId.toString()),
+                """SELECT COALESCE(SUM(state = ?), 0), COALESCE(SUM(state = ?), 0), COALESCE(SUM(pick IS NOT NULL), 0)
+                   FROM records WHERE folder_id = ?""",
+                arrayOf(BackupState.PENDING.code.toString(), BackupState.FAILED.code.toString(), folderId.toString()),
             ).use { c ->
-                buildList {
+                if (c.moveToFirst()) FolderCounts(c.getInt(0), c.getInt(1), c.getInt(2)) else FolderCounts(0, 0, 0)
+            }
+
+    /**
+     * The ids of the items of [folderId] from [a] to [b], both included, in the order of [folderPage] and whichever
+     * comes first; none if either is not in the folder.
+     */
+    fun folderIdsBetween(
+        folderId: Long,
+        a: Long,
+        b: Long,
+        /** Cancelled when the answer is not wanted any more: the query stops, with an [OperationCanceledException]. */
+        cancel: CancellationSignal? = null,
+    ): Set<Long> =
+        // One snapshot: the ends and the range between them cannot disagree.
+        readableDatabase.transaction(exclusive = false) {
+            val db = this
+            val (first, last) =
+                listOf(a, b)
+                    .map { takenOf(db, folderId, it) ?: return@transaction emptySet() }
+                    .zip(listOf(a, b))
+                    .sortedWith(compareByDescending<Pair<Long, Long>> { it.first }.thenBy { it.second })
+            val (firstTaken, firstId) = first
+            val (lastTaken, lastId) = last
+            rawQuery(
+                """SELECT media_id FROM records WHERE folder_id = ?
+                   AND (taken < ? OR (taken = ? AND media_id >= ?))
+                   AND (taken > ? OR (taken = ? AND media_id <= ?))""",
+                arrayOf(folderId, firstTaken, firstTaken, firstId, lastTaken, lastTaken, lastId)
+                    .map { it.toString() }
+                    .toTypedArray(),
+                cancel,
+            ).use { c -> buildSet { while (c.moveToNext()) add(c.getLong(0)) } }
+        }
+
+    private fun takenOf(
+        db: SQLiteDatabase,
+        folderId: Long,
+        mediaId: Long,
+    ): Long? =
+        db
+            .rawQuery(
+                "SELECT taken FROM records WHERE folder_id = ? AND media_id = ?",
+                arrayOf(folderId.toString(), mediaId.toString()),
+            ).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+
+    /** What the selection [ids] says of [folderId]: which were deleted in the web app, if one is picked, which are gone. */
+    fun selectionFacts(
+        folderId: Long,
+        ids: Collection<Long>,
+    ): SelectionFacts {
+        val db = readableDatabase
+        val blocked = ArrayList<Long>()
+        val present = HashSet<Long>()
+        var picked = false
+        // One snapshot, as the chunks are one question.
+        db.transaction(exclusive = false) {
+            for (chunk in ids.chunked(IDS_PER_STATEMENT)) {
+                val marks = chunk.joinToString { "?" }
+                rawQuery(
+                    "SELECT media_id, state, pick FROM records WHERE folder_id = ? AND media_id IN ($marks)",
+                    (listOf(folderId) + chunk).map { it.toString() }.toTypedArray(),
+                ).use { c ->
                     while (c.moveToNext()) {
-                        add(
-                            FolderItem(
-                                id = c.getLong(0),
-                                thumbnail = thumbnail(c, 0),
-                                takenMillis = c.getLong(4),
-                                state = BackupState.of(c.getInt(5)),
-                                pick = if (c.isNull(6)) null else Pick.of(c.getInt(6)),
-                            ),
-                        )
+                        present += c.getLong(0)
+                        if (BackupState.of(c.getInt(1)) == BackupState.BLOCKED) blocked += c.getLong(0)
+                        if (!c.isNull(2)) picked = true
                     }
                 }
             }
+        }
+        return SelectionFacts(blocked, picked, ids.toSet() - present)
+    }
 
     /** The thumbnail of the item whose media id, volume, video flag and generation start at column [from]. */
     private fun thumbnail(

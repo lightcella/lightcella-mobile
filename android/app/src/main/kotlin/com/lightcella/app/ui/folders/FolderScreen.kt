@@ -32,10 +32,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -63,10 +63,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemContentType
+import androidx.paging.compose.itemKey
 import coil3.compose.AsyncImage
 import com.lightcella.app.AppState
 import com.lightcella.app.R
 import com.lightcella.app.data.Folder
+import com.lightcella.app.data.FolderCounts
 import com.lightcella.app.data.FolderItem
 import com.lightcella.app.ui.common.DialogButton
 import com.lightcella.app.ui.common.EmptyLine
@@ -83,9 +89,6 @@ import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
 import com.lightcella.core.Pick
 import kotlinx.coroutines.flow.collectLatest
-import java.time.Instant
-import java.time.YearMonth
-import java.time.ZoneId
 
 /** A row of a folder's grid: a month, the line of a date limit, or an item. */
 sealed interface GridEntry {
@@ -109,93 +112,31 @@ sealed interface GridEntry {
     }
 }
 
-/** A folder's grid and what its screen says of it, worked out off the main thread when it loads. */
-class FolderView(
-    val folderId: Long,
-    val entries: List<GridEntry>,
-    /** Where each item is in [entries], by media id. */
-    val positions: Map<Long, Int>,
-    /** The positions in [entries] of the items, in order. */
-    val itemPositions: IntArray,
-    val waiting: Int,
-    val failed: Int,
-    /** The items set by hand. */
-    val picked: Set<Long>,
-    /** The items deleted in the web app with no upload again. */
-    val blocked: Set<Long>,
-)
-
-fun folderView(
-    folderId: Long,
-    items: List<FolderItem>,
-    rule: FolderRule,
-): FolderView {
-    val entries = gridEntries(items, rule)
-    val positions = HashMap<Long, Int>(items.size * 2)
-    val itemPositions = IntArray(items.size)
-    var n = 0
-    entries.forEachIndexed { i, entry ->
-        if (entry is GridEntry.Item) {
-            positions[entry.item.id] = i
-            itemPositions[n++] = i
-        }
-    }
-    return FolderView(
-        folderId,
-        entries,
-        positions,
-        itemPositions,
-        waiting = items.count { it.state == BackupState.PENDING },
-        failed = items.count { it.state == BackupState.FAILED },
-        picked = items.filter { it.pick != null }.mapTo(HashSet()) { it.id },
-        blocked = items.filter { it.state == BackupState.BLOCKED }.mapTo(HashSet()) { it.id },
-    )
-}
-
-/** A folder's items with its months, newest first, and the line of a Since rule before the first it leaves out. */
-fun gridEntries(
-    items: List<FolderItem>,
-    rule: FolderRule,
-): List<GridEntry> {
-    val since = (rule as? FolderRule.Since)?.sinceMillis
-    val zone = ZoneId.systemDefault()
-    val entries = ArrayList<GridEntry>(items.size + 48)
-    var month: YearMonth? = null
-    var limitShown = false
-    for (item in items) {
-        if (since != null && !limitShown && item.takenMillis < since) {
-            entries += GridEntry.Limit(since)
-            limitShown = true
-            month = null
-        }
-        val itemMonth = YearMonth.from(Instant.ofEpochMilli(item.takenMillis).atZone(zone))
-        if (itemMonth != month) {
-            // One month can show on both sides of the limit.
-            entries += GridEntry.Month(Words.month(item.takenMillis), "$itemMonth $limitShown")
-            month = itemMonth
-        }
-        entries += GridEntry.Item(item)
-    }
-    return entries
-}
-
 @Composable
 fun FolderScreen(
     model: FolderViewModel,
     onBack: () -> Unit,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
-    val view by model.view.collectAsStateWithLifecycle()
+    val entries = model.entries.collectAsLazyPagingItems()
+    val counts by model.counts.collectAsStateWithLifecycle()
+    val picked by model.picked.collectAsStateWithLifecycle()
+    val asking by model.asking.collectAsStateWithLifecycle()
     // Its last photo deleted, the folder leaves the list: back to the list, not an empty page with nothing to change.
     val gone = state.folders.isNotEmpty() && state.folders.none { it.id == model.folderId }
     LaunchedEffect(gone) { if (gone) onBack() }
     FolderContent(
         state = state,
         folderId = model.folderId,
-        view = view,
+        entries = entries,
+        counts = counts,
+        canUndo = picked,
+        asking = asking,
         onBack = onBack,
         onRule = { _, rule -> model.setRule(rule) },
-        onPick = model::setPick,
+        onPick = model::pick,
+        onAnswer = model::answer,
+        between = model::between,
         selected = model.selection,
     )
 }
@@ -208,44 +149,28 @@ fun FolderScreen(
 fun FolderContent(
     state: AppState,
     folderId: Long,
-    /** Null while it loads. */
-    view: FolderView?,
+    entries: LazyPagingItems<GridEntry>,
+    /** Null while they are counted. */
+    counts: FolderCounts?,
+    /** Whether one of the items selected is picked by hand, so that the selection can undo it. */
+    canUndo: Boolean,
+    /** The question about items deleted in the web app, while it is open. */
+    asking: DeletedQuestion?,
     onBack: () -> Unit,
     onRule: (Long, FolderRule) -> Unit,
-    onPick: (Set<Long>, Pick?) -> Unit,
+    onPick: (Pick?) -> Unit,
+    /** True to back up the deleted items anyway; false to leave it all as it was. */
+    onAnswer: (Boolean) -> Unit,
+    /** The items from one to another, in the order of the grid. */
+    between: suspend (Long, Long) -> Set<Long>,
     modifier: Modifier = Modifier,
     /** Kept by the caller, so that it outlives a rotation however large it is. */
     selected: MutableState<Set<Long>> = remember { mutableStateOf(emptySet()) },
-    /** For screenshots: the question about deleted items is open. */
-    initiallyAsking: Boolean = false,
 ) {
     val folder = state.folders.firstOrNull { it.id == folderId }
     val rule = state.rules[folderId] ?: state.defaultRule
     var choosing by rememberSaveable { mutableStateOf(false) }
-    val deletedSelected =
-        remember(view, selected.value) {
-            view?.blocked.orEmpty().filterTo(ArrayList()) {
-                it in
-                    selected.value
-            }
-        }
-    // Back up these, with items deleted in the web app among them: asked first, about those then deleted.
-    var asking by rememberSaveable { mutableStateOf<List<Long>?>(if (initiallyAsking) deletedSelected else null) }
     BackHandler(enabled = selected.value.isNotEmpty()) { selected.value = emptySet() }
-    // Items deleted meanwhile are no longer selected.
-    LaunchedEffect(view) {
-        val positions = view?.positions ?: return@LaunchedEffect
-        if (selected.value.any { it !in positions }) {
-            selected.value =
-                selected.value.filterTo(HashSet()) { it in positions }
-        }
-    }
-    val pickedSelected =
-        remember(view, selected.value) {
-            val picked = view?.picked.orEmpty()
-            val chosen = selected.value
-            if (picked.size < chosen.size) picked.any { it in chosen } else chosen.any { it in picked }
-        }
     Page(
         folder?.name?.ifEmpty { stringResource(R.string.common_other_folder) } ?: "",
         modifier = modifier,
@@ -260,15 +185,8 @@ fun FolderContent(
                 {
                     SelectionBar(
                         count = selected.value.size,
-                        canUndo = pickedSelected,
-                        onPick = { pick ->
-                            if (pick == Pick.ALWAYS && deletedSelected.isNotEmpty()) {
-                                asking = deletedSelected
-                            } else {
-                                onPick(selected.value, pick)
-                                selected.value = emptySet()
-                            }
-                        },
+                        canUndo = canUndo,
+                        onPick = onPick,
                     )
                 }
             },
@@ -278,47 +196,45 @@ fun FolderContent(
             @Composable {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     RuleBox(rule) { choosing = true }
-                    if (folder != null) Muted(folderCount(folder, rule, view))
+                    if (folder != null) Muted(folderCount(folder, rule, counts))
                 }
             }
         when {
-            view == null -> {
+            entries.itemCount == 0 && entries.loadState.refresh is LoadState.Loading -> {
                 header()
             }
 
-            view.entries.isEmpty() -> {
+            entries.itemCount == 0 && entries.loadState.refresh is LoadState.Error -> {
+                header()
+                EmptyLine(stringResource(R.string.folder_not_read))
+            }
+
+            entries.itemCount == 0 -> {
                 header()
                 EmptyLine(stringResource(R.string.folder_empty))
             }
 
             else -> {
-                PhotoGrid(view, selected, header)
+                PhotoGrid(entries, selected, between, header)
             }
         }
     }
-    asking?.let { deleted ->
-        val count = selected.value.size
+    asking?.let { question ->
+        val count = question.selected.size
+        val deleted = question.deleted.size
         // "This was" or "these were" only when all of the selection was deleted; else how many of it.
-        val question =
+        val text =
             when {
-                deleted.size == 1 && count == 1 -> stringResource(R.string.folder_deleted_this)
-                deleted.size == count -> stringResource(R.string.folder_deleted_these)
-                deleted.size == 1 -> stringResource(R.string.folder_deleted_one_of)
-                else -> stringResource(R.string.folder_deleted_some_of, Words.count(deleted.size))
+                deleted == 1 && count == 1 -> stringResource(R.string.folder_deleted_this)
+                deleted == count -> stringResource(R.string.folder_deleted_these)
+                deleted == 1 -> stringResource(R.string.folder_deleted_one_of)
+                else -> stringResource(R.string.folder_deleted_some_of, Words.count(deleted))
             }
         AlertDialog(
-            onDismissRequest = { asking = null },
-            text = { Text(question) },
-            confirmButton = {
-                DialogButton(stringResource(R.string.folder_back_up_anyway)) {
-                    asking = null
-                    val others = selected.value - deleted.toSet()
-                    onPick(deleted.toSet(), Pick.ANYWAY)
-                    if (others.isNotEmpty()) onPick(others, Pick.ALWAYS)
-                    selected.value = emptySet()
-                }
-            },
-            dismissButton = { DialogButton(stringResource(R.string.common_cancel)) { asking = null } },
+            onDismissRequest = { onAnswer(false) },
+            text = { Text(text) },
+            confirmButton = { DialogButton(stringResource(R.string.folder_back_up_anyway)) { onAnswer(true) } },
+            dismissButton = { DialogButton(stringResource(R.string.common_cancel)) { onAnswer(false) } },
         )
     }
     if (choosing && folder != null) {
@@ -340,11 +256,11 @@ fun FolderContent(
 private fun folderCount(
     folder: Folder,
     rule: FolderRule,
-    view: FolderView?,
+    counts: FolderCounts?,
 ): String {
-    val waiting = view?.waiting ?: 0
-    val failed = view?.failed ?: 0
-    val picked = view?.picked?.size ?: 0
+    val waiting = counts?.waiting ?: 0
+    val failed = counts?.failed ?: 0
+    val picked = counts?.picked ?: 0
     // A number keeps to its word when the line wraps.
     return listOfNotNull(
         countLine(folder, rule),
@@ -390,13 +306,14 @@ private fun RuleBox(
 @Suppress("ComposeMutableParameters")
 @Composable
 private fun ColumnScope.PhotoGrid(
-    view: FolderView,
+    entries: LazyPagingItems<GridEntry>,
     selected: MutableState<Set<Long>>,
+    between: suspend (Long, Long) -> Set<Long>,
     header: @Composable () -> Unit,
 ) {
     val grid = rememberLazyGridState()
-    val drag = remember { DragSelect(grid, selected) }
-    SideEffect { drag.view = view }
+    val scope = rememberCoroutineScope()
+    val drag = remember { DragSelect(grid, selected, between, scope) }
     // While a drag-select is held at the top or bottom edge, the grid scrolls on its own, a step a frame, and the
     // selection follows what passes under the finger.
     LaunchedEffect(drag) {
@@ -409,7 +326,6 @@ private fun ColumnScope.PhotoGrid(
         }
     }
     val selecting = selected.value.isNotEmpty()
-    val entries = view.entries
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 80.dp),
         state = grid,
@@ -423,12 +339,34 @@ private fun ColumnScope.PhotoGrid(
     ) {
         item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") { header() }
         items(
-            count = entries.size,
-            key = { entries[it].key },
-            span = { if (entries[it] is GridEntry.Item) GridItemSpan(1) else GridItemSpan(maxLineSpan) },
-            contentType = { entries[it]::class },
+            count = entries.itemCount,
+            key = entries.itemKey { it.key },
+            // peek, not get: laying a row out does not ask for its page; showing it does. Items not loaded yet are
+            // one cell wide, as most are.
+            span = { i ->
+                if (entries
+                        .peek(
+                            i,
+                        ).let { it == null || it is GridEntry.Item }
+                ) {
+                    GridItemSpan(1)
+                } else {
+                    GridItemSpan(maxLineSpan)
+                }
+            },
+            contentType = entries.itemContentType { it::class },
         ) { i ->
             when (val entry = entries[i]) {
+                null -> {
+                    Box(
+                        Modifier
+                            .aspectRatio(
+                                1f,
+                            ).clip(RoundedCornerShape(4.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    )
+                }
+
                 is GridEntry.Month -> {
                     MonthLabel(entry.label)
                 }

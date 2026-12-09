@@ -164,6 +164,7 @@
     <string name="folder_state_not_backed_up">not backed up</string>
     <string name="folder_state_deleted">deleted in the web app</string>
     <string name="folder_state_left_out">left out</string>
+    <string name="folder_not_read">This folder could not be read. Try again later.</string>
     <string name="folder_pick_always">Always</string>
     <string name="folder_pick_never">Never</string>
     <string name="folder_video">Video</string>

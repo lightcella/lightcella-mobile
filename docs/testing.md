@@ -14,6 +14,9 @@ Most tests are small and run on the JVM; few need Android, and none need a devic
   in a folder's grid, the first screen). One test per wiring is enough when the decision behind it is tested above.
 - **Not tested here.** The camera and QR scan, the Quick Settings tile, phone makers' battery settings, and the
   look of screens. Those are checked on a phone before a release.
+- **`app/src/androidTest`, benchmarks.** Measurements on a phone, not tests: they assert nothing, and CI only compiles
+  them. They run on the `benchmark` build type: not debuggable, which would slow Compose many times over, not shrunk,
+  and installed beside the app, as `com.lightcella.app.benchmark`, so they never touch its data.
 
 ## How
 
@@ -29,3 +32,15 @@ Most tests are small and run on the JVM; few need Android, and none need a devic
   dependency; Robolectric itself stays offline.
 - **A bug gets a test that fails before the fix.** A new test is also seen failing once, by breaking the code it
   guards, before it is trusted.
+
+## Benchmarks
+
+With a phone connected over adb, from `android/`:
+
+```bash
+./gradlew :app:connectedBenchmarkAndroidTest -Pandroid.testInstrumentationRunnerArguments.items=200000
+adb logcat -d -s FolderScreensBenchmark
+```
+
+`FolderScreensBenchmark` fills the benchmark app's database with `items` records and logs, for the folders list and
+the largest folder, the time from the read to the first frame and the Java heap it takes. Gradle uninstalls it after the run.

@@ -16,6 +16,7 @@ android {
         targetSdk = 36
         versionCode = 100
         versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -24,7 +25,19 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+        // For the benchmarks in androidTest, run on a phone (docs/testing.md): not debuggable, as debugging slows
+        // Compose many times over, and installed beside the app, whose database they would otherwise replace. Not
+        // shrunk: R8 would remove or rename what the tests call and the app does not.
+        create("benchmark") {
+            initWith(getByName("release"))
+            isMinifyEnabled = false
+            isShrinkResources = false
+            applicationIdSuffix = ".benchmark"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
     }
+    testBuildType = "benchmark"
 
     buildFeatures {
         compose = true
@@ -99,6 +112,7 @@ dependencies {
     implementation(libs.camerax.view)
     implementation(libs.zxing.core)
     implementation(libs.coil.compose)
+    implementation(libs.paging.compose)
     implementation(libs.core.ktx)
     // Compose rules for Android Lint: modifier parameters, state hoisting, stability, naming.
     lintChecks(libs.compose.lint.checks)
@@ -111,4 +125,8 @@ dependencies {
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     debugImplementation(libs.compose.ui.test.manifest)
+    "benchmarkImplementation"(libs.compose.ui.test.manifest)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.junit)
 }
