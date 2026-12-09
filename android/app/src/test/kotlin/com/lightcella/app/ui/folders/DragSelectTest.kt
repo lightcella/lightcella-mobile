@@ -28,6 +28,7 @@ import com.lightcella.app.ui.common.LightcellaTheme
 import com.lightcella.core.BackupState
 import com.lightcella.core.Pick
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -165,6 +166,35 @@ class DragSelectTest {
         held.complete(Unit)
         rule.waitForIdle()
         assertEquals(emptySet<Long>(), selected.value)
+    }
+
+    @Test
+    fun aDragKeepsGoingWhenItsQueriesAreSlowerThanTheFinger() {
+        val selected = mutableStateOf(emptySet<Long>())
+        // Each range is read when the test lets it: a query slower than the finger.
+        val release = Channel<Unit>(Channel.UNLIMITED)
+        show(selected = selected) { a, b ->
+            release.receive()
+            inOrder(items, a, b)
+        }
+        val from = photos()[1].fetchSemanticsNode().boundsInRoot.center
+        val near = photos()[3].fetchSemanticsNode().boundsInRoot.center
+        val far = photos()[6].fetchSemanticsNode().boundsInRoot.center
+        rule.onRoot().performTouchInput {
+            down(from)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            // The finger reaches a second photo before the first query is back.
+            moveTo(near)
+            moveTo(far)
+        }
+        // The first query finishes: what it read shows now, with the finger still down, and not only at the end.
+        release.trySend(Unit)
+        rule.waitForIdle()
+        assertEquals(setOf(4001L, 4002L, 4003L), selected.value)
+        release.trySend(Unit)
+        rule.waitForIdle()
+        assertEquals((4001L..4006L).toSet(), selected.value)
+        rule.onRoot().performTouchInput { up() }
     }
 
     @Test

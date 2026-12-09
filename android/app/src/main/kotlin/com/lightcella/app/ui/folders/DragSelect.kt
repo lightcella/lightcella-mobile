@@ -36,8 +36,12 @@ internal class DragSelect(
     private var before = emptySet<Long>()
     private var finger = Offset.Zero
 
-    /** The range being asked for: a newer one replaces it. */
-    private var asking: Job? = null
+    /**
+     * The photo the range is wanted up to, and the job reading ranges: one query at a time, then the latest target.
+     * Asking again at each photo, and cancelling the query before, would never let one finish if the finger is faster.
+     */
+    private var wanted: Long? = null
+    private var reading: Job? = null
 
     /**
      * Watches touches before the items and the scrolling do: once a finger has stayed on an item for a long press,
@@ -66,7 +70,8 @@ internal class DragSelect(
             current = id
             before = selected.value
             finger = down.position
-            asking?.cancel()
+            reading?.cancel()
+            wanted = null
             selected.value = before + id
             while (true) {
                 val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
@@ -91,14 +96,25 @@ internal class DragSelect(
         val to = idAt(finger) ?: return
         if (to == current) return
         current = to
-        asking?.cancel()
+        wanted = to
+        // The job running takes this target when its query is done.
+        if (reading?.isActive == true) return
         val chosen = before
         // What the selection was when asked: if it is not that, the user cleared or changed it since (Back, a tap).
-        val asked = selected.value
-        asking =
+        var asked = selected.value
+        reading =
             scope.launch {
-                val range = chosen + between(from, to)
-                if (selected.value == asked) selected.value = range
+                while (true) {
+                    val target = wanted ?: break
+                    wanted = null
+                    val range = chosen + between(from, target)
+                    if (selected.value != asked) {
+                        wanted = null
+                        break
+                    }
+                    selected.value = range
+                    asked = range
+                }
             }
     }
 

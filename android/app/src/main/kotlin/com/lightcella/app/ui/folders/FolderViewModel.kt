@@ -1,7 +1,5 @@
 package com.lightcella.app.ui.folders
 
-import android.os.CancellationSignal
-import android.os.OperationCanceledException
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
@@ -14,9 +12,9 @@ import com.lightcella.app.BackupRepository
 import com.lightcella.app.data.BackupDatabase
 import com.lightcella.app.data.FolderCounts
 import com.lightcella.app.data.FolderItemsSource
+import com.lightcella.app.data.runCancellable
 import com.lightcella.core.FolderRule
 import com.lightcella.core.Pick
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -28,10 +26,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.coroutineContext
 
 /** The question before items deleted in the web app are backed up: what was chosen, and which of it was deleted. */
 class DeletedQuestion(
@@ -139,19 +135,7 @@ class FolderViewModel(
     suspend fun between(
         a: Long,
         b: Long,
-    ): Set<Long> =
-        withContext(io) {
-            // A drag asks again at each photo it reaches: the one it no longer waits for stops, not just is ignored.
-            val signal = CancellationSignal()
-            val watch = coroutineContext.job.invokeOnCompletion { if (it != null) signal.cancel() }
-            try {
-                store.folderIdsBetween(folderId, a, b, signal)
-            } catch (e: OperationCanceledException) {
-                throw CancellationException("The range is not wanted any more", e)
-            } finally {
-                watch.dispose()
-            }
-        }
+    ): Set<Long> = runCancellable(io) { store.folderIdsBetween(folderId, a, b, it) }
 
     /**
      * Picks the items selected by hand, or lets them follow their folder again with null. Always backing up items
