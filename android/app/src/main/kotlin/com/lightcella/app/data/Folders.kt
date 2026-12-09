@@ -30,3 +30,26 @@ class FolderItem(
     val state: BackupState,
     val pick: Pick?,
 )
+
+/** A window of a folder's items, newest first, and how many items it has in all. */
+class FolderPage(
+    val total: Int,
+    val items: List<FolderItem>,
+)
+
+/** How many items of a folder wait, failed or were picked by hand. */
+class FolderCounts(
+    val waiting: Int,
+    val failed: Int,
+    val picked: Int,
+)
+
+/** What a selection says of its folder, in one read. */
+class SelectionFacts(
+    /** The items deleted in the web app with no upload again. */
+    val blocked: List<Long>,
+    /** Whether one was set by hand. */
+    val picked: Boolean,
+    /** The ids that are no longer in the folder. */
+    val gone: Set<Long>,
+)
