@@ -14,25 +14,30 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.toIntRect
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * A long press selects the item under it, and dragging on selects every item from there to the finger, as in a
  * gallery; taps are the items' own. After Android's photo grid sample. Items are told by id, so the grid may be
- * read again during a drag.
+ * read again during a drag, and the items from one to another are [between]'s to say: most of them are not loaded.
  */
 internal class DragSelect(
     private val grid: LazyGridState,
     private val selected: MutableState<Set<Long>>,
+    private val between: suspend (Long, Long) -> Set<Long>,
+    private val scope: CoroutineScope,
 ) {
-    /** The grid as it is now. */
-    var view: FolderView? = null
-
     /** How far the grid scrolls each frame: towards the edge the finger is held at, 0 away from them. */
     var speed by mutableFloatStateOf(0f)
     private var anchor: Long? = null
     private var current: Long? = null
     private var before = emptySet<Long>()
     private var finger = Offset.Zero
+
+    /** The range being asked for: a newer one replaces it. */
+    private var asking: Job? = null
 
     /**
      * Watches touches before the items and the scrolling do: once a finger has stayed on an item for a long press,
@@ -61,6 +66,7 @@ internal class DragSelect(
             current = id
             before = selected.value
             finger = down.position
+            asking?.cancel()
             selected.value = before + id
             while (true) {
                 val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
@@ -85,23 +91,13 @@ internal class DragSelect(
         val to = idAt(finger) ?: return
         if (to == current) return
         current = to
-        selected.value = before + between(from, to)
+        asking?.cancel()
+        val chosen = before
+        asking = scope.launch { selected.value = chosen + between(from, to) }
     }
 
     private fun idAt(point: Offset): Long? =
         grid.layoutInfo.visibleItemsInfo
             .find { it.size.toIntRect().contains(point.round() - it.offset) }
             ?.key as? Long
-
-    private fun between(
-        a: Long,
-        b: Long,
-    ): Set<Long> {
-        val view = view ?: return emptySet()
-        val pa = view.positions[a] ?: return emptySet()
-        val pb = view.positions[b] ?: return emptySet()
-        val from = view.itemPositions.binarySearch(minOf(pa, pb))
-        val to = view.itemPositions.binarySearch(maxOf(pa, pb))
-        return (from..to).mapTo(HashSet()) { (view.entries[view.itemPositions[it]] as GridEntry.Item).item.id }
-    }
 }

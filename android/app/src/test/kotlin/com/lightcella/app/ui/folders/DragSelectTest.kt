@@ -12,16 +12,18 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.paging.PagingData
+import androidx.paging.compose.collectAsLazyPagingItems
 import com.lightcella.app.AppState
 import com.lightcella.app.data.Folder
+import com.lightcella.app.data.FolderCounts
 import com.lightcella.app.data.FolderItem
 import com.lightcella.app.data.Thumbnail
 import com.lightcella.app.ui.common.LightcellaTheme
 import com.lightcella.core.BackupState
-import com.lightcella.core.FolderRule
 import com.lightcella.core.Pick
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,12 +53,46 @@ class DragSelectTest {
 
     private val state = AppState(folders = listOf(Folder(6, "Japon", "Pictures/Japon", false, 12, 1, included = 1)))
 
+    /** What the screen was told: the picks it was asked for and the answers to the question. */
+    private val picks = mutableListOf<Pick?>()
+    private val answers = mutableListOf<Boolean>()
+
     private fun show(
         shown: List<FolderItem> = items,
-        onPick: (Set<Long>, Pick?) -> Unit = { _, _ -> },
+        asking: DeletedQuestion? = null,
     ) {
         rule.setContent {
-            LightcellaTheme { FolderContent(state, 6, folderView(6, shown, FolderRule.Off), {}, { _, _ -> }, onPick) }
+            val entries =
+                flowOf(
+                    PagingData.from(
+                        shown.map<FolderItem, GridEntry> {
+                            GridEntry.Item(it)
+                        },
+                    ),
+                ).collectAsLazyPagingItems()
+            LightcellaTheme {
+                FolderContent(
+                    state = state,
+                    folderId = 6,
+                    entries = entries,
+                    counts = FolderCounts(0, 0, 1),
+                    canUndo = false,
+                    asking = asking,
+                    onBack = {},
+                    onRule = { _, _ -> },
+                    onPick = { picks += it },
+                    onAnswer = { answers += it },
+                    // The grid's order, as the database gives it.
+                    between = { a, b ->
+                        val ids = shown.map { it.id }
+                        ids
+                            .subList(
+                                minOf(ids.indexOf(a), ids.indexOf(b)),
+                                maxOf(ids.indexOf(a), ids.indexOf(b)) + 1,
+                            ).toSet()
+                    },
+                )
+            }
         }
         rule.waitForIdle()
     }
@@ -118,29 +154,26 @@ class DragSelectTest {
     }
 
     @Test
-    fun backingUpDeletedPhotosAsksThenPicksThemAnyway() {
-        val picks = mutableListOf<Pair<Set<Long>, Pick?>>()
-        // The second was deleted in the web app.
-        val shown =
-            items.mapIndexed { i, it ->
-                if (i ==
-                    1
-                ) {
-                    FolderItem(it.id, it.thumbnail, it.takenMillis, BackupState.BLOCKED, null)
-                } else {
-                    it
-                }
-            }
-        show(shown) { ids, pick -> picks += ids to pick }
+    fun backingUpThePhotosSelectedHandsThePickToTheModel() {
+        show()
         photos()[0].performClick()
         photos()[1].performClick()
         rule.onNodeWithText("Back up these").performClick()
+        assertEquals(listOf<Pick?>(Pick.ALWAYS), picks)
+    }
+
+    @Test
+    fun theQuestionAboutDeletedPhotosIsAnsweredToTheModel() {
+        show(asking = DeletedQuestion(setOf(4000L, 4001L), setOf(4001L)))
         rule.onNodeWithText("1 of these was deleted in the web app. Back up anyway?").assertExists()
         rule.onNodeWithText("Cancel").performClick()
-        assertTrue(picks.isEmpty())
-        rule.onNodeWithText("2 selected").assertExists()
-        rule.onNodeWithText("Back up these").performClick()
+        assertEquals(listOf(false), answers)
+    }
+
+    @Test
+    fun backingUpAnywayIsAnsweredYes() {
+        show(asking = DeletedQuestion(setOf(4000L, 4001L), setOf(4001L)))
         rule.onNodeWithText("Back up anyway").performClick()
-        assertEquals(listOf(setOf(4001L) to Pick.ANYWAY, setOf(4000L) to Pick.ALWAYS), picks)
+        assertEquals(listOf(true), answers)
     }
 }

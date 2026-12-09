@@ -484,29 +484,6 @@ class BackupDatabase(
                 }
             }
 
-    /** The items of [folderId], newest first. */
-    fun folderItems(folderId: Long): List<FolderItem> =
-        readableDatabase
-            .rawQuery(
-                """SELECT media_id, volume, video, generation, taken, state, pick FROM records
-                   WHERE folder_id = ? ORDER BY taken DESC, media_id""",
-                arrayOf(folderId.toString()),
-            ).use { c ->
-                buildList {
-                    while (c.moveToNext()) {
-                        add(
-                            FolderItem(
-                                id = c.getLong(0),
-                                thumbnail = thumbnail(c, 0),
-                                takenMillis = c.getLong(4),
-                                state = BackupState.of(c.getInt(5)),
-                                pick = if (c.isNull(6)) null else Pick.of(c.getInt(6)),
-                            ),
-                        )
-                    }
-                }
-            }
-
     /** [limit] items of [folderId] from the [offset]th, newest first, and how many it has in all. */
     fun folderPage(
         folderId: Long,

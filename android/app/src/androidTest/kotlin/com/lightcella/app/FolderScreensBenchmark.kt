@@ -5,24 +5,30 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lightcella.app.ui.common.LightcellaTheme
 import com.lightcella.app.ui.folders.FolderContent
+import com.lightcella.app.ui.folders.FolderViewModel
 import com.lightcella.app.ui.folders.FoldersContent
-import com.lightcella.app.ui.folders.folderView
 import com.lightcella.core.BackupRecord
 import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
 import com.lightcella.core.Pick
 import com.lightcella.core.ScanPosition
 import com.lightcella.core.ScannedMedia
+import kotlinx.coroutines.Dispatchers
 import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * How long the folders list and the largest folder take from reading the database to their first frame, and how much
@@ -92,22 +98,47 @@ class FolderScreensBenchmark {
         // As the folders list would show it.
         val folders = app.store.folders()
         val state = AppState(folders = folders)
-        measure("Largest folder, ${folders.first { it.id == LARGEST }.items} items") {
-            val view = folderView(LARGEST, app.store.folderItems(LARGEST), FolderRule.Everything)
-            return@measure { FolderContent(state, LARGEST, view, {}, { _, _ -> }, { _, _ -> }) }
+        val shown = AtomicBoolean()
+        measure("Largest folder, ${folders.first { it.id == LARGEST }.items} items", ready = shown::get) {
+            // Each run starts again from a screen with no photos.
+            shown.set(false)
+            return@measure {
+                // The folder's own model and pager, which read the first pages once the screen is up.
+                val model = remember { FolderViewModel(app.repository, app.store, LARGEST, Dispatchers.IO) }
+                val entries = model.entries.collectAsLazyPagingItems()
+                val counts by model.counts.collectAsStateWithLifecycle()
+                // The first frame with photos in it, not the one before the first page is read.
+                if (entries.itemCount > 0) shown.set(true)
+                FolderContent(
+                    state = state,
+                    folderId = LARGEST,
+                    entries = entries,
+                    counts = counts,
+                    canUndo = false,
+                    asking = null,
+                    onBack = {},
+                    onRule = { _, _ -> },
+                    onPick = {},
+                    onAnswer = {},
+                    between = model::between,
+                    selected = model.selection,
+                )
+            }
         }
     }
 
     /**
      * Shows the screen that [read] returns, in a new activity with nothing on it, [RUNS] times, and logs for each run:
-     * the time to read and work out what it shows (on this thread, as the ViewModels do on theirs), the time from
-     * then to its first frame, the peak of the heap in use and what is still held once the screen shows.
+     * the time to read and work out what it shows (on this thread, as the ViewModels do on theirs; a screen that
+     * pages reads nothing here), the time from then to its first frame once [ready], the peak of the heap in use and what is still held once the screen shows.
      *
      * A plain activity, not Compose's test rule: the rule runs Compose on its own clock, which moves only when the
      * test says so, so a wait for a real frame never ended.
      */
     private fun measure(
         name: String,
+        /** Whether a frame is the one to time; the screen of a paged folder shows nothing in the first. */
+        ready: () -> Boolean = { true },
         read: () -> @Composable () -> Unit,
     ) {
         Log.i(TAG, "$name, library of $items items")
@@ -129,7 +160,7 @@ class FolderScreensBenchmark {
                                 Box(
                                     Modifier.drawWithContent {
                                         drawContent()
-                                        drawn.countDown()
+                                        if (ready()) drawn.countDown()
                                     },
                                 ) { screen() }
                             }
