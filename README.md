@@ -31,8 +31,9 @@ Every release is signed with the same key. Its certificate's SHA-256 is:
 
 ## Getting help
 
-Questions and bug reports go to [the issues](https://github.com/lightcella/lightcella-mobile/issues). A problem
-with the server or the web app goes to [Lightcella's](https://github.com/lightcella/lightcella/issues).
+Questions are welcome on the [Lightcella Discord](https://discord.gg/7PwU6Xtwp5). Bug reports go to
+[the issues](https://github.com/lightcella/lightcella-mobile/issues). A problem with the server or the web app goes to
+[Lightcella's](https://github.com/lightcella/lightcella/issues).
 
 ## License
 
