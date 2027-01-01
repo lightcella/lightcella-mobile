@@ -60,10 +60,10 @@ object Connections {
 
     /** While choosing the folders: forgets every choice and setting, and proposes the folders as on a new install. */
     fun resetChoices(app: LightcellaApp) {
-        // First: cut short after it, the next listing still proposes the camera folder.
+        // First: cut short later, the next listing proposes the camera folder if the choices are gone.
         app.status.foldersOffered = false
-        app.status.resetSettings()
         app.store.forgetChoices()
+        app.status.resetSettings()
         offerFolders(app)
     }
 

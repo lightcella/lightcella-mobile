@@ -625,15 +625,27 @@ class BackupDatabase(
     fun forgetServer() {
         val db = writableDatabase
         db.transaction {
-            val row =
+            val answers = listOf("session_id", "photo_id", "error", "failed_at")
+            val none =
                 ContentValues().apply {
-                    put("state", BackupState.PENDING.code)
                     put("attempts", 0)
-                    listOf("session_id", "photo_id", "error", "failed_at").forEach(::putNull)
+                    answers.forEach(::putNull)
                 }
-            update("records", row, null, null)
+            // Only the rows with something to forget: a large library takes seconds to write, and connecting again
+            // comes here twice.
+            update("records", none, answers.joinToString(" OR ", "attempts != 0 OR ") { "$it IS NOT NULL" }, null)
+            val answered =
+                update(
+                    "records",
+                    ContentValues().apply { put("state", BackupState.PENDING.code) },
+                    "state IN (?, ?, ?)",
+                    arrayOf(BackupState.UPLOADED, BackupState.BLOCKED, BackupState.FAILED)
+                        .map { it.code.toString() }
+                        .toTypedArray(),
+                )
             delete("settings", "key IN ('server', 'blocked_checked_at')", null)
-            applyRules(db)
+            // The others are as the rules have them already.
+            if (answered > 0) applyRules(db)
         }
     }
 
