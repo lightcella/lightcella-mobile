@@ -8,8 +8,10 @@ import com.lightcella.app.work.Connections
 import com.lightcella.core.FolderRule
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -32,27 +34,37 @@ class SetupViewModel(
      */
     val order: StateFlow<List<Long>?> = _order
 
-    private val _finishing = MutableStateFlow(false)
+    private val _busy = MutableStateFlow(false)
 
-    /** The user answered: a second tap must not answer again. */
-    val finishing: StateFlow<Boolean> = _finishing
+    /** An answer or a reset is carried out: a second tap must do nothing. */
+    val busy: StateFlow<Boolean> = _busy
+
+    private val picked = MutableStateFlow(false)
+
+    /** Something was chosen or set before, here or for an earlier connection, that a reset would undo. */
+    val canReset: Flow<Boolean> =
+        combine(state, picked) { state, picked -> picked || Connections.differsFromDefaults(state) }
 
     init {
-        viewModelScope.launch {
-            val ids =
-                withContext(io) {
-                    Connections.offerFolders(app)
-                    val rules = app.store.rules()
-                    val default = app.store.defaultRule()
-                    // folders() lists the largest first, and the sort keeps that among equals.
-                    app.store
-                        .folders()
-                        .sortedByDescending { (rules[it.id] ?: default) != FolderRule.Off }
-                        .map { it.id }
-                }
-            repository.refresh().join()
-            _order.value = ids
-        }
+        viewModelScope.launch { show { Connections.offerFolders(app) } }
+    }
+
+    /** Shows the folders and their choices as [prepare] leaves them. */
+    private suspend fun show(prepare: () -> Unit) {
+        val ids =
+            withContext(io) {
+                prepare()
+                picked.value = app.store.hasPicks()
+                val rules = app.store.rules()
+                val default = app.store.defaultRule()
+                // folders() lists the largest first, and the sort keeps that among equals.
+                app.store
+                    .folders()
+                    .sortedByDescending { (rules[it.id] ?: default) != FolderRule.Off }
+                    .map { it.id }
+            }
+        repository.refresh().join()
+        _order.value = ids
     }
 
     /** Lists the phone's photos again: a folder Android had not listed yet shows. */
@@ -65,13 +77,23 @@ class SetupViewModel(
 
     fun setUseMobileData(on: Boolean) = repository.setUseMobileData(on)
 
+    /** Puts every choice and setting back as on a new install. */
+    fun reset() {
+        if (_busy.value) return
+        _busy.value = true
+        viewModelScope.launch {
+            withContext(NonCancellable) { show { Connections.resetChoices(app) } }
+            _busy.value = false
+        }
+    }
+
     /** Starts the first backup, or with [start] false puts it off; [onDone] once the home screen can show. */
     fun finish(
         start: Boolean,
         onDone: () -> Unit,
     ) {
-        if (_finishing.value) return
-        _finishing.value = true
+        if (_busy.value) return
+        _busy.value = true
         viewModelScope.launch {
             // In one go: leaving the screen cancels what follows, and the answer must be carried out.
             withContext(NonCancellable + io) { Connections.finishSetup(app, start) }

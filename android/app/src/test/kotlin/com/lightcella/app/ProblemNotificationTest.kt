@@ -21,7 +21,6 @@ class ProblemNotificationTest {
     @Before
     fun setUp() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        app.status.clear()
     }
 
     /** What the user does with a swipe. */

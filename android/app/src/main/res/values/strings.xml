@@ -38,7 +38,7 @@
     <string name="common_cancel">Cancel</string>
 
     <string name="home_reconnect_title">Connect again?</string>
-    <string name="home_reconnect_text">This phone forgets the server and its folder choices. Nothing is deleted on the server.</string>
+    <string name="home_reconnect_text">This phone keeps your folder choices. Nothing is deleted on the server.</string>
 
     <string name="common_not_backed_up">Not backed up</string>
 
@@ -245,7 +245,7 @@
     <string name="settings_versions">App %1$s · server %2$s</string>
     <string name="settings_licences">Licences</string>
     <string name="settings_disconnect_title">Disconnect this phone?</string>
-    <string name="settings_disconnect_text">Backups stop and this phone forgets its folder choices. Nothing is deleted on the server. Delete this phone\'s device password in the web app too.</string>
+    <string name="settings_disconnect_text">Backups stop. This phone keeps your folder choices. Nothing is deleted on the server. Delete this phone\'s device password in the web app too.</string>
     <string name="settings_disconnect_confirm">Disconnect</string>
     <string name="settings_licences_text">Inter, by Rasmus Andersson: SIL Open Font License 1.1.\n\nAndroidX, CameraX, Jetpack Compose, OkHttp, Kotlin and ZXing: Apache License 2.0.</string>
     <string name="settings_connected_until">connected until %1$s</string>
@@ -257,11 +257,15 @@
     <string name="settings_open_web_app">Open web app</string>
 
     <string name="setup_title">Getting ready</string>
-    <string name="setup_ready_title">Before the first backup</string>
+    <string name="setup_ready_title">Before the backup starts</string>
     <string name="setup_ready_details">Newest photos go first. A large folder can take days; the backup goes on by itself. Nothing is deleted on this phone or on the server. A folder shows here once Android has listed a photo in it; pull down to look again.</string>
     <string name="setup_new_only">New photos only</string>
     <string name="setup_start">Start backup</string>
     <string name="setup_not_now">Not now</string>
+    <string name="setup_reset">Reset to defaults</string>
+    <string name="setup_reset_title">Reset to defaults?</string>
+    <string name="setup_reset_text">This clears your folder choices, the photos you picked or excluded by hand, and your backup settings.</string>
+    <string name="setup_reset_confirm">Reset</string>
     <string name="setup_text">Listing the photos on this phone. This can take a minute.</string>
 
     <string name="common_back">Back</string>

@@ -64,8 +64,6 @@ class FirstSetupTest {
         photo(MediaStore.VOLUME_EXTERNAL_PRIMARY, 2, 8, "Camera", "Pictures/Camera/")
         photo(MediaStore.VOLUME_EXTERNAL_PRIMARY, 3, 9, "Screenshots", "Pictures/Screenshots/")
         photo("1a2b-3c4d", 4, 10, "Camera", "DCIM/Camera/")
-        app.store.reset()
-        app.status.clear()
     }
 
     @After

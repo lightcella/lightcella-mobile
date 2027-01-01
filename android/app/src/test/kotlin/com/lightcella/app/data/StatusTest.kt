@@ -50,13 +50,13 @@ class StatusTest {
     }
 
     @Test
-    fun clearForgetsEverythingAndTheNotification() {
+    fun anotherConnectionForgetsTheLastOneAndItsNotification() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val manager = app.getSystemService(NotificationManager::class.java)
         status.setProblem(Problem.NO_PERMISSION, 1000)
         status.serverVersion = "0.4.0"
         status.paused = true
-        status.clear()
+        status.forgetConnection()
         assertEquals(null, status.problem)
         assertEquals(null, status.serverVersion)
         assertFalse(status.paused)
@@ -64,5 +64,27 @@ class StatusTest {
         // The same problem after a new connection is posted again, though the last one was posted.
         status.setProblem(Problem.NO_PERMISSION, 2000)
         assertEquals(1, shadowOf(manager).allNotifications.size)
+    }
+
+    /** Every setter is called, so a value added later is forgotten unless it is listed as the user's. */
+    @Test
+    fun onlyTheUsersSettingsAndAnswersOutliveAConnection() {
+        for (setter in Status::class.java.methods.filter { it.name.startsWith("set") && it.parameterCount == 1 }) {
+            when (setter.parameterTypes.single()) {
+                Boolean::class.java -> setter.invoke(status, true)
+                Int::class.java -> setter.invoke(status, 30)
+                Long::class.java -> setter.invoke(status, 30L)
+                String::class.java -> setter.invoke(status, "x")
+                StopReason::class.java -> setter.invoke(status, StopReason.QUOTA)
+                else -> error("give ${setter.name} a value")
+            }
+        }
+        status.forgetConnection()
+        val prefs = app.getSharedPreferences("status", Context.MODE_PRIVATE)
+        val settings = setOf("wait_seconds", "mobile_data", "only_charging", "min_battery")
+        val answers = setOf("autostart_seen", "without_location")
+        assertEquals(settings + answers, prefs.all.keys)
+        status.resetSettings()
+        assertEquals(answers, prefs.all.keys)
     }
 }

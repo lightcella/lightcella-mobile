@@ -53,7 +53,8 @@ object Backup {
         stop: StopSignal,
     ): RunOutcome {
         val status = (context.applicationContext as LightcellaApp).status
-        if (status.paused) return RunOutcome.NEEDS_USER
+        // Not set up: a job of Back up now asked for while disconnecting must not send before the user's answer.
+        if (status.paused || !status.setupDone) return RunOutcome.NEEDS_USER
         if (!running.tryLock(1, TimeUnit.MINUTES)) return RunOutcome.BUSY
         status.startRequested = false
         // Whatever stopped the last run is over: this one goes.

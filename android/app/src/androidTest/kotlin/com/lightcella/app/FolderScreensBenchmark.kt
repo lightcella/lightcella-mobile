@@ -53,7 +53,7 @@ class FolderScreensBenchmark {
         // The benchmark build type is installed beside the app: never the user's own database.
         check(app.packageName.endsWith(".benchmark")) { "Run with the benchmark build type" }
         val store = app.store
-        store.reset()
+        listOf("records", "rules", "settings").forEach { store.writableDatabase.delete(it, null, null) }
         store.setRule(null, FolderRule.Everything)
         val now = System.currentTimeMillis()
         // As in #6's sync benchmark: 50 folders, one item in ten a video. Half the library is in one folder, as a

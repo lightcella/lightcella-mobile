@@ -76,7 +76,8 @@ class BackupDatabase(
         val videos = videos(db)
         val states =
             listOf(BackupState.PENDING, BackupState.EXCLUDED, BackupState.FAILED).map { it.code.toString() }
-        val records =
+        // Only what changes is held: the records of a large library would not fit in memory.
+        val changed =
             db
                 .query(
                     "records",
@@ -86,17 +87,22 @@ class BackupDatabase(
                     null,
                     null,
                     null,
-                ).use { c -> buildList { while (c.moveToNext()) add(record(c)) } }
-        for (record in records) {
-            val ruled = record.ruledBy(rules[record.media.folderId] ?: default, videos)
-            if (ruled.state != record.state) {
-                db.update(
-                    "records",
-                    ContentValues().apply { put("state", ruled.state.code) },
-                    "media_id = ?",
-                    arrayOf(record.mediaId.toString()),
-                )
-            }
+                ).use { c ->
+                    buildList {
+                        while (c.moveToNext()) {
+                            val record = record(c)
+                            val state = record.ruledBy(rules[record.media.folderId] ?: default, videos).state
+                            if (state != record.state) add(record.mediaId to state)
+                        }
+                    }
+                }
+        for ((mediaId, state) in changed) {
+            db.update(
+                "records",
+                ContentValues().apply { put("state", state.code) },
+                "media_id = ?",
+                arrayOf(mediaId.toString()),
+            )
         }
     }
 
@@ -612,15 +618,51 @@ class BackupDatabase(
         return Thumbnail(MediaScanner.uriOf(c.getString(from + 1), video, c.getLong(from)), video, c.getLong(from + 3))
     }
 
-    /** Forgets everything, folder rules included: another server or account starts from nothing. */
-    fun reset() {
+    /**
+     * Forgets what the server said, so that the next one, or the same, is asked about every item again. The records
+     * stay: *From now on* needs when each was first seen, and the picks are the user's choices, as the rules are.
+     */
+    fun forgetServer() {
         val db = writableDatabase
         db.transaction {
-            delete("records", null, null)
-            delete("settings", null, null)
-            delete("rules", null, null)
+            val answers = listOf("session_id", "photo_id", "error", "failed_at")
+            val none =
+                ContentValues().apply {
+                    put("attempts", 0)
+                    answers.forEach(::putNull)
+                }
+            // Only the rows with something to forget: a large library takes seconds to write, and connecting again
+            // comes here twice.
+            update("records", none, answers.joinToString(" OR ", "attempts != 0 OR ") { "$it IS NOT NULL" }, null)
+            val answered =
+                update(
+                    "records",
+                    ContentValues().apply { put("state", BackupState.PENDING.code) },
+                    "state IN (?, ?, ?)",
+                    arrayOf(BackupState.UPLOADED, BackupState.BLOCKED, BackupState.FAILED)
+                        .map { it.code.toString() }
+                        .toTypedArray(),
+                )
+            delete("settings", "key IN ('server', 'blocked_checked_at')", null)
+            // The others are as the rules have them already.
+            if (answered > 0) applyRules(db)
         }
     }
+
+    /** Back to no folder chosen, videos included and nothing picked by hand. */
+    fun forgetChoices() {
+        val db = writableDatabase
+        db.transaction {
+            delete("rules", null, null)
+            delete("settings", "key IN ('default_rule', 'videos')", null)
+            update("records", ContentValues().apply { putNull("pick") }, "pick IS NOT NULL", null)
+            applyRules(db)
+        }
+    }
+
+    /** Whether an item was picked by hand. Reads every record when none was: not for each refresh. */
+    fun hasPicks(): Boolean =
+        readableDatabase.rawQuery("SELECT 1 FROM records WHERE pick IS NOT NULL LIMIT 1", null).use { it.moveToFirst() }
 
     private fun setting(key: String): String? =
         readableDatabase.rawQuery("SELECT value FROM settings WHERE key = ?", arrayOf(key)).use { c ->

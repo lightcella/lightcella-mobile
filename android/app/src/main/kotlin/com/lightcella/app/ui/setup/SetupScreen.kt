@@ -3,7 +3,9 @@ package com.lightcella.app.ui.setup
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,6 +21,7 @@ import com.lightcella.app.AppState
 import com.lightcella.app.R
 import com.lightcella.app.data.Folder
 import com.lightcella.app.ui.common.Chevron
+import com.lightcella.app.ui.common.DialogButton
 import com.lightcella.app.ui.common.EmptyLine
 import com.lightcella.app.ui.common.InfoTip
 import com.lightcella.app.ui.common.LinkButton
@@ -50,7 +53,8 @@ fun SetupScreen(
 ) {
     val order by model.order.collectAsStateWithLifecycle()
     val state by model.state.collectAsStateWithLifecycle()
-    val finishing by model.finishing.collectAsStateWithLifecycle()
+    val busy by model.busy.collectAsStateWithLifecycle()
+    val canReset by model.canReset.collectAsStateWithLifecycle(false)
     val ids = order
     if (ids == null) {
         Page(stringResource(R.string.setup_title), modifier = modifier) {
@@ -61,10 +65,12 @@ fun SetupScreen(
         FirstBackupContent(
             state,
             ids,
-            finishing,
+            busy,
+            canReset,
             onRefresh = model::refresh,
             onRule = model::setRule,
             onMobileData = model::setUseMobileData,
+            onReset = model::reset,
             onStart = { model.finish(start = true, onDone) },
             onNotNow = { model.finish(start = false, onDone) },
             modifier = modifier,
@@ -77,10 +83,12 @@ fun SetupScreen(
 fun FirstBackupContent(
     state: AppState,
     order: List<Long>,
-    finishing: Boolean,
+    busy: Boolean,
+    canReset: Boolean,
     onRefresh: () -> Unit,
     onRule: (Long?, FolderRule) -> Unit,
     onMobileData: (Boolean) -> Unit,
+    onReset: () -> Unit,
     onStart: () -> Unit,
     onNotNow: () -> Unit,
     modifier: Modifier = Modifier,
@@ -88,6 +96,7 @@ fun FirstBackupContent(
     // The folder whose choices are open; the New folders row has no folder.
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
     var editingNew by rememberSaveable { mutableStateOf(false) }
+    var confirmReset by rememberSaveable { mutableStateOf(false) }
     val place = order.withIndex().associate { it.value to it.index }
     var query by rememberSaveable { mutableStateOf("") }
     val folders = state.folders.matching(query).sortedBy { place[it.id] ?: Int.MAX_VALUE }
@@ -102,9 +111,9 @@ fun FirstBackupContent(
                 stringResource(R.string.setup_start),
                 onStart,
                 enabled = !state.nothingChosen,
-                busy = finishing,
+                busy = busy,
             )
-            LinkButton(stringResource(R.string.setup_not_now), onClick = { if (!finishing) onNotNow() })
+            LinkButton(stringResource(R.string.setup_not_now), onClick = { if (!busy) onNotNow() })
         },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -152,6 +161,7 @@ fun FirstBackupContent(
             state.useMobileData,
             onMobileData,
         )
+        if (canReset) LinkButton(stringResource(R.string.setup_reset)) { confirmReset = true }
     }
     val open = folders.firstOrNull { it.id == editing }
     if (open != null) {
@@ -176,6 +186,20 @@ fun FirstBackupContent(
                 editingNew = false
                 onRule(null, it)
             },
+        )
+    }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text(stringResource(R.string.setup_reset_title)) },
+            text = { Text(stringResource(R.string.setup_reset_text)) },
+            confirmButton = {
+                DialogButton(stringResource(R.string.setup_reset_confirm)) {
+                    confirmReset = false
+                    onReset()
+                }
+            },
+            dismissButton = { DialogButton(stringResource(R.string.common_cancel)) { confirmReset = false } },
         )
     }
 }
