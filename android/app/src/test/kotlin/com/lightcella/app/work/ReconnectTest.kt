@@ -1,8 +1,10 @@
 package com.lightcella.app.work
 
 import android.content.ContentValues
+import android.content.Context
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.edit
 import androidx.test.core.app.ApplicationProvider
 import com.lightcella.app.AppState
 import com.lightcella.app.LightcellaApp
@@ -15,6 +17,7 @@ import com.lightcella.app.data.mountVolume
 import com.lightcella.core.BackupState
 import com.lightcella.core.FolderRule
 import com.lightcella.core.Pick
+import com.lightcella.core.RunOutcome
 import com.lightcella.core.Waiting
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -80,9 +83,10 @@ class ReconnectTest {
 
     @Test
     fun newPhotosOnlyStillLeavesOutTheOldOnesAndTakesThoseAddedMeanwhile() {
-        app.store.setRule(other, FolderRule.FromNow(app.store.find(2)!!.firstSeenAt + 1))
-        // A record the listing makes again would be first seen after the rule was set.
-        while (System.currentTimeMillis() / 1000 <= app.store.find(2)!!.firstSeenAt) Thread.onSpinWait()
+        // Seen before the rule was set: a record that the listing makes again would be first seen after it.
+        val now = System.currentTimeMillis() / 1000
+        app.store.save(app.store.find(2)!!.copy(firstSeenAt = now - 10))
+        app.store.setRule(other, FolderRule.FromNow(now - 5))
         Connections.forget(app)
         photo(3, other, "Pictures/Other/")
         Connections.offerFolders(app)
@@ -111,6 +115,16 @@ class ReconnectTest {
         assertFalse(app.status.setupDone)
         Scheduler.backupSoon(app, unscanned = true)
         assertTrue(RealQueue.works(app, "backup").all { it.state.isFinished })
+    }
+
+    /** As a job of *Back up now* does, which starts without asking the queue. */
+    @Test
+    fun aRunBeforeTheAnswerDoesNotStart() {
+        // A connection is stored: a run that started would fail to read it, and count that.
+        app.getSharedPreferences("credentials", Context.MODE_PRIVATE).edit { putString("connection", "sealed") }
+        assertTrue(app.credentials.exists())
+        assertEquals(RunOutcome.NEEDS_USER, Backup.run(app, null, StopSignal(manual = true)))
+        assertEquals(0, app.status.keystoreFailures)
     }
 
     @Test
