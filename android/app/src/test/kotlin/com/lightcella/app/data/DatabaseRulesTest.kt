@@ -95,6 +95,54 @@ class DatabaseRulesTest {
     }
 
     @Test
+    fun forgettingTheServerKeepsTheRecordsAndTheChoices() {
+        val db = BackupDatabase(context)
+        for (id in 1L..4L) db.add(BackupRecord(media(id, 2), 0))
+        db.add(BackupRecord(media(5, 3), 0))
+        db.setRule(2, FolderRule.Everything)
+        db.setVideos(false)
+        val sent = db.find(1)!!.copy(contentHash = "h1", size = 7)
+        db.save(sent.copy(state = BackupState.UPLOADED, photoId = 5, sessionId = "s"))
+        db.save(db.find(2)!!.copy(state = BackupState.BLOCKED))
+        db.save(db.find(3)!!.copy(state = BackupState.FAILED, error = "e", attempts = 3, failedAt = 9))
+        db.setPick(listOf(4L), Pick.NEVER)
+        db.save(db.find(5)!!.copy(state = BackupState.UPLOADED))
+        db.server = "0.4.0"
+        db.blockedCheckedAt = 9
+        db.forgetServer()
+        assertEquals(sent, db.find(1))
+        assertEquals(BackupState.PENDING, db.find(2)!!.state)
+        assertEquals(BackupRecord(media(3, 2), 0), db.find(3))
+        assertEquals(Pick.NEVER to BackupState.EXCLUDED, db.find(4)!!.let { it.pick to it.state })
+        // Sent before its folder was turned off: the next server is not sent it.
+        assertEquals(BackupState.EXCLUDED, db.find(5)!!.state)
+        assertEquals(FolderRule.Everything, db.rules()[2])
+        assertEquals(false, db.videos())
+        assertEquals(ScanPosition("v", 1, 0), db.scanPosition())
+        assertEquals(null, db.server)
+        assertEquals(null, db.blockedCheckedAt)
+        db.close()
+    }
+
+    @Test
+    fun forgettingTheChoicesLeavesEveryItemOut() {
+        val db = BackupDatabase(context)
+        for (id in 1L..2L) db.add(BackupRecord(media(id, id), 0))
+        db.setRule(1, FolderRule.Everything)
+        db.setRule(null, FolderRule.Everything)
+        db.setVideos(false)
+        db.setPick(listOf(2L), Pick.ALWAYS)
+        assertEquals(true, db.hasPicks())
+        db.forgetChoices()
+        assertEquals(emptyMap<Long, FolderRule>(), db.rules())
+        assertEquals(FolderRule.Off, db.defaultRule())
+        assertEquals(true, db.videos())
+        assertEquals(false, db.hasPicks())
+        for (id in 1L..2L) assertEquals(BackupState.EXCLUDED, db.find(id)!!.state)
+        db.close()
+    }
+
+    @Test
     fun recordsAreReadAPageAtATimeByMediaId() {
         val db = BackupDatabase(context)
         db.saveScan(

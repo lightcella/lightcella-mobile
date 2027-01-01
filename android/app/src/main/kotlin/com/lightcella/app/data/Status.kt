@@ -145,8 +145,8 @@ class Status(
 
     /** The user opened the phone's Autostart setting from its hint: no way to read it back, so it is not shown again. */
     var autostartSeen: Boolean
-        get() = prefs.getBoolean("autostart_seen", false)
-        set(value) = prefs.edit { putBoolean("autostart_seen", value) }
+        get() = prefs.getBoolean(AUTOSTART_SEEN, false)
+        set(value) = prefs.edit { putBoolean(AUTOSTART_SEEN, value) }
 
     /**
      * Calls [onChange] when a value changes, whoever changed it (the Quick Settings tile, a run). Keep the returned
@@ -172,13 +172,13 @@ class Status(
 
     /** The user agreed to back up without where photos were taken, while that permission is off. */
     var withoutLocation: Boolean
-        get() = prefs.getBoolean("without_location", false)
-        set(value) = prefs.edit { putBoolean("without_location", value) }
+        get() = prefs.getBoolean(WITHOUT_LOCATION, false)
+        set(value) = prefs.edit { putBoolean(WITHOUT_LOCATION, value) }
 
     /** Seconds a photo waits after it was last modified before it is backed up: the same for every folder. */
     var waitSeconds: Long
-        get() = prefs.getLong("wait_seconds", Waiting.DEFAULT_SECONDS)
-        set(value) = prefs.edit { putLong("wait_seconds", value) }
+        get() = prefs.getLong(WAIT_SECONDS, Waiting.DEFAULT_SECONDS)
+        set(value) = prefs.edit { putLong(WAIT_SECONDS, value) }
 
     /** What the last run took: what was modified up to this time (seconds since the epoch). What is ready past it is new. */
     var lastRunReadyAt: Long
@@ -207,21 +207,42 @@ class Status(
     val waiting get() = Waiting(waitSeconds, sentAnywayAt)
 
     var useMobileData: Boolean
-        get() = prefs.getBoolean("mobile_data", false)
-        set(value) = prefs.edit { putBoolean("mobile_data", value) }
+        get() = prefs.getBoolean(MOBILE_DATA, false)
+        set(value) = prefs.edit { putBoolean(MOBILE_DATA, value) }
 
     var onlyWhileCharging: Boolean
-        get() = prefs.getBoolean("only_charging", false)
-        set(value) = prefs.edit { putBoolean("only_charging", value) }
+        get() = prefs.getBoolean(ONLY_CHARGING, false)
+        set(value) = prefs.edit { putBoolean(ONLY_CHARGING, value) }
 
     /** No run starts below this battery level (percent) unless charging, and one going stops under it; 0 for none. */
     var minBattery: Int
-        get() = prefs.getInt("min_battery", 0)
-        set(value) = prefs.edit { putInt("min_battery", value) }
+        get() = prefs.getInt(MIN_BATTERY, 0)
+        set(value) = prefs.edit { putInt(MIN_BATTERY, value) }
 
-    /** Forgets everything, the problem and its notification included. */
-    fun clear() {
-        prefs.edit { clear() }
+    /**
+     * Forgets everything about the connection, the problem and its notification included. The user's settings and
+     * answers about this phone stay; whatever is not listed as one of them goes.
+     */
+    fun forgetConnection() {
+        prefs.edit { (prefs.all.keys - SETTINGS - ANSWERS).forEach(::remove) }
         notify(null, 0, 0)
+    }
+
+    /** Puts the backup settings back to their defaults. */
+    fun resetSettings() = prefs.edit { SETTINGS.forEach(::remove) }
+
+    private companion object {
+        const val WAIT_SECONDS = "wait_seconds"
+        const val MOBILE_DATA = "mobile_data"
+        const val ONLY_CHARGING = "only_charging"
+        const val MIN_BATTERY = "min_battery"
+        const val AUTOSTART_SEEN = "autostart_seen"
+        const val WITHOUT_LOCATION = "without_location"
+
+        /** What the user set for backups. */
+        val SETTINGS = setOf(WAIT_SECONDS, MOBILE_DATA, ONLY_CHARGING, MIN_BATTERY)
+
+        /** What the user answered about this phone, true whatever the server. */
+        val ANSWERS = setOf(AUTOSTART_SEEN, WITHOUT_LOCATION)
     }
 }

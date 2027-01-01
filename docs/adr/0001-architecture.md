@@ -96,6 +96,9 @@ server whether it can pair; it tries.
 
 - *Disconnect* only forgets the password on the phone: a device password cannot delete itself. The app says to
   delete it in the web app too.
+- Connecting again, to the same server or another, keeps what the user chose: folder rules, photos picked by hand and
+  backup settings. What the server said is forgotten, so every item the rules take in is asked about again by its hash.
+  The records themselves stay: *From now on* needs when each item was first seen.
 
 ### 4. Finding what to back up
 
@@ -118,14 +121,15 @@ server whether it can pair; it tries.
   items present when the rule is set (those a scan saw before it); anything added later is new. Items outside a rule
   stay in the store as excluded, so changing a rule needs no rescan. After connecting, the phone's own camera folder
   (`DCIM/Camera` on its main storage) is proposed as *Everything*; other folders, and folders made later, are *Off*
-  until the user picks them.
+  until the user picks them. Choices kept from an earlier connection are shown instead.
 - **The first screen.** After the permissions and the first listing, nothing is scheduled until the user answers the
-  screen "Before the first backup": the folders with their rules and sizes (chosen ones first, in an order fixed when
+  screen "Before the backup starts": the folders with their rules and sizes (chosen ones first, in an order fixed when
   the screen opens), *Use mobile data*, and the total the choices take in. Past 12 folders there is a search field,
   and pulling down lists the photos again, as on the Folders screen. *Start backup* begins the first backup. *Not
   now* keeps the choices and pauses backups (*Resume* on the home screen starts them), or, when nothing is chosen,
   leaves the home screen at "No folder chosen". Until it is answered (`setupDone`), no backup is queued, whatever
-  the user changes; quitting meanwhile brings the screen back with the choices kept.
+  the user changes; quitting meanwhile brings the screen back with the choices kept. *Reset to defaults*, shown when a
+  choice or setting differs from a new install's, forgets them all.
 - The store is SQLite behind the `BackupStore` interface in `core`. One instance per process, with write-ahead
   logging, shared by the worker and the screens.
 

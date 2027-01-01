@@ -618,15 +618,39 @@ class BackupDatabase(
         return Thumbnail(MediaScanner.uriOf(c.getString(from + 1), video, c.getLong(from)), video, c.getLong(from + 3))
     }
 
-    /** Forgets everything, folder rules included: another server or account starts from nothing. */
-    fun reset() {
+    /**
+     * Forgets what the server said, so that the next one, or the same, is asked about every item again. The records
+     * stay: *From now on* needs when each was first seen, and the picks are the user's choices, as the rules are.
+     */
+    fun forgetServer() {
         val db = writableDatabase
         db.transaction {
-            delete("records", null, null)
-            delete("settings", null, null)
-            delete("rules", null, null)
+            val row =
+                ContentValues().apply {
+                    put("state", BackupState.PENDING.code)
+                    put("attempts", 0)
+                    listOf("session_id", "photo_id", "error", "failed_at").forEach(::putNull)
+                }
+            update("records", row, null, null)
+            delete("settings", "key IN ('server', 'blocked_checked_at')", null)
+            applyRules(db)
         }
     }
+
+    /** Back to no folder chosen, videos included and nothing picked by hand. */
+    fun forgetChoices() {
+        val db = writableDatabase
+        db.transaction {
+            delete("rules", null, null)
+            delete("settings", "key IN ('default_rule', 'videos')", null)
+            update("records", ContentValues().apply { putNull("pick") }, "pick IS NOT NULL", null)
+            applyRules(db)
+        }
+    }
+
+    /** Whether an item was picked by hand. Reads every record when none was: not for each refresh. */
+    fun hasPicks(): Boolean =
+        readableDatabase.rawQuery("SELECT 1 FROM records WHERE pick IS NOT NULL LIMIT 1", null).use { it.moveToFirst() }
 
     private fun setting(key: String): String? =
         readableDatabase.rawQuery("SELECT value FROM settings WHERE key = ?", arrayOf(key)).use { c ->
