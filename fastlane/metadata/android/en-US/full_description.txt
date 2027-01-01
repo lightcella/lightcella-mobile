@@ -1,0 +1,17 @@
+Lightcella backs up the photos and videos on your phone to your own Lightcella server.
+
+You need a Lightcella server (0.4.0 or newer) to use this app. Lightcella is free, open source photo management that you host yourself, for example on a NAS or a Raspberry Pi. No server or storage is included.
+
+• Backs up new photos and videos in the background
+• Sends the original files, and skips the ones already on the server
+• Resumes large uploads after a lost connection
+• Wi-Fi only by default
+• Choose which folders to back up, and whether to include videos
+• Set a minimum battery level, and how long a new photo waits before it is sent
+• Never deletes anything, on the phone or on the server
+• No ads, no analytics, no Google Play services needed
+
+Connect by scanning a QR code, typing a code, or using a device password.
+
+Open source (AGPL-3.0): https://github.com/lightcella/lightcella-mobile
+Server: https://github.com/lightcella/lightcella
