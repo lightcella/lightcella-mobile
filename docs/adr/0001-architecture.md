@@ -257,7 +257,7 @@ server whether it can pair; it tries.
 ### 9. Releases and CI
 
 - Signed APKs on GitHub Releases. Reproducible builds, so F-Droid can later ship the same signed APK. Google Play
-  later, if at all.
+  gets an app bundle from the same workflow, uploaded by hand, and signs with the same release key.
 - The release key is kept outside the repository and backed up offline. CI signs only in a protected environment
   that needs approval, with APK Signature Scheme v3. The certificate's SHA-256 is published in the README and in
   each release. The developer and `com.lightcella.app` are registered for Android developer verification before

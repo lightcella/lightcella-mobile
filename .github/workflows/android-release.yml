@@ -2,7 +2,8 @@ name: Android release
 
 # Run by hand on main, it publishes the versionName in app/build.gradle.kts as a signed APK on GitHub Releases, tagged
 # android-v<version>. The APK is built twice from a clean checkout and both must match, so anyone (F-Droid included)
-# can rebuild it and get the same bytes before signing.
+# can rebuild it and get the same bytes before signing. The run also keeps the signed app bundle, to upload to Google
+# Play by hand.
 on:
   workflow_dispatch:
 
@@ -58,6 +59,7 @@ jobs:
       - run: ./gradlew --no-build-cache clean :app:assembleRelease
       - name: Compare the two builds
         run: cmp /tmp/first.apk app/build/outputs/apk/release/app-release-unsigned.apk
+      - run: ./gradlew --no-build-cache :app:bundleRelease
       - name: Write the release notes
         run: |
           # The app's features and fixes since the last release, and the API contracts it speaks (core/Http.kt).
@@ -81,19 +83,21 @@ jobs:
               echo "Works with Lightcella servers that speak an API contract from $FIRST to $LATEST."
             fi
           } > notes.md
-          cp app/build/outputs/apk/release/app-release-unsigned.apk notes.md "$RUNNER_TEMP/"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk app/build/outputs/bundle/release/app-release.aab \
+            notes.md "$RUNNER_TEMP/"
       - uses: actions/upload-artifact@v7
         with:
           name: unsigned
           path: |
             ${{ runner.temp }}/app-release-unsigned.apk
+            ${{ runner.temp }}/app-release.aab
             ${{ runner.temp }}/notes.md
           retention-days: 1
 
   publish:
     needs: build
     runs-on: ubuntu-latest
-    # Needs approval, and holds the signing key.
+    # Needs approval, and holds the signing keys.
     environment: release
     permissions:
       contents: write
@@ -117,6 +121,21 @@ jobs:
             --out "lightcella-${TAG#android-}.apk" aligned.apk
           rm release.jks
           "$BUILD_TOOLS/apksigner" verify --print-certs lightcella-*.apk | tee certs.txt
+      # Google Play takes the bundle signed with the upload key, and signs what it installs with the release key.
+      - name: Sign the bundle
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+        run: |
+          echo "$KEYSTORE" | base64 -d > upload.jks
+          jarsigner -keystore upload.jks -storepass:env KEYSTORE_PASSWORD -sigalg SHA256withRSA -digestalg SHA-256 \
+            -signedjar "lightcella-${TAG#android-}.aab" app-release.aab upload
+          rm upload.jks
+      - uses: actions/upload-artifact@v7
+        with:
+          name: play-bundle
+          path: lightcella-*.aab
+          retention-days: 7
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
